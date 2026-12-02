@@ -1,0 +1,1 @@
+Error: dsh: profile "héllo wörld" does not exist; create it with 'dsh plugin --profile héllo wörld add <package>'

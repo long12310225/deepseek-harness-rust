@@ -1,5 +1,5 @@
 bin.name = "dsh"
-args = ["--profile", "👨‍👩‍👧 family"]
-env.add.DSH_HOME = "/tmp/dsh-oracle-home/sdk-malformed"
+args = ["--profile", "日本語"]
+env.add.DSH_HOME = "/tmp/dsh-oracle-home/sdk-before"
 status.code = 1
 fs.sandbox = true

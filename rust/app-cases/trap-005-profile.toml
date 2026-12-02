@@ -1,5 +1,4 @@
 bin.name = "dsh"
-args = ["--profile", "héllo wörld", "--session-id"]
-env.add.DSH_HOME = "/tmp/dsh-oracle-home/missing-option-value"
+args = ["--profile", "é", "--help"]
 status.code = 1
 fs.sandbox = true

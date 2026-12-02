@@ -1,6 +1,83 @@
-//! Deterministic tool-result pruning.
+//! Context compaction: the deterministic tool-result pruner, the model-driven
+//! summarizing backend, image offload, and the durable `compaction/*` events.
+//!
+//! # Ported contract
+//!
+//! - The `compaction/start`, `compaction/summary`, `compaction/end`, and
+//!   `compaction/prune` payloads, including the shadow-price protocol and the
+//!   replacement `user/message` checkpoint with its `compact-checkpoint` source.
+//! - Configuration resolution, exact-target model policies, capacity scaling,
+//!   pressure/overflow trigger policy, retry bounds, and the manual failure
+//!   taxonomy (`busy`/`cancelled`/`changed`/`summary`/`commit`/`persistence`).
+//! - The pinned summarization instruction and checkpoint framing (verified
+//!   byte-for-byte against the oracle), the replay-prefix summary call through
+//!   [`dsh_llm::LlmAdapter`], finish/shrink/empty-text failure paths, and the
+//!   `image/offload` recovery path.
+//! - Positional range selection with tool-pairing balance, and the
+//!   `image/offload` event plus its model-visible placeholder projection.
+//!
+//! # Not ported here
+//!
+//! - The agent-loop listener registration (`agent/pre-step`,
+//!   `agent/request-error`, session projections): `dsh-agent-loop` exposes the
+//!   additive `LoopConfig::pre_step` boundary instead, and `dsh-cli` mounts
+//!   [`BasicCompactionEngine`] there when a deployment configures it. The
+//!   engine also remains usable as explicit operations.
+//! - The `request/header` envelope writer. [`CompactionTrigger::Pressure`]
+//!   prices the latest recorded envelope and the ported agent loop does not
+//!   record one, so the pressure policy reports "no measurement anchor" until
+//!   that request-envelope unit is ported. The automatic trigger is wired; only
+//!   its anchor is missing.
+//! - Provider-usage-anchored measurement and per-route image pricing: this
+//!   crate prices the surface with the fixed four-code-units-per-token
+//!   heuristic, so every node's `tokens` equals its `heuristic_tokens`.
+//! - Manual-compaction serialization against a live agent
+//!   (`runMaintenance`); the durable compaction lock still applies.
+//! - `image/offload` is not registered in `dsh-session`'s derive fold, so
+//!   consumers that need the projected messages call [`projected_surface_messages`]
+//!   (the summarizer and trigger paths already do).
 
 #![forbid(unsafe_code)]
+
+pub mod config;
+pub mod engine;
+pub mod error;
+pub mod estimate;
+pub mod image_offload;
+pub mod measure;
+pub mod pairing;
+pub mod region;
+pub mod summarizer;
+pub mod surface;
+
+pub use config::{
+    BasicCompactionConfig, CompactionPolicyConfig, ModelCompactPolicyConfig, ResolvedCompactSpec,
+    ResolvedConfig, ResolvedRetention, ResolvedTargetPolicy, config_from_json,
+    resolve_compact_spec, resolve_config, resolve_target_policy,
+};
+pub use engine::{
+    AgentOptions, BasicCompactionEngine, CompactionTrigger, ModelCapacity, conversation_route,
+};
+pub use error::{CompactionError, CompactionErrorKind};
+pub use image_offload::{
+    IMAGE_OFFLOAD_REQUIRED_CODE, offload_message_images, offload_oldest_images,
+    offloaded_image_text, project_image_offloads, project_offloaded_images,
+    projected_surface_messages,
+};
+pub use measure::{MeasuredNode, Measurement, measure, measure_surface};
+pub use pairing::{
+    select_compactable_range, tool_pairing_balanced_after, tool_pairing_balanced_before,
+};
+pub use region::{
+    BracketOwner, CompactionResult, CompactionTransactionOptions, RegionDependencies, Stability,
+    compact_checkpoint_source, compact_surface_region, is_compact_checkpoint_source,
+};
+pub use summarizer::{
+    CHECKPOINT_PREAMBLE, COMPACTION_INSTRUCTION, SUMMARY_CLOSE_TAG, SUMMARY_OPEN_TAG,
+    SummarizationInput, SummaryConfig, SummaryResult, SummaryRoute, frame_summary,
+    summarize_with_llm,
+};
+pub use surface::{RoutedRequest, routed_request, surface_nodes};
 
 use dsh_session::{SessionStore, SurfaceOp};
 use serde_json::{Value, json};

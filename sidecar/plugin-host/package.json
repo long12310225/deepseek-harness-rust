@@ -18,7 +18,9 @@
     "test": "node --test dist/*.test.js"
   },
   "dependencies": {
-    "@deepseek-ai/cordis": "4.1.0"
+    "@deepseek-ai/cordis": "4.2.0-alpha.2",
+    "@deepseek-ai/cordis-plugin-include": "1.2.0-alpha.2",
+    "@deepseek-ai/cordis-plugin-loader": "1.2.0-alpha.2"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

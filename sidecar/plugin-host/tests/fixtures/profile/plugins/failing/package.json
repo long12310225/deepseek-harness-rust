@@ -1,0 +1,6 @@
+{
+  "name": "fixture-failing",
+  "private": true,
+  "type": "module",
+  "main": "index.js"
+}

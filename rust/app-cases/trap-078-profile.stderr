@@ -1,1 +1,1 @@
-error: --profile needs a name
+Error: dsh: profile "👨‍👩‍👧 family" does not exist; create it with 'dsh plugin --profile 👨‍👩‍👧 family add <package>'

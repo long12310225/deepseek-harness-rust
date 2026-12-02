@@ -5,6 +5,8 @@
 
 #![forbid(unsafe_code)]
 
+pub mod tools;
+
 use dsh_session::{SessionArtifact, SessionHeader};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::path::Path;
@@ -61,6 +63,12 @@ pub struct SearchHit {
     pub seq: u64,
     /// Snippet with match markers.
     pub snippet: String,
+    /// Indexed message role (`user`, `assistant`, `tool`, …).
+    pub event_type: String,
+    /// Indexed event surface (`1` for the current surface).
+    pub surface: i64,
+    /// Indexed event time in epoch milliseconds (`0` when unknown).
+    pub time: i64,
 }
 
 /// A disposable SQLite index.
@@ -260,7 +268,8 @@ impl SessionIndex {
     /// Full-text search with FTS5 snippets.
     pub fn search(&self, query: &str, limit: u32) -> Result<Vec<SearchHit>, SessionQueryError> {
         let mut statement = self.connection.prepare(
-            "SELECT session_id, seq, snippet(persisted_docs, 0, '[', ']', '…', 12)
+            "SELECT session_id, seq, snippet(persisted_docs, 0, '[', ']', '…', 12),
+                    type, surface, time
              FROM persisted_docs
              WHERE persisted_docs MATCH ?1
              ORDER BY rank
@@ -271,6 +280,9 @@ impl SessionIndex {
                 session_id: row.get(0)?,
                 seq: row.get::<_, i64>(1)?.max(0) as u64,
                 snippet: row.get(2)?,
+                event_type: row.get::<_, Option<String>>(3)?.unwrap_or_default(),
+                surface: row.get::<_, Option<i64>>(4)?.unwrap_or(1),
+                time: row.get::<_, Option<i64>>(5)?.unwrap_or(0),
             })
         })?;
         let mut hits = Vec::new();

@@ -1,0 +1,10 @@
+{
+  "name": "fixture-profile",
+  "private": true,
+  "type": "module",
+  "dsh": {
+    "profile": {
+      "bundles": ["fixture-bundle"]
+    }
+  }
+}

@@ -7,7 +7,10 @@
 #![forbid(unsafe_code)]
 #![allow(clippy::collapsible_if)]
 
+mod handle;
 mod migrate;
+
+pub use handle::SessionHandle;
 
 use dsh_types::{Message, SESSION_FORMAT_VERSION, SessionId, SessionSeq};
 use serde_json::{Map, Value};

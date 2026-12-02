@@ -10,10 +10,18 @@ repository.workspace = true
 
 [dependencies]
 async-trait.workspace = true
+dsh-interaction = { path = "../dsh-interaction", version = "0.1.0" }
 dsh-jobs = { path = "../dsh-jobs", version = "0.1.0" }
+dsh-permissions = { path = "../dsh-permissions", version = "0.1.0" }
+dsh-sandbox = { path = "../dsh-sandbox", version = "0.1.0" }
+dsh-subprocess = { path = "../dsh-subprocess", version = "0.1.0" }
+dsh-terminal = { path = "../dsh-terminal", version = "0.1.0" }
 dsh-tools = { path = "../dsh-tools", version = "0.1.0" }
 serde_json.workspace = true
 tokio.workspace = true
+tokio-util.workspace = true
+uuid.workspace = true
 
 [dev-dependencies]
+dsh-sandbox = { path = "../dsh-sandbox", version = "0.1.0" }
 tempfile.workspace = true

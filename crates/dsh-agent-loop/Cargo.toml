@@ -9,6 +9,7 @@ authors.workspace = true
 repository.workspace = true
 
 [dependencies]
+async-trait.workspace = true
 dsh-agent = { path = "../dsh-agent", version = "0.1.0" }
 dsh-llm = { path = "../dsh-llm", version = "0.1.0" }
 dsh-session = { path = "../dsh-session", version = "0.1.0" }

@@ -1,6 +1,6 @@
 [package]
 name = "dsh-mcp"
-description = "MCP client, resources, tool discovery, and connection lifecycle."
+description = "MCP client, server registry, tool discovery, and resource tools."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,9 +9,14 @@ authors.workspace = true
 repository.workspace = true
 
 [dependencies]
+async-trait.workspace = true
+dsh-tools = { path = "../dsh-tools", version = "0.1.0" }
+serde.workspace = true
 serde_json.workspace = true
+sha2.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
+tokio-util.workspace = true
 
 [dev-dependencies]
 tokio.workspace = true

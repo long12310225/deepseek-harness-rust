@@ -23,3 +23,39 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo fmt --all -- --check
       - run: cargo check --workspace
+
+  packaging:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Validate the Tauri configuration
+        run: |
+          node -e 'for (const file of process.argv.slice(1)) JSON.parse(require("node:fs").readFileSync(file, "utf8"))' \
+            desktop/src-tauri/tauri.conf.json \
+            desktop/src-tauri/tauri.macos.conf.json \
+            desktop/src-tauri/tauri.linux.conf.json
+      - name: Validate the macOS Info.plist
+        run: python3 -c 'import plistlib; plistlib.load(open("desktop/src-tauri/Info.plist", "rb"))'
+      - name: Validate the Linux desktop entry
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          text = Path('desktop/src-tauri/linux/deepseek-harness.desktop.hbs').read_text(encoding='utf-8')
+          for token in ('{{categories}}', '{{exec}}', '{{icon}}', '{{name}}',
+                        'MimeType=x-scheme-handler/dsh;', 'Exec={{exec}} %U'):
+              assert token in text, token
+          PY
+      - name: Lint the packaging scripts
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y shellcheck
+          for script in scripts/*.sh; do
+            sh -n "$script"
+            bash -n "$script"
+          done
+          shellcheck --shell=sh --severity=warning scripts/*.sh
+

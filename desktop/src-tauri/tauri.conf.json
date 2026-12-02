@@ -1,6 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "DeepSeek Harness",
+  "mainBinaryName": "deepseek-harness",
   "version": "0.1.0",
   "identifier": "ai.deepseek.harness.rust",
   "build": {
@@ -15,12 +16,29 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "publisher": "DeepSeek Harness Rust contributors",
+    "homepage": "https://github.com/deepseek-ai/deepseek-harness-rust",
+    "copyright": "Copyright © 2026 DeepSeek Harness Rust contributors",
+    "license": "MIT",
+    "licenseFile": "../../LICENSE",
+    "category": "DeveloperTool",
+    "shortDescription": "Desktop shell for the Rust DeepSeek Harness host.",
+    "longDescription": "DeepSeek Harness is an agent harness. This desktop application runs the Rust harness host over loopback and serves the vendored React client in a Tauri 2 webview. The macOS dmg and the Linux AppImage and deb bundles are configured in tauri.macos.conf.json and tauri.linux.conf.json.",
+    "createUpdaterArtifacts": false,
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
       "icons/128x128@2x.png",
       "icons/icon.png",
       "icons/icon.ico"
-    ]
+    ],
+    "resources": {
+      "../../LICENSE": "LICENSE",
+      "../../NOTICE": "NOTICE",
+      "../../scripts/install.sh": "install/install.sh",
+      "../../scripts/uninstall.sh": "install/uninstall.sh",
+      "../../scripts/register-deeplink.sh": "install/register-deeplink.sh",
+      "../../scripts/desktop-icons.sh": "install/desktop-icons.sh"
+    }
   }
 }

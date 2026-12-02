@@ -1,187 +1,82 @@
-//! Minimal MCP stdio client: initialize, list tools, and call tools.
+//! MCP client, server registry, tool discovery, and resources.
+//!
+//! This crate ports the pinned oracle packages `@deepseek-ai/dsh-mcp-client`
+//! (one connection per configured server, server-qualified tool names, result
+//! projection, instructions), `@deepseek-ai/dsh-mcp-resources` (the three
+//! shared resource tools and the server-name prompt section), and the
+//! configuration surface of `@deepseek-ai/dsh-mcp-manager` (a server name is
+//! unique inside one registration scope).
+//!
+//! Model-facing text that the oracle pins is mirrored byte for byte: tool
+//! names (`mcp__<serverName>__<rawName>`), the diagnostic projection of MCP
+//! content blocks, `isError` handling, the resource renderer, and the failure
+//! messages for disconnects, JSON-RPC errors, timeouts, duplicates, and
+//! oversized instructions.
+//!
+//! Port boundaries are explicit:
+//!
+//! - Only the stdio transport is implemented. A `streamable-http`
+//!   configuration is refused at registration with a named diagnostic instead
+//!   of being silently ignored.
+//! - On-demand tool loading (`toolLoading: on-demand`) is refused the same way.
+//! - Automatic reconnect backoff is not implemented: after a lost connection
+//!   the server's tools stay listed but every call fails, which is the oracle's
+//!   `reconnect.enabled: false` behavior. `reconnect` is still validated.
+//! - Images are not admitted to durable model context (there is no attachment
+//!   seam in this crate yet), so every image projects the oracle's unadmitted
+//!   diagnostic text.
+//!
+//! # Deployment seam
+//!
+//! The oracle reads its servers from the Cordis profile, which this port has no
+//! source for yet (Wave 7). The Rust binary therefore accepts the same
+//! `mcp-client` configuration as JSON: when `DSH_MCP_CONFIG` names a file, the
+//! CLI parses it with [`parse_server_configs_json`], connects every server, and
+//! registers its tools and the shared resource tools; when the variable is
+//! unset it registers nothing and changes nothing else. See `compat/README.md`.
 
 #![forbid(unsafe_code)]
 
-use serde_json::{Value, json};
-use std::collections::BTreeMap;
-use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines};
-use tokio::process::{Child, ChildStdin, ChildStdout, Command};
+mod client;
+mod config;
+mod error;
+mod naming;
+mod registry;
+mod resources;
+mod tool;
 
-/// One MCP server launch configuration.
-#[derive(Clone, Debug)]
-pub struct McpConfig {
-    /// Server name used in diagnostics.
-    pub name: String,
-    /// Executable.
-    pub command: String,
-    /// Arguments.
-    pub args: Vec<String>,
-    /// Environment additions.
-    pub env: BTreeMap<String, String>,
-}
-
-/// One discovered MCP tool.
-#[derive(Clone, Debug, PartialEq)]
-pub struct McpTool {
-    /// Tool name.
-    pub name: String,
-    /// Description.
-    pub description: String,
-    /// JSON Schema for arguments.
-    pub input_schema: Value,
-}
-
-/// MCP client failure.
-#[derive(Debug, thiserror::Error)]
-pub enum McpError {
-    /// Process launch failed.
-    #[error("mcp launch: {0}")]
-    Launch(#[from] std::io::Error),
-    /// Wire framing or JSON failed.
-    #[error("mcp wire: {0}")]
-    Wire(String),
-    /// The server returned a JSON-RPC error.
-    #[error("mcp server error: {0}")]
-    Server(String),
-    /// The connection closed.
-    #[error("mcp connection closed")]
-    Closed,
-}
-
-/// A connected stdio MCP server.
-pub struct McpClient {
-    #[allow(dead_code)]
-    name: String,
-    child: Child,
-    stdin: ChildStdin,
-    lines: Lines<BufReader<ChildStdout>>,
-    next_id: u64,
-}
-
-impl McpClient {
-    /// Launch and initialize one server.
-    pub async fn connect(config: &McpConfig) -> Result<Self, McpError> {
-        let mut command = Command::new(&config.command);
-        command
-            .args(&config.args)
-            .envs(&config.env)
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::null())
-            .kill_on_drop(true);
-        let mut child = command.spawn()?;
-        let stdin = child.stdin.take().ok_or(McpError::Closed)?;
-        let stdout = child.stdout.take().ok_or(McpError::Closed)?;
-        let mut client = Self {
-            name: config.name.clone(),
-            child,
-            stdin,
-            lines: BufReader::new(stdout).lines(),
-            next_id: 1,
-        };
-        client
-            .request(
-                "initialize",
-                json!({
-                    "protocolVersion": "2024-11-05",
-                    "capabilities": {},
-                    "clientInfo": {"name": "deepseek-harness-rust", "version": "0.1.0"},
-                }),
-            )
-            .await?;
-        client
-            .notify("notifications/initialized", json!({}))
-            .await?;
-        Ok(client)
-    }
-
-    async fn notify(&mut self, method: &str, params: Value) -> Result<(), McpError> {
-        let line = json!({"jsonrpc": "2.0", "method": method, "params": params}).to_string();
-        self.stdin
-            .write_all(format!("{line}\n").as_bytes())
-            .await
-            .map_err(|error| McpError::Wire(error.to_string()))?;
-        self.stdin
-            .flush()
-            .await
-            .map_err(|error| McpError::Wire(error.to_string()))
-    }
-
-    async fn request(&mut self, method: &str, params: Value) -> Result<Value, McpError> {
-        let id = self.next_id;
-        self.next_id += 1;
-        let line =
-            json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}).to_string();
-        self.stdin
-            .write_all(format!("{line}\n").as_bytes())
-            .await
-            .map_err(|error| McpError::Wire(error.to_string()))?;
-        self.stdin
-            .flush()
-            .await
-            .map_err(|error| McpError::Wire(error.to_string()))?;
-        loop {
-            let Some(line) = self
-                .lines
-                .next_line()
-                .await
-                .map_err(|error| McpError::Wire(error.to_string()))?
-            else {
-                return Err(McpError::Closed);
-            };
-            let value: Value =
-                serde_json::from_str(&line).map_err(|error| McpError::Wire(error.to_string()))?;
-            if value.get("id").and_then(Value::as_u64) != Some(id) {
-                continue;
-            }
-            if let Some(error) = value.get("error") {
-                return Err(McpError::Server(error.to_string()));
-            }
-            return Ok(value.get("result").cloned().unwrap_or(Value::Null));
-        }
-    }
-
-    /// List tools advertised by the server.
-    pub async fn list_tools(&mut self) -> Result<Vec<McpTool>, McpError> {
-        let result = self.request("tools/list", json!({})).await?;
-        let tools = result
-            .get("tools")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default();
-        Ok(tools
-            .into_iter()
-            .filter_map(|tool| {
-                Some(McpTool {
-                    name: tool.get("name")?.as_str()?.to_owned(),
-                    description: tool
-                        .get("description")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default()
-                        .to_owned(),
-                    input_schema: tool.get("inputSchema").cloned().unwrap_or(Value::Null),
-                })
-            })
-            .collect())
-    }
-
-    /// Call one tool by name.
-    pub async fn call_tool(&mut self, name: &str, arguments: Value) -> Result<Value, McpError> {
-        self.request("tools/call", json!({"name": name, "arguments": arguments}))
-            .await
-    }
-
-    /// Stop the server.
-    pub async fn close(mut self) -> Result<(), McpError> {
-        let _ = self.child.start_kill();
-        let _ = self.child.wait().await;
-        Ok(())
-    }
-}
+pub use client::{
+    CLIENT_PROTOCOL_VERSION, DEFAULT_REQUEST_TIMEOUT_MS, McpClient, McpToolInfo,
+    ServerCapabilities, ServerInfo, child_env, scrub_env, should_scrub_env,
+};
+pub use config::{
+    DEFAULT_CATALOG_DESCRIPTION_MAX_LENGTH, DEFAULT_CLOSE_TIMEOUT_MS,
+    DEFAULT_MAX_INSTRUCTION_BYTES, DEFAULT_TOOL_CALL_TIMEOUT_MS, MAX_TIMER_DELAY_MS,
+    McpServerConfig, McpTransport, ReconnectConfig, ResolvedReconnectPolicy,
+    SERVER_NAME_MAX_LENGTH, ToolLoading, is_valid_server_name, parse_server_configs,
+    parse_server_configs_json, resolve_reconnect_policy,
+};
+pub use error::{
+    MCP_CONNECTION_CLOSED, MCP_INSTRUCTIONS_TOO_LARGE, MCP_INVALID_RESULT, MCP_REQUEST_FAILED,
+    MCP_SERVER_UNAVAILABLE, MCP_TIMEOUT, MCP_TOOL_ERROR, MCP_TOOL_REGISTRATION_FAILED,
+    MCP_UNSUPPORTED_TASK_EXECUTION, McpError,
+};
+pub use naming::{MAX_PUBLIC_NAME_LENGTH, public_tool_name};
+pub use registry::{
+    FailedReason, McpCloseResult, McpRegistry, McpServer, McpServerStatus, ResourceRequest,
+    attributed_instructions, instructions_retirement, unregister_tools,
+};
+pub use resources::{
+    LIST_RESOURCE_TEMPLATES, LIST_RESOURCES, McpResourceTool, READ_RESOURCE,
+    RESOURCE_SERVERS_RETIREMENT, RESOURCE_SERVERS_SECTION, render_resource_result,
+    resource_servers_section, resource_tools,
+};
+pub use tool::{DiscoveredTool, McpTool, canonical_output_schema, extract_text, project_content};
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
     use std::path::Path;
 
     fn node() -> String {
@@ -193,22 +88,17 @@ mod tests {
         let script = Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("tests")
             .join("mock-server.mjs");
-        let mut client = McpClient::connect(&McpConfig {
-            name: "mock".to_owned(),
-            command: node(),
-            args: vec![script.to_string_lossy().into_owned()],
-            env: BTreeMap::new(),
-        })
-        .await
-        .expect("connect");
+        let config = McpServerConfig::stdio("mock", node())
+            .with_args(vec![script.to_string_lossy().into_owned()]);
+        let mut client = McpClient::connect(&config).await.expect("connect");
         let tools = client.list_tools().await.expect("list");
         assert_eq!(tools.len(), 1);
         assert_eq!(tools[0].name, "echo");
         let result = client
-            .call_tool("echo", json!({"text": "hello"}))
+            .call_tool("echo", &json!({"text": "hello"}), 60_000)
             .await
             .expect("call");
         assert_eq!(result["content"][0]["text"], "hello");
-        client.close().await.expect("close");
+        assert!(client.close_with_timeout(5_000).await);
     }
 }

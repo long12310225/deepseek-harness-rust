@@ -1,5 +1,5 @@
 bin.name = "dsh"
-args = ["--profile", "straße", "   "]
-env.add.DSH_HOME = "/tmp/dsh-oracle-home/whitespace-task"
+args = ["--profile", "a b"]
+env.add.DSH_HOME = "/tmp/dsh-oracle-home/sdk-unknown"
 status.code = 1
 fs.sandbox = true

@@ -1,2 +1,0 @@
-{"jsonrpc":"2.0","id":1,"method":"session/prompt","params":{"sessionId":"session-sdk-before","contentBlocks":[{"type":"text","text":"hi"}]}}
-{"jsonrpc":"2.0","id":2,"method":"shutdown"}

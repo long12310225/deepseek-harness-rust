@@ -1,0 +1,4 @@
+# Fixture home layer: applied above the profile's own patch file.
+- insert:
+    - id: fixture-home-marker
+      name: ../profile/plugins/marker/index.js

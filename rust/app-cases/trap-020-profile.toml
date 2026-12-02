@@ -1,7 +1,5 @@
 bin.name = "dsh"
-args = ["--profile", "headless", "héllo wörld"]
-env.add.DEEPSEEK_API_KEY = "mock-key"
-env.add.DEEPSEEK_BASE_URL = "http://127.0.0.1:8000/v1"
-env.add.DSH_HOME = "/tmp/dsh-oracle-home/hello"
-status.code = 0
+args = ["--profile", "a b", ""]
+env.add.DSH_HOME = "/tmp/dsh-oracle-home/blank-task"
+status.code = 1
 fs.sandbox = true

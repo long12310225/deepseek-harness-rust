@@ -1,5 +1,5 @@
 bin.name = "dsh"
-args = ["--profile", "ılık ırmak"]
-env.add.DSH_HOME = "/tmp/dsh-oracle-home/sdk-before"
+args = ["--profile", "İstanbul"]
+env.add.DSH_HOME = "/tmp/dsh-oracle-home/sdk-unknown"
 status.code = 1
 fs.sandbox = true

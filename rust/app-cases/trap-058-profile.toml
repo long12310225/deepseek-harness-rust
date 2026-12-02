@@ -1,5 +1,5 @@
 bin.name = "dsh"
-args = ["--profile", "日本語", "--json", ""]
-env.add.DSH_HOME = "/tmp/dsh-oracle-home/json-blank-task"
+args = ["--profile", "👨‍👩‍👧 family", "--does-not-exist"]
+env.add.DSH_HOME = "/tmp/dsh-oracle-home/unknown-option"
 status.code = 1
 fs.sandbox = true

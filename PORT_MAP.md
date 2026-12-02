@@ -47,68 +47,68 @@ Status values: `open`, `claimed`, `in-progress`, `done`, `blocked`.
 | W3.1 Tool registry + schema subset + pipeline | done |
 | W3.2 Agent registry + agent loop | done (core loop; inbox splicing/subagent parity deferred) |
 | W3.3 System prompt assembly | done |
-| W3.4 Headless CLI | done (curated recorded cases pass) |
+| W3.4 Headless CLI | done (launcher/commander parity; `app replay` 211/211 on the re-recorded corpus) |
 | W3.5 SDK/sdk-minimal JSON-RPC server | done (functional; exact event parity deferred) |
 
 ## Wave 4 - Base tools
 
 | Unit | Status |
 |---|---|
-| W4.1 fs tools: read/write/edit/apply_patch/glob/grep | done |
-| W4.2 bash/pwsh/PTY + background jobs | in-progress (foreground bash, background jobs + job tools done; persistent shell/PTY next) |
-| W4.3 todo/goal/plan/skill/ask_user | in-progress (skill tool done; todo/goal/plan/ask_user next) |
-| W4.4 web_search/web_fetch | in-progress (web_fetch done; search provider next) |
-| W4.5 MCP client/resources | in-progress (stdio initialize/list/call done; registry/resources next) |
-| W4.6 subagents + team board | in-progress (fork/seed, registry, team board done; child execution/control next) |
-| W4.7 compaction/pruning/image offload/spill | in-progress (deterministic tool-result pruner done; model compaction/image offload/spill next) |
-| W4.8 optional tools | open |
+| W4.1 fs tools: read/write/edit/apply_patch/glob/grep | done (oracle contract ported; 52 tests) |
+| W4.2 bash/pwsh/PTY + background jobs | done (bash tool family, promotion-on-timeout, job tools, persistent shell; Windows uses the documented state-carry backend, ConPTY path written) |
+| W4.3 todo/goal/plan/skill/ask_user | done (`skill`, `todo_write`, the `goal` tool set with its round driver, `exit_plan_mode`, and `ask_user_question` with the fail-closed question service are ported; all but the question/approval host channels wired into the CLI; 67-test interaction crate) |
+| W4.4 web_search/web_fetch | done (oracle contract + HTTP fetch and DeepSeek search providers; 86 tests) |
+| W4.5 MCP client/resources | done (stdio client, server registry with failure containment, tool discovery/naming, resources tools; streamable-http, OAuth, reconnect loop, on-demand loading deferred with explicit refusals; CLI wiring waits on the profile host, Wave 7) |
+| W4.6 subagents + team board | done (real child turns, spawn/fork providers, `subagent`/`subagent_fork`/`list_agents`/`send_message`/`wait_agent`/`interrupt_agent`, seeded-fork cut, settlement notices, Team tools; 58 tests) |
+| W4.7 compaction/pruning/image offload/spill | done (pruner, model-driven compaction with pinned prompt/events/surface replacement, image offload, and the `dsh-spill` store/policy; agent-loop listener wiring pending W3.2 seam) |
+| W4.8 optional tools | done (`schedule_*` with the RRULE subset + durable store, `list_workspace`/`list_session`/`session_search` over the SQLite index, the six `terminal_*` tools with bounded renderers; delivery runtime and OS-level terminal signals are follow-ups; 80 tests) |
 
 ## Wave 5 - Permissions, sandbox, workspace
 
 | Unit | Status |
 |---|---|
-| W5.1 Permission presets and approvals | in-progress (read-only/workspace-write/danger presets + tool guard done; approval prompts next) |
-| W5.2 macOS sandbox-exec | open |
-| W5.3 Linux bwrap/landlock | in-progress (bwrap/landlock detection + command wrapping done; shell wiring next) |
-| W5.4 fs/shell/workspace environment | in-progress (workspace confinement + DSH_* env done; sandbox wiring next) |
-| W5.5 Cancellation and process-tree cleanup | in-progress (cancellation tokens + kill_on_drop done; process-tree sweep next) |
+| W5.1 Permission presets and approvals | done (full preset matrix with file effects, one-shot approval gate wired into the pipeline, escalation pairing, preset/policy session pinning; 21+67+29+52 tests) |
+| W5.2 macOS sandbox-exec | done (byte-exact SBPL profile generation in the platform chain; host is Windows so macOS execution is untested — `cfg(target_os="macos")` is compiled in the Linux-target check only) |
+| W5.3 Linux bwrap/landlock | done (byte-exact bwrap/Landlock/Seatbelt argument builders, platform chains with probing and caching, confinement plan, denial/runner-failure classifiers, fail-closed `SANDBOX_UNAVAILABLE`; shell executor wraps commands and stamps sandbox facts; Windows ACL rung is W11.1) |
+| W5.4 fs/shell/workspace environment | done (write-root fence, shell per-call policy + provider, preset→tool wiring with `--add-dir` grants and escalation approval; Windows degrades explicitly per D-016; fs-side escalation advertisement is the remaining follow-up) |
+| W5.5 Cancellation and process-tree cleanup | done (POSIX process-group SIGTERM→grace→SIGKILL sweep with `/proc` liveness, Windows `taskkill /T /F` fallback, `wait_for_exit`/`terminate_for_host_exit`; 7+2 subprocess tests) |
 
 ## Wave 6 - Web host and Tauri desktop
 
 | Unit | Status |
 |---|---|
-| W6.1 Web RPC/WS protocol | in-progress (`/api/<ns>/<method>` shape, health, session/list, remote.mux echo; Typert method set next) |
-| W6.2 Static frontend + auth + multipart | in-progress (static + SPA fallback + bearer auth + WS done; multipart/stream methods next) |
-| W6.3 Tauri host/sidecar lifecycle | in-progress (Tauri starts Rust web host and loads vendored client; sidecar supervision next) |
-| W6.4 Native capabilities | open |
-| W6.5 Onboarding/API key gate | open |
-| W6.6 Playwright parity suite | open |
+| W6.1 Web RPC/WS protocol | done (unary `POST /api/<ns>/<method>` with the client-request envelope, `/api/remote.mux` stream frames + heartbeat, launch-token/cookie auth, index injection, session list/page/state/prompt/follow/observe, approval `$events` round-trip; multipart and the wider method set are W6.2/other owners; 133 tests) |
+| W6.2 Static frontend + auth + multipart | done (static/SPA, launch-token/cookie auth, index injection, multipart byte carrier, upload + `/api/file`, credentials/settings RPCs, `__ModuleLoader__` facade + boot graph + `/plugins` bundle/chunk/asset routes fed by a `ClientModuleSource`; serving the real vendored bundles is a follow-up; 215 dsh-web tests) |
+| W6.3 Tauri host/sidecar lifecycle | done (backend start/ready/error/stop controller with the oracle restart policy and teardown escalation, owned entry URL, in-process host supervisor + health watch, single-instance owner socket, deep-link routing, menus/tray/window persistence; native dialog rendering awaits a vendored dialog plugin; 113 tests) |
+| W6.4 Native capabilities | in-progress (directory pick, open-external, clipboard, notifications, theme markers, window state, boot handshake + injected globals with the oracle refusal texts; file drag-out and Windows native picker deferred) |
+| W6.5 Onboarding/API key gate | done (gate state machine over the provider directory/credentials, welcome notice scope, request-time `MISSING_CREDENTIAL`; model catalog RPCs wait on W8.4) |
+| W6.6 Playwright parity suite | done (14 tests in tests/e2e against the real Rust host: boot/index/auth, session follow+prompt with the mock LLM, onboarding credentials/settings/model catalog, approval `$events` round-trip; DOM-level product assertions blocked by the missing client-module boot rows below; `dsh-e2e-host` harness crate) |
 
 ## Wave 7 - Plugin system and market
 
 | Unit | Status |
 |---|---|
-| W7.1 Full Cordis sidecar | open |
-| W7.2 Rust <-> sidecar JSON-RPC bridge | open |
-| W7.3 pnpm plugin install/repair | open |
-| W7.4 Market UI and compatibility | open |
-| W7.5 Hot reload | open |
+| W7.1 Full Cordis sidecar | done (published Cordis 4.2 + Loader boot of a real profile tree, protocol v2 inventory/tools/commands/events/settings/client-modules/install, dispose-before-shutdown; 4 end-to-end sidecar tests) |
+| W7.2 Rust <-> sidecar JSON-RPC bridge | done (spawn/supervision, initialize v2, tool installation with dispose, service proxy, events, install/uninstall, crash containment; 15 tests) |
+| W7.3 pnpm plugin install/repair | done (sidecar install/uninstall/repair with the oracle argument forms, profile `package.json` + lockfile save/restore, mount-row edits, bundle selection, coded failures; 7 sidecar end-to-end tests) |
+| W7.4 Market UI and compatibility | in-progress (compatibility preflight with engines/peer ranges, exact-version exemptions, install/uninstall/repair bridge APIs; market catalog/search/UI and upgrade flow next) |
+| W7.5 Hot reload | done (config-file watcher with write stabilization and serialized dirty-loop refresh, fingerprint/bundle gating, reload through the same compose+mount path, `settings/changed`/`plugins/changed`/`config-reload`/`hmr/change` events, failure containment; module replacement needs the internal ESM loader and is reported unavailable; 6 sidecar + bridge delta tests) |
 
 ## Wave 8 - Settings, credentials, account, telemetry
 
 | Unit | Status |
 |---|---|
-| W8.1 Settings service and UI | open |
-| W8.2 Credentials/keychain | open |
-| W8.3 DeepSeek account login | open |
-| W8.4 Model catalog and defaults | open |
-| W8.5 Telemetry and privacy | open |
+| W8.1 Settings service and UI | in-progress (settings service: typed schema projection, redaction, revisions/conflicts, volatile writes, legacy import; UI wiring waits on the profile host; 39 tests) |
+| W8.2 Credentials/keychain | in-progress (reference store with oracle precedence keychain→file→env→project-env→user-env, masking, atomic writes, flat-layout migration, keychain seam with no unsafe backend; 50 tests) |
+| W8.3 DeepSeek account login | done (OAuth2 authorization-code + PKCE(S256) over a loopback callback, grant/device credential records, expiry/revocation/sign-out, `deepseekAuth` route surface; platform reads deferred to a follow-up unit; 52 tests) |
+| W8.4 Model catalog and defaults | done (shipped route/entry metadata, `resolveModelInfo`, reasoning efforts, default selection, context-window seam wired into compaction, JSON extension + `session/modelCatalog` RPC; 25 tests) |
+| W8.5 Telemetry and privacy | done (settings-backed consent, privacy switches, canonical event vocabulary with redaction, anonymous identity, batch exporter seam, product-event allow-lists; 48 tests; OTLP transport and per-batch assembler are follow-ups) |
 
 ## Wave 9 - Optional and experimental packages
 
 | Unit | Status |
 |---|---|
-| W9.1 PTC runtime/workflow | open |
+| W9.1 PTC runtime/workflow | done (`run_code` per-call TypeScript body over a Node child with the birpc dispatch protocol, `tool/ptc-dispatch*` session records, the `workflow` step engine and tool, abort/timeout/output limits, exact error texts; 28 tests. Subagent/jobs adapters and the SDK prompt section are composition follow-ups) |
 | W9.2 browser-use/computer-use | open |
 | W9.3 Office/LSP/terminal/worktrees/voice/connectors/forge | open |
 | W9.4 Platform downgrade matrix | open |
@@ -117,15 +117,15 @@ Status values: `open`, `claimed`, `in-progress`, `done`, `blocked`.
 
 | Unit | Status |
 |---|---|
-| W10.1 macOS dmg / Linux AppImage+deb | open |
+| W10.1 macOS dmg / Linux AppImage+deb | done (Tauri base + platform bundle configs with icons/resources/Info.plist deep-link scheme, desktop template, icon set script; a real macOS/Linux builder run is still unverified — tauri-cli is not on this host) |
 | W10.2 Signing, notarization, updater feed | open |
-| W10.3 CLI install, PATH, `dsh://` | open |
-| W10.4 Licenses, NOTICE, docs | open |
+| W10.3 CLI install, PATH, `dsh://` | done (install/uninstall scripts with atomic link + install record + PATH guidance, macOS lsregister / Linux xdg-mime deep-link registration, Windows notes; live-tested under WSL) |
+| W10.4 Licenses, NOTICE, docs | done (root LICENSE + NOTICE with upstream attribution, docs/install.md, packaging CI job validating configs and scripts) |
 
 ## Wave 11 - Windows
 
 | Unit | Status |
 |---|---|
-| W11.1 ConPTY and Windows sandbox | open |
+| W11.1 ConPTY and Windows sandbox | done (ACL restricted-token runner `windows-acl-run` with capability SIDs, write-root DACLs + Low integrity label, kill-on-close Job, Partial enforcement per the oracle; real ConPTY backend with protocol replies, sanitizer, resize and kill; 10 real-confinement sandbox tests + 5 ConPTY tests; `windows-acl-run.exe` must ship beside `dsh.exe`) |
 | W11.2 NSIS/MSI packaging and updates | open |
 | W11.3 Windows CI and manual acceptance | open |

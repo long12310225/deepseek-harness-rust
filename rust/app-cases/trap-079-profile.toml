@@ -1,4 +1,5 @@
 bin.name = "dsh"
-args = ["--profile", "straße", "--help"]
+args = ["--profile", "a b", "--json", ""]
+env.add.DSH_HOME = "/tmp/dsh-oracle-home/json-blank-task"
 status.code = 1
 fs.sandbox = true
