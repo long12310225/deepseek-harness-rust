@@ -1,0 +1,11 @@
+[package]
+name = "dsh-plugin-bridge"
+description = "Rust <-> Node sidecar JSON-RPC service/event/tool/command bridge."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]

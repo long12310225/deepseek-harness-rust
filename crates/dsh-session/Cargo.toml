@@ -1,0 +1,16 @@
+[package]
+name = "dsh-session"
+description = "V0-V4 session formats, event log append/validate, surface projection, deriveMessages, JSONL persistence."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+dsh-types = { path = "../dsh-types", version = "0.1.0" }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true

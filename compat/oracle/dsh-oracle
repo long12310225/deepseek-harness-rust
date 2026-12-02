@@ -1,0 +1,11 @@
+#!/bin/sh
+# Local oracle launcher for recording. Uses the published pin that matches the
+# read-only source checkout (841f76d3...). Source-tree execution requires the
+# full monorepo library build; until that is available this npm pin is the
+# oracle with identical version metadata.
+set -eu
+NODE_BIN="${DSH_ORACLE_NODE_BIN:-/e/opt/node24/bin}"
+ORACLE_PACKAGE="${DSH_ORACLE_PACKAGE:-@deepseek-ai/dsh@0.2.3-alpha.3}"
+PATH="$NODE_BIN:/usr/local/bin:/usr/bin:/bin"
+export PATH
+exec "$NODE_BIN/npx" --yes "$ORACLE_PACKAGE" "$@"

@@ -1,0 +1,34 @@
+[package]
+name = "dsh-cli"
+description = "Headless and SDK CLI entry points."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "dsh"
+path = "src/main.rs"
+
+[dependencies]
+dsh-agent = { path = "../dsh-agent", version = "0.1.0" }
+dsh-agent-loop = { path = "../dsh-agent-loop", version = "0.1.0" }
+dsh-fs = { path = "../dsh-fs", version = "0.1.0" }
+dsh-jobs = { path = "../dsh-jobs", version = "0.1.0" }
+dsh-permissions = { path = "../dsh-permissions", version = "0.1.0" }
+dsh-llm = { path = "../dsh-llm", version = "0.1.0" }
+dsh-llm-deepseek = { path = "../dsh-llm-deepseek", version = "0.1.0" }
+dsh-llm-openai = { path = "../dsh-llm-openai", version = "0.1.0" }
+dsh-session = { path = "../dsh-session", version = "0.1.0" }
+dsh-shell = { path = "../dsh-shell", version = "0.1.0" }
+dsh-skill = { path = "../dsh-skill", version = "0.1.0" }
+dsh-system-prompt = { path = "../dsh-system-prompt", version = "0.1.0" }
+dsh-tools = { path = "../dsh-tools", version = "0.1.0" }
+dsh-types = { path = "../dsh-types", version = "0.1.0" }
+dsh-web = { path = "../dsh-web", version = "0.1.0" }
+serde_json.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+uuid.workspace = true

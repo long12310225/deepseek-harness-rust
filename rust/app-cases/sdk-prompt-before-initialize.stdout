@@ -1,0 +1,2 @@
+{"jsonrpc":"2.0","id":1,"error":{"code":-32603,"message":"SDK server is not initialized"}}
+{"jsonrpc":"2.0","id":2,"result":{}}
