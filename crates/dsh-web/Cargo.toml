@@ -11,13 +11,25 @@ repository.workspace = true
 [dependencies]
 async-trait.workspace = true
 axum.workspace = true
+dom_query = { version = "0.27", default-features = false }
+dsh-credentials = { path = "../dsh-credentials", version = "0.1.0" }
+dsh-model-catalog = { path = "../dsh-model-catalog", version = "0.1.0" }
+dsh-session = { path = "../dsh-session", version = "0.1.0" }
+dsh-session-query = { path = "../dsh-session-query", version = "0.1.0" }
+dsh-settings = { path = "../dsh-settings", version = "0.1.0" }
 dsh-tools = { path = "../dsh-tools", version = "0.1.0" }
+dsh-types = { path = "../dsh-types", version = "0.1.0" }
+encoding_rs = "0.8"
+futures.workspace = true
 reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+sha1 = "0.10"
+sha2.workspace = true
+thiserror.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
-tower-http.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+tokio-tungstenite.workspace = true

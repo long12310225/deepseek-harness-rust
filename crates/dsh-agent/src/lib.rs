@@ -2,7 +2,7 @@
 
 #![forbid(unsafe_code)]
 
-use dsh_session::SessionStore;
+use dsh_session::SessionHandle;
 use dsh_types::SessionId;
 use std::collections::BTreeMap;
 use std::fmt;
@@ -47,8 +47,8 @@ pub enum AgentStatus {
 pub struct Agent {
     /// Stable identity.
     pub id: AgentId,
-    /// Owning session.
-    pub session: SessionStore,
+    /// Owning session, shareable with the tools the agent calls.
+    pub session: SessionHandle,
     /// Lifecycle state.
     pub status: AgentStatus,
 }
@@ -56,18 +56,18 @@ pub struct Agent {
 impl Agent {
     /// Build a new idle agent.
     #[must_use]
-    pub fn new(id: AgentId, session: SessionStore) -> Self {
+    pub fn new(id: AgentId, session: impl Into<SessionHandle>) -> Self {
         Self {
             id,
-            session,
+            session: session.into(),
             status: AgentStatus::Idle,
         }
     }
 
     /// Session identity.
     #[must_use]
-    pub fn session_id(&self) -> &SessionId {
-        &self.session.artifact().header.id
+    pub fn session_id(&self) -> SessionId {
+        self.session.header().id
     }
 }
 
@@ -120,7 +120,7 @@ impl AgentRegistry {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use dsh_session::SessionHeader;
+    use dsh_session::{SessionHeader, SessionStore};
 
     #[test]
     fn registry_rejects_duplicates() {

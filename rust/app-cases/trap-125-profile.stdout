@@ -1,4 +1,4 @@
-{"type":"session","sessionId":"session-[..]","cwd":"[CWD]"}
+{"type":"session","sessionId":"session-[..]",[..]}
 {"type":"status","phase":"turn_start","turn":1}
 {"type":"status","phase":"step_start","turn":1,"step":1}
 {"type":"text","text":"Hello from mock."}

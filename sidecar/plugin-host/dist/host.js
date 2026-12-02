@@ -1,0 +1,685 @@
+/**
+ * The Cordis host: boots one profile's plugin tree over the published Loader
+ * and exposes its plugin surface as protocol inventory.
+ *
+ * Composition is delegated to {@link composeProfile}; mounting is delegated to
+ * the Loader's builtin `cordis:include` tree, so entry ids, `name` resolution,
+ * `config` validation, `inject` waiting, and disposal are the framework's, not
+ * a reimplementation.
+ */
+import { existsSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { Context } from "@deepseek-ai/cordis";
+import Loader from "@deepseek-ai/cordis-plugin-loader";
+import Include from "@deepseek-ai/cordis-plugin-include";
+import { RpcError } from "./errors.js";
+import { CONFIG_RELOAD_EVENT, ProfileWatcher, parseWatchSettings, } from "./hot-reload.js";
+import { ErrorCodes, PROTOCOL_VERSION, } from "./protocol.js";
+import { PROFILE_PATCH_FILENAME, composeProfile, fingerprintProfile } from "./profile.js";
+import { CommandsService, HostBridgeService, PluginError, ToolsService, createServiceProxy, thrownPluginError, } from "./services.js";
+/** Protocol metadata reported by `initialize`. */
+export const SERVER_NAME = "@dsh-rust/plugin-host";
+export const SERVER_VERSION = "0.1.0";
+const STATE_NAMES = {
+    [0 /* FiberState.PENDING */]: "pending",
+    [1 /* FiberState.LOADING */]: "loading",
+    [2 /* FiberState.ACTIVE */]: "active",
+    [3 /* FiberState.FAILED */]: "failed",
+    [4 /* FiberState.DISPOSED */]: "disposed",
+    [5 /* FiberState.UNLOADING */]: "unloading",
+};
+function isRecord(value) {
+    return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+function readString(value, field) {
+    if (typeof value !== "string")
+        throw new RpcError(ErrorCodes.invalidParams, `${field} must be a string`);
+    return value;
+}
+/** Parse the initialize params into a profile request, service list, and watch settings. */
+export function parseInitializeParams(params) {
+    if (!isRecord(params))
+        throw new RpcError(ErrorCodes.invalidParams, "initialize params must be an object");
+    const protocolVersion = params["protocolVersion"];
+    if (typeof protocolVersion !== "number") {
+        throw new RpcError(ErrorCodes.invalidParams, "initialize params.protocolVersion must be a number");
+    }
+    if (protocolVersion !== PROTOCOL_VERSION) {
+        throw new RpcError(ErrorCodes.invalidParams, `unsupported protocolVersion ${String(protocolVersion)}; this host speaks ${String(PROTOCOL_VERSION)}`, { supported: PROTOCOL_VERSION, requested: protocolVersion });
+    }
+    const profile = params["profile"];
+    if (!isRecord(profile))
+        throw new RpcError(ErrorCodes.invalidParams, "initialize params.profile must be an object");
+    const name = readString(profile["name"], "profile.name");
+    const dir = profile["dir"] === undefined || profile["dir"] === null ? undefined : readString(profile["dir"], "profile.dir");
+    const home = profile["home"] === undefined || profile["home"] === null ? undefined : readString(profile["home"], "profile.home");
+    const overlays = stringList(profile["overlays"], "profile.overlays");
+    const services = stringList(params["services"], "initialize params.services");
+    let watch;
+    try {
+        watch = parseWatchSettings(params["watch"]);
+    }
+    catch (error) {
+        throw new RpcError(ErrorCodes.invalidParams, error instanceof Error ? error.message : String(error));
+    }
+    return {
+        protocolVersion,
+        profile: { name, home: home ?? "", ...(dir === undefined ? {} : { dir }), overlays },
+        services,
+        overlays,
+        watch,
+    };
+}
+function stringList(value, field) {
+    if (value === undefined || value === null)
+        return [];
+    if (!Array.isArray(value) || !value.every(item => typeof item === "string")) {
+        throw new RpcError(ErrorCodes.invalidParams, `${field} must be a list of strings`);
+    }
+    return value;
+}
+/** One booted profile tree. */
+export class PluginHost {
+    transport;
+    options;
+    ctx;
+    loader;
+    includeEntry;
+    tools;
+    commands;
+    composed;
+    profileRequest;
+    watchSettings;
+    watcher;
+    initialized = false;
+    disposed = false;
+    disposedEntries = 0;
+    subscriptions = new Map();
+    revisions = new Map();
+    diagnostics = [];
+    reportedFailures = new Set();
+    /** One reload at a time: a package operation and a watcher event can both ask. */
+    reloading = Promise.resolve();
+    constructor(transport, options) {
+        this.transport = transport;
+        this.options = options;
+    }
+    /** Whether the tree is mounted and serving. */
+    get isInitialized() {
+        return this.initialized;
+    }
+    /** Whether the hot-reload watcher is armed. */
+    get isWatching() {
+        return this.watcher?.active ?? false;
+    }
+    /** Composition facts for the booted profile. */
+    profileInfo() {
+        return this.composed?.info;
+    }
+    /** Boot one profile tree and return its inventory. */
+    async initialize(params) {
+        if (this.initialized) {
+            throw new RpcError(ErrorCodes.alreadyInitialized, "the plugin host is already initialized");
+        }
+        const parsed = parseInitializeParams(params);
+        this.profileRequest = {
+            ...parsed.profile,
+            home: parsed.profile.home === "" ? this.options.home : parsed.profile.home,
+            overlays: [...this.options.overlays, ...parsed.overlays],
+        };
+        this.watchSettings = parsed.watch;
+        const composed = this.compose();
+        const ctx = new Context();
+        ctx.baseUrl = pathToFileURL(dirname(composed.info.rootConfig)).href + "/";
+        ctx.provide("dshHomePath", this.profileRequest.home);
+        await ctx.plugin(Loader);
+        const loader = ctx.get("loader");
+        if (loader === undefined)
+            throw new RpcError(ErrorCodes.pluginLoadFailed, "Cordis Loader did not install");
+        this.ctx = ctx;
+        this.loader = loader;
+        loader.builtins["include"] = Include;
+        this.installShims(ctx, parsed.services);
+        const includeConfig = {
+            path: pathToFileURL(composed.info.rootConfig).href,
+            ...(composed.patches.length > 0 ? { patches: composed.patches } : {}),
+        };
+        // The published `create` signature omits `id`, but the implementation keeps an
+        // explicit one (`ensureId`). The bootstrap include's id is pinned because it
+        // appears in Loader failure chains and startup diagnostics.
+        const rootInclude = { id: "include", name: "cordis:include", config: includeConfig };
+        const includeId = await loader.create(rootInclude);
+        this.includeEntry = loader.resolve(includeId);
+        await loader.await();
+        this.initialized = true;
+        await this.startWatching();
+        const inventory = this.inventory();
+        return {
+            protocolVersion: PROTOCOL_VERSION,
+            server: { name: SERVER_NAME, version: SERVER_VERSION },
+            profile: composed.info,
+            capabilities: {
+                services: true,
+                events: true,
+                tools: true,
+                commands: true,
+                settings: true,
+                clientModules: true,
+                install: true,
+                repair: true,
+                watch: this.isWatching,
+                hotModules: false,
+            },
+            ...inventory,
+        };
+    }
+    /** Arm the profile watcher, or explain why it stays off. */
+    async startWatching() {
+        const settings = this.watchSettings;
+        if (settings === undefined || !settings.enabled) {
+            this.diagnostic("dsh-plugin-host: hot reload is disabled by the initialize request");
+            return;
+        }
+        if (settings.modules) {
+            // RULES: do not silently drop a capability - say what a plugin edit does here.
+            this.diagnostic("dsh-plugin-host: module hot replacement is unavailable: Node's internal ESM loader (--expose-internals) is absent, "
+                + "so a changed plugin entry point reports hmr/change and applies after a restart");
+            this.diagnostic("restart required: module-comparison");
+        }
+        const watcher = new ProfileWatcher(this, settings);
+        try {
+            await watcher.start();
+        }
+        catch (error) {
+            throw new RpcError(ErrorCodes.pluginLoadFailed, error instanceof Error ? error.message : String(error), { profile: this.profileRequest?.name ?? "" });
+        }
+        this.watcher = watcher;
+    }
+    /** Configuration paths of the current composition. */
+    watchInputs() {
+        const composed = this.composed;
+        const request = this.profileRequest;
+        if (composed === undefined || request === undefined) {
+            throw new RpcError(ErrorCodes.notInitialized, "no profile was requested");
+        }
+        return {
+            dir: composed.info.dir,
+            rootConfig: composed.rootConfig,
+            manifest: join(composed.info.dir, "package.json"),
+            patchFiles: [
+                join(composed.info.dir, PROFILE_PATCH_FILENAME),
+                ...(request.home === "" ? [] : [join(request.home, PROFILE_PATCH_FILENAME)]),
+                ...(request.overlays ?? []).map(overlay => resolve(overlay)),
+            ],
+        };
+    }
+    /** Fingerprint of the composition inputs as they are on disk now. */
+    currentFingerprint() {
+        const composed = this.composed;
+        if (composed === undefined)
+            throw new RpcError(ErrorCodes.notInitialized, "no profile was composed");
+        return fingerprintProfile(composed.info.dir, composed.files);
+    }
+    /** Fingerprint of the composition inputs the mounted tree was composed from. */
+    composedFingerprint() {
+        return this.composed?.fingerprint;
+    }
+    /** Report a contained reload failure the way the oracle logs one. */
+    reportWatchFailure(file, reason) {
+        if (this.disposed)
+            return;
+        const message = reason instanceof Error ? reason.message : String(reason);
+        this.transport.notify("plugin/failed", {
+            id: this.layerLabel(file),
+            name: file,
+            phase: "reload",
+            message,
+            state: "failed",
+        });
+    }
+    layerLabel(file) {
+        const target = resolve(file);
+        for (const layer of this.composed?.info.layers ?? []) {
+            if (resolve(layer.file) === target)
+                return layer.label;
+        }
+        return "config";
+    }
+    compose() {
+        if (this.profileRequest === undefined)
+            throw new RpcError(ErrorCodes.notInitialized, "no profile was requested");
+        try {
+            const composed = composeProfile(this.profileRequest);
+            this.composed = composed;
+            for (const skipped of composed.info.skippedBundles) {
+                this.diagnostic(`dsh-plugin-host: skipping bundle ${JSON.stringify(skipped.packageName)}: ${skipped.reason}`);
+            }
+            return composed;
+        }
+        catch (error) {
+            throw new RpcError(ErrorCodes.profileUnavailable, error instanceof Error ? error.message : String(error), { profile: this.profileRequest.name });
+        }
+    }
+    installShims(ctx, services) {
+        const tools = new ToolsService(ctx);
+        const commands = new CommandsService(ctx);
+        tools.onRegister = (descriptor) => { this.transport.notify("tool/registered", { tool: descriptor }); };
+        tools.onDispose = (name) => { this.transport.notify("tool/disposed", { name }); };
+        commands.onRegister = (descriptor) => { this.transport.notify("command/registered", { command: descriptor }); };
+        commands.onDispose = (name) => { this.transport.notify("command/disposed", { name }); };
+        this.tools = tools;
+        this.commands = commands;
+        const invoke = (service, method, args) => this.transport.request("service/invoke", { service, method, args });
+        // Constructed for its registration side effect: the `bridge` service.
+        new HostBridgeService(ctx, {
+            protocolVersion: PROTOCOL_VERSION,
+            profile: { name: this.profileRequest?.name ?? "", dir: this.composed?.info.dir ?? "" },
+            invoke,
+            emit: (name, payload) => { this.forwardEvent(name, payload); },
+        });
+        for (const service of services) {
+            ctx.provide(service, createServiceProxy(service, invoke));
+        }
+    }
+    /** Record and print one diagnostic line. */
+    diagnostic(line) {
+        this.diagnostics.push(line);
+        this.options.diagnostic(line);
+    }
+    /** Publish one event to the Rust host. */
+    forwardEvent(name, payload) {
+        this.transport.notify("event", { name, payload, at: Date.now() });
+    }
+    /** Loader entries as protocol rows, inactive rows first. */
+    plugins() {
+        const loader = this.loader;
+        if (loader === undefined)
+            return [];
+        const rows = [];
+        for (const entry of loader.entries())
+            rows.push(this.pluginRow(entry));
+        rows.sort((left, right) => Number(left.state === "active") - Number(right.state === "active"));
+        return rows;
+    }
+    pluginRow(entry) {
+        let state;
+        try {
+            state = entry.disabled ? "disabled" : entry.fiber === undefined ? "failed" : (STATE_NAMES[entry.fiber.state] ?? "failed");
+        }
+        catch {
+            // A `!!js` disabled expression that threw is a load failure.
+            state = "failed";
+        }
+        const fiber = entry.fiber;
+        const missing = state === "pending" && fiber !== undefined
+            ? Object.keys(fiber.inject).filter(name => fiber.ctx.get(name) === undefined)
+            : [];
+        return {
+            id: entry.id,
+            name: entry.options.name,
+            state,
+            source: entry.parent.tree.ctx.baseUrl ?? "unknown",
+            missing,
+        };
+    }
+    /** Settings namespaces contributed by active entries' Config schemas. */
+    settings() {
+        const loader = this.loader;
+        if (loader === undefined)
+            return [];
+        const namespaces = [];
+        for (const entry of loader.entries()) {
+            const fiber = entry.fiber;
+            if (fiber === undefined || fiber.state !== 2 /* FiberState.ACTIVE */)
+                continue;
+            const schema = fiber.runtime?.Config;
+            if (schema === undefined)
+                continue;
+            const toJSON = schema.toJSON;
+            if (typeof toJSON !== "function")
+                continue;
+            let json;
+            try {
+                json = toJSON.call(schema);
+            }
+            catch {
+                continue;
+            }
+            namespaces.push({
+                ns: entry.id,
+                schema: json,
+                value: plainJson(fiber.effectiveConfig),
+                applies: "live",
+                revision: this.revisions.get(entry.id) ?? 0,
+            });
+        }
+        return namespaces;
+    }
+    /** Client-module rows contributed by packages the active tree imports. */
+    clientModules() {
+        const loader = this.loader;
+        if (loader === undefined)
+            return [];
+        const rows = [];
+        for (const entry of loader.entries()) {
+            const fiber = entry.fiber;
+            if (fiber === undefined || fiber.state !== 2 /* FiberState.ACTIVE */)
+                continue;
+            const manifest = this.packageManifest(entry);
+            if (manifest === undefined)
+                continue;
+            const dsh = manifest["dsh"];
+            const client = isRecord(dsh) ? dsh["client"] : undefined;
+            if (client === undefined)
+                continue;
+            if (!isRecord(client) || typeof client["platform"] !== "string") {
+                this.diagnostic(`dsh-plugin-host: ${entry.id} declares an invalid dsh.client`);
+                continue;
+            }
+            rows.push({
+                id: typeof manifest["name"] === "string" ? manifest["name"] : entry.options.name,
+                entry: entry.id,
+                platform: client["platform"],
+                inject: stringArray(client["inject"]),
+                external: stringArray(client["external"]),
+                immediately: client["immediately"] === true,
+            });
+        }
+        return rows;
+    }
+    packageManifest(entry) {
+        const specifier = entry.options.name;
+        const base = entry.parent.tree.ctx.baseUrl;
+        let resolved;
+        try {
+            if (specifier.startsWith("cordis:"))
+                return undefined;
+            if (specifier.startsWith("file:"))
+                resolved = fileURLToPath(specifier);
+            else if (specifier.startsWith(".") || specifier.startsWith("/") || /^[a-zA-Z]:[\\/]/u.test(specifier)) {
+                resolved = base === undefined ? specifier : fileURLToPath(new URL(specifier, base));
+            }
+            else if (this.composed !== undefined) {
+                resolved = createRequire(join(this.composed.info.dir, "package.json")).resolve(specifier);
+            }
+        }
+        catch {
+            return undefined;
+        }
+        if (resolved === undefined)
+            return undefined;
+        let dir = dirname(resolved);
+        while (true) {
+            const manifestPath = join(dir, "package.json");
+            if (existsSync(manifestPath)) {
+                try {
+                    const parsed = JSON.parse(readFileSync(manifestPath, "utf8"));
+                    if (isRecord(parsed) && typeof parsed["name"] === "string")
+                        return parsed;
+                }
+                catch {
+                    return undefined;
+                }
+            }
+            const parent = dirname(dir);
+            if (parent === dir)
+                return undefined;
+            dir = parent;
+        }
+    }
+    /** Complete inventory plus startup diagnostics. */
+    inventory() {
+        const diagnostics = [...this.diagnostics];
+        const plugins = this.plugins();
+        for (const plugin of plugins) {
+            if (plugin.state === "failed" && !this.reportedFailures.has(plugin.id)) {
+                this.reportedFailures.add(plugin.id);
+                const message = `${plugin.id}: ${plugin.name} failed to load`;
+                diagnostics.push(message);
+                this.transport.notify("plugin/failed", {
+                    id: plugin.id,
+                    name: plugin.name,
+                    phase: "load",
+                    message,
+                    state: plugin.state,
+                });
+            }
+        }
+        for (const plugin of plugins) {
+            if (plugin.state === "pending") {
+                diagnostics.push(`${plugin.id}: ${plugin.name} is waiting for ${plugin.missing.join(", ")}`);
+            }
+        }
+        return {
+            tools: this.tools?.list() ?? [],
+            commands: this.commands?.list() ?? [],
+            settings: this.settings(),
+            clientModules: this.clientModules(),
+            plugins,
+            diagnostics,
+        };
+    }
+    /** Current tool descriptors. */
+    toolsList() {
+        return this.tools?.list() ?? [];
+    }
+    /** Dispatch one tool call, mapping plugin failures onto the host taxonomy. */
+    async callTool(params) {
+        const tools = this.tools;
+        if (tools === undefined)
+            throw new RpcError(ErrorCodes.notInitialized, "no tool registry yet");
+        if (!isRecord(params))
+            throw new RpcError(ErrorCodes.invalidParams, "tools/call params must be an object");
+        const name = readString(params["name"], "tools/call name");
+        const args = params["arguments"] ?? {};
+        const callId = params["callId"] === undefined ? undefined : readString(params["callId"], "tools/call callId");
+        const timeoutMs = params["timeoutMs"] === undefined ? undefined : Number(params["timeoutMs"]);
+        const controller = new AbortController();
+        let timer;
+        if (timeoutMs !== undefined && Number.isFinite(timeoutMs) && timeoutMs > 0) {
+            timer = setTimeout(() => { controller.abort(); }, timeoutMs);
+            timer.unref();
+        }
+        try {
+            const outcome = await tools.call(name, args, { callId, signal: controller.signal });
+            return {
+                value: outcome.value,
+                ...(outcome.content === undefined ? {} : { content: outcome.content }),
+                ...(outcome.meta === undefined ? {} : { meta: outcome.meta }),
+            };
+        }
+        catch (error) {
+            const failure = error instanceof PluginError
+                ? { code: error.code, message: error.message, ...(error.reason === undefined ? {} : { reason: error.reason }) }
+                : thrownPluginError(error);
+            const code = failure.code === "TOOL_NOT_FOUND" ? ErrorCodes.toolNotFound : ErrorCodes.toolFailed;
+            throw new RpcError(code, failure.message, failure);
+        }
+        finally {
+            if (timer !== undefined)
+                clearTimeout(timer);
+        }
+    }
+    /** Dispatch one command invocation. */
+    async executeCommand(params) {
+        const commands = this.commands;
+        if (commands === undefined)
+            throw new RpcError(ErrorCodes.notInitialized, "no command registry yet");
+        if (!isRecord(params))
+            throw new RpcError(ErrorCodes.invalidParams, "commands/execute params must be an object");
+        const name = readString(params["name"], "commands/execute name");
+        const rawInput = params["rawInput"] === undefined ? "" : readString(params["rawInput"], "commands/execute rawInput");
+        const invocationId = params["invocationId"] === undefined
+            ? undefined
+            : readString(params["invocationId"], "commands/execute invocationId");
+        const controller = new AbortController();
+        try {
+            const value = await commands.execute(name, rawInput, invocationId, controller.signal);
+            return { ok: true, result: value ?? null };
+        }
+        catch (error) {
+            const failure = error instanceof PluginError
+                ? { code: error.code, message: error.message, ...(error.reason === undefined ? {} : { reason: error.reason }) }
+                : thrownPluginError(error);
+            const code = failure.code === "COMMAND_NOT_FOUND" ? ErrorCodes.commandNotFound : ErrorCodes.commandFailed;
+            throw new RpcError(code, failure.message, failure);
+        }
+    }
+    /** Subscribe to plugin events, installing one Cordis listener per name. */
+    subscribe(names) {
+        const ctx = this.ctx;
+        if (ctx === undefined)
+            throw new RpcError(ErrorCodes.notInitialized, "no context yet");
+        for (const name of stringList(names, "events/subscribe names")) {
+            if (this.subscriptions.has(name))
+                continue;
+            const dispose = ctx.effect(() => {
+                const off = ctx.on(name, (...args) => {
+                    this.forwardEvent(name, args.length <= 1 ? args[0] : args);
+                });
+                return () => { off(); };
+            }, `events.subscribe(${name})`);
+            this.subscriptions.set(name, dispose);
+        }
+        return { subscribed: [...this.subscriptions.keys()] };
+    }
+    /** Drop event subscriptions. */
+    unsubscribe(names) {
+        for (const name of stringList(names, "events/unsubscribe names")) {
+            const dispose = this.subscriptions.get(name);
+            if (dispose === undefined)
+                continue;
+            dispose();
+            this.subscriptions.delete(name);
+        }
+        return { subscribed: [...this.subscriptions.keys()] };
+    }
+    /** Publish one host event into the plugin tree. */
+    emitEvent(params) {
+        const ctx = this.ctx;
+        if (ctx === undefined)
+            throw new RpcError(ErrorCodes.notInitialized, "no context yet");
+        if (!isRecord(params))
+            throw new RpcError(ErrorCodes.invalidParams, "events/emit params must be an object");
+        const name = readString(params["name"], "events/emit name");
+        ctx.emit(name, params["payload"]);
+        return { delivered: true };
+    }
+    /**
+     * Re-read the profile files, re-apply the composition, and report the new tree.
+     *
+     * This is the one reload path: the watcher and `plugins/reload` both land
+     * here, so a change applied by watching and a change applied on request emit
+     * the same frames. Reloads are serialized because a package operation and a
+     * watcher event can request one at the same time.
+     */
+    reload() {
+        const task = this.reloading.then(() => this.applyReload());
+        this.reloading = task.catch(() => undefined);
+        return task;
+    }
+    async applyReload() {
+        const loader = this.loader;
+        const entry = this.includeEntry;
+        if (loader === undefined || entry === undefined) {
+            throw new RpcError(ErrorCodes.notInitialized, "no profile tree to reload");
+        }
+        const next = this.compose();
+        const generations = new Map();
+        for (const row of loader.entries())
+            generations.set(row.id, row.fiber);
+        await entry.update({
+            config: {
+                path: pathToFileURL(next.info.rootConfig).href,
+                ...(next.patches.length > 0 ? { patches: next.patches } : {}),
+            },
+        });
+        await loader.await();
+        this.publishReload(generations);
+        // The watcher's next event must not recompose what this reload applied.
+        this.watcher?.noteApplied();
+        return { ...this.inventory(), profile: next.info };
+    }
+    /**
+     * Publish the inventory change a completed reload produced.
+     *
+     * A plugin entry's settings revision advances only when the reload replaced
+     * its fiber, so a reload that left an entry alone reports no change for it.
+     * `plugins/changed` and the oracle's `app-boot/config-reload` event close the
+     * batch: Rust computes its inventory delta between the two boundaries.
+     */
+    publishReload(generations) {
+        const live = new Map();
+        for (const row of this.loader?.entries() ?? [])
+            live.set(row.id, row.fiber);
+        for (const namespace of this.settings()) {
+            if (!generations.has(namespace.ns))
+                continue;
+            if (generations.get(namespace.ns) === live.get(namespace.ns))
+                continue;
+            const revision = (this.revisions.get(namespace.ns) ?? 0) + 1;
+            this.revisions.set(namespace.ns, revision);
+            this.transport.notify("settings/changed", { ns: namespace.ns, revision });
+        }
+        this.transport.notify("plugins/changed", { plugins: this.plugins() });
+        this.forwardEvent(CONFIG_RELOAD_EVENT, null);
+    }
+    /** Current plugin rows, used before shutdown. */
+    currentPlugins() {
+        return this.plugins();
+    }
+    /** Dispose the tree. */
+    async dispose() {
+        if (this.disposed)
+            return 0;
+        this.disposed = true;
+        const watcher = this.watcher;
+        this.watcher = undefined;
+        if (watcher !== undefined) {
+            try {
+                await watcher.dispose();
+            }
+            catch (error) {
+                this.options.diagnostic(`dsh-plugin-host: hot-reload disposal failed: ${String(error)}`);
+            }
+        }
+        this.disposedEntries = [...(this.loader?.entries() ?? [])].filter(entry => entry.fiber !== undefined).length;
+        for (const dispose of [...this.subscriptions.values()]) {
+            try {
+                dispose();
+            }
+            catch (error) {
+                this.diagnostic(`dsh-plugin-host: event subscription dispose failed: ${String(error)}`);
+            }
+        }
+        this.subscriptions.clear();
+        const ctx = this.ctx;
+        this.ctx = undefined;
+        if (ctx !== undefined)
+            await ctx.fiber.dispose();
+        return this.disposedEntries;
+    }
+    /** Number of entries that had a fiber when disposal started. */
+    get disposedEntryCount() {
+        return this.disposedEntries;
+    }
+}
+function stringArray(value) {
+    if (!Array.isArray(value))
+        return [];
+    return value.filter((item) => typeof item === "string");
+}
+/** JSON-safe projection of a validated config value. */
+function plainJson(value) {
+    if (value === undefined)
+        return null;
+    try {
+        return JSON.parse(JSON.stringify(value));
+    }
+    catch {
+        return null;
+    }
+}
+//# sourceMappingURL=host.js.map

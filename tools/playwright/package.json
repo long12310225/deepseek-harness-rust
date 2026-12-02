@@ -1,0 +1,14 @@
+{
+  "name": "dsh-playwright",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "description": "Playwright parity suite for the Rust web host serving the vendored client.",
+  "scripts": {
+    "install:browser": "playwright install chromium",
+    "test": "playwright test --config ../../tests/e2e/playwright.config.ts"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.56.0"
+  }
+}

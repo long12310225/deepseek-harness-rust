@@ -1,6 +1,6 @@
 [package]
 name = "dsh-telemetry"
-description = "OpenTelemetry, anonymous identity, session-log contributor, and feedback."
+description = "Consent, session-telemetry event vocabulary, redaction, exporter seam, and anonymous identity."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,3 +9,13 @@ authors.workspace = true
 repository.workspace = true
 
 [dependencies]
+dsh-settings = { path = "../dsh-settings", version = "0.1.0" }
+regex = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+url = { workspace = true }
+uuid = { workspace = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }

@@ -1,6 +1,6 @@
 [package]
 name = "dsh-subagent"
-description = "Subagent creation, fork/seed, control, and shared task board."
+description = "Subagent creation, fork/seed, child execution, control, and model-facing tools."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,9 +9,21 @@ authors.workspace = true
 repository.workspace = true
 
 [dependencies]
+dsh-agent = { path = "../dsh-agent", version = "0.1.0" }
+dsh-agent-loop = { path = "../dsh-agent-loop", version = "0.1.0" }
 dsh-session = { path = "../dsh-session", version = "0.1.0" }
+dsh-tools = { path = "../dsh-tools", version = "0.1.0" }
 dsh-types = { path = "../dsh-types", version = "0.1.0" }
+async-trait.workspace = true
 serde_json.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+uuid.workspace = true
 
 [dev-dependencies]
+dsh-llm = { path = "../dsh-llm", version = "0.1.0" }
+dsh-llm-replay = { path = "../dsh-llm-replay", version = "0.1.0" }
+async-trait.workspace = true
+futures.workspace = true
 serde_json.workspace = true
+tokio.workspace = true

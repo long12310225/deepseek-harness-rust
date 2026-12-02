@@ -1,183 +1,92 @@
-//! Linux bubblewrap sandbox detection and command wrapping.
+//! Process-confinement seam: the file-effect policy, the platform runner
+//! chain, and the exact argv that confines a command.
+//!
+//! Ports `packages/sandbox/sandbox` (the seam: `SandboxMode`,
+//! `SandboxExecutionPolicy`, `SandboxPolicy`, `ConfinedArgv`, the runner-failure
+//! rules, and the fail-closed `SANDBOX_UNAVAILABLE` text),
+//! `packages/sandbox/sandbox/src/roots.ts` (`canonicalPath`,
+//! `workspaceWritableRoots`, `writableRoots`), `sandbox/src/diagnostics.ts`
+//! (`classifyRunnerFailure`, `matchesSignature`, `isRunnerSpawnFailure`),
+//! `packages/sandbox/sandbox-local` (`profiles.ts` plus the platform chain and
+//! its functional probes), and `packages/sandbox/sandbox-windows-acl` (the
+//! Windows ACL restricted-token rung).
+//!
+//! # What this port owns
+//!
+//! The `ctx.sandbox` equivalent: [`LocalSandboxProvider`] wraps an exact argv
+//! under a per-call [`SandboxPolicy`] and reports the selected backend's
+//! enforcement, denial dialect, and runner-failure rules. Consumers (`bash`, the
+//! filesystem fence) classify a failed run against those facts and never against
+//! a cross-backend union.
+//!
+//! # Fail-closed
+//!
+//! A requested confined mode with no usable backend returns
+//! [`SandboxUnavailableError`] (`SANDBOX_UNAVAILABLE`); the caller's argv is
+//! never returned unconfined. Runner detection is a functional probe, not a
+//! presence or version check. A selected backend that cannot prepare its host
+//! state (the Windows rung's capability-SID grants) returns
+//! [`SandboxPreparationError`] (`SANDBOX_PREPARATION_FAILED` /
+//! `SANDBOX_INVALID_TEMP_ROOT`) and the command does not run either.
+//!
+//! # Platform coverage
+//!
+//! The Linux chain (`bwrap` then the Landlock launcher), the macOS chain
+//! (`sandbox-exec`), and the Windows chain (`windows-acl-run`, the ACL
+//! restricted-token runner) are ported.
+//!
+//! The Landlock launcher binary (`landlock-run`) and the Windows ACL runner
+//! binary (`windows-acl-run`, built from this crate) are separate native units.
+//! Their paths must be explicit or resolved inside this installation: the oracle
+//! resolves them inside its own package, so the ambient environment can never
+//! decide which binary confines a process, and this port keeps that property
+//! rather than falling back to a `PATH` lookup.
+//!
+//! # Known differences
+//!
+//! [`canonical_path`] uses `std::fs::canonicalize`, which on Windows returns the
+//! `\\?\`-prefixed verbatim spelling where Node's `realpathSync.native` strips
+//! it. The Windows rung derives its capability SIDs through the same spelling it
+//! grants, so the identity is self-consistent; a workspace reached through two
+//! different spellings still derives two identities, which the oracle's
+//! canonical form avoids.
 
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 
-use std::path::{Path, PathBuf};
+mod diagnostics;
+mod mode;
+mod plan;
+mod profiles;
+mod provider;
+mod roots;
+#[cfg_attr(windows, allow(unsafe_code))]
+#[cfg(windows)]
+mod windows;
 
-/// Confinement mode.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SandboxMode {
-    /// No confinement.
-    Off,
-    /// Host-readable, workspace-writable.
-    WorkspaceWrite,
-    /// Full local access without a sandbox.
-    DangerFullAccess,
-}
-
-impl SandboxMode {
-    /// Parse a preset name.
-    #[must_use]
-    pub fn parse(value: &str) -> Option<Self> {
-        match value {
-            "off" | "none" => Some(Self::Off),
-            "workspace-write" | "workspace_write" => Some(Self::WorkspaceWrite),
-            "danger-full-access" | "danger_full_access" | "danger" => Some(Self::DangerFullAccess),
-            _ => None,
-        }
-    }
-
-    /// Stable name.
-    #[must_use]
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Off => "off",
-            Self::WorkspaceWrite => "workspace-write",
-            Self::DangerFullAccess => "danger-full-access",
-        }
-    }
-}
-
-/// Available local sandbox mechanisms.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct SandboxCapabilities {
-    /// `bwrap` exists.
-    pub bwrap: bool,
-    /// Landlock is exposed by the kernel.
-    pub landlock: bool,
-}
-
-impl SandboxCapabilities {
-    /// Detect capabilities on this host.
-    #[must_use]
-    pub fn detect() -> Self {
-        Self {
-            bwrap: which("bwrap"),
-            landlock: Path::new("/sys/kernel/security/landlock").exists(),
-        }
-    }
-
-    /// Choose the best workspace-write backend name.
-    #[must_use]
-    pub fn backend(self) -> &'static str {
-        if self.bwrap {
-            "bubblewrap"
-        } else if self.landlock {
-            "landlock"
-        } else {
-            "none"
-        }
-    }
-}
-
-fn which(binary: &str) -> bool {
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    std::env::split_paths(&path).any(|dir| dir.join(binary).is_file())
-}
-
-/// One resolved sandbox policy.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SandboxPolicy {
-    /// Confinement mode.
-    pub mode: SandboxMode,
-    /// Roots writable inside the sandbox.
-    pub writable_roots: Vec<PathBuf>,
-    /// Detected mechanisms.
-    pub capabilities: SandboxCapabilities,
-}
-
-impl SandboxPolicy {
-    /// Build a policy with detected capabilities.
-    #[must_use]
-    pub fn new(mode: SandboxMode, writable_roots: Vec<PathBuf>) -> Self {
-        Self {
-            mode,
-            writable_roots,
-            capabilities: SandboxCapabilities::detect(),
-        }
-    }
-
-    /// Wrap a command for execution, or return it unchanged when unconfined.
-    #[must_use]
-    pub fn wrap(&self, command: &[String]) -> Vec<String> {
-        if self.mode != SandboxMode::WorkspaceWrite
-            || !self.capabilities.bwrap
-            || command.is_empty()
-        {
-            return command.to_vec();
-        }
-        let mut output = vec![
-            "bwrap".to_owned(),
-            "--ro-bind".to_owned(),
-            "/".to_owned(),
-            "/".to_owned(),
-            "--dev".to_owned(),
-            "/dev".to_owned(),
-            "--proc".to_owned(),
-            "/proc".to_owned(),
-            "--unshare-pid".to_owned(),
-            "--die-with-parent".to_owned(),
-        ];
-        for root in &self.writable_roots {
-            output.push("--bind".to_owned());
-            output.push(root.to_string_lossy().into_owned());
-            output.push(root.to_string_lossy().into_owned());
-        }
-        output.push("--".to_owned());
-        output.extend(command.iter().cloned());
-        output
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn parses_modes() {
-        assert_eq!(SandboxMode::parse("off"), Some(SandboxMode::Off));
-        assert_eq!(
-            SandboxMode::parse("workspace-write"),
-            Some(SandboxMode::WorkspaceWrite)
-        );
-        assert_eq!(SandboxMode::parse("bogus"), None);
-    }
-
-    #[test]
-    fn detection_is_total() {
-        let capabilities = SandboxCapabilities::detect();
-        assert!(matches!(
-            capabilities.backend(),
-            "bubblewrap" | "landlock" | "none"
-        ));
-    }
-
-    #[test]
-    fn wraps_when_bwrap_is_available() {
-        let policy = SandboxPolicy {
-            mode: SandboxMode::WorkspaceWrite,
-            writable_roots: vec![PathBuf::from("/workspace")],
-            capabilities: SandboxCapabilities {
-                bwrap: true,
-                landlock: false,
-            },
-        };
-        let wrapped = policy.wrap(&["bash".to_owned(), "-c".to_owned(), "true".to_owned()]);
-        assert_eq!(wrapped[0], "bwrap");
-        assert!(wrapped.contains(&"--bind".to_owned()));
-        assert_eq!(wrapped.last().unwrap(), "true");
-    }
-
-    #[test]
-    fn unconfined_passthrough() {
-        let policy = SandboxPolicy {
-            mode: SandboxMode::Off,
-            writable_roots: Vec::new(),
-            capabilities: SandboxCapabilities {
-                bwrap: true,
-                landlock: true,
-            },
-        };
-        assert_eq!(policy.wrap(&["bash".to_owned()]), vec!["bash".to_owned()]);
-    }
-}
+pub use diagnostics::{classify_runner_failure, is_runner_spawn_failure, matches_signature};
+pub use mode::{
+    ConfinedSandboxMode, SANDBOX_MODES, SandboxEnforcement, SandboxExecutionPolicy, SandboxMode,
+    SandboxPolicy,
+};
+pub use plan::{
+    ConfinedWrap, ConfinementPlan, LANDLOCK_FAILURE_EXIT, LANDLOCK_LAUNCHER_BIN, Runner,
+    RunnerFailureRule, RunnerProbe, RunnerPrograms, SANDBOX_INVALID_TEMP_ROOT,
+    SANDBOX_PREPARATION_FAILED, SANDBOX_UNAVAILABLE, SandboxCapabilities, SandboxError,
+    SandboxPlatform, SandboxPreparationError, SandboxUnavailableError, SelectedRunner,
+    WINDOWS_ACL_DENIAL_SIGNATURES, WINDOWS_ACL_RUNNER_FAILURE_EXIT, WINDOWS_ACL_RUNNER_SIGNATURE,
+    build_confined_wrap, default_windows_acl_runner, resolve_plan, select_runner,
+    static_enforcement, windows_acl_prefix,
+};
+pub use profiles::{bwrap_profile_args, landlock_profile_args, seatbelt_profile_args};
+pub use provider::{
+    ConfinedArgv, HostRunnerProbe, LocalSandboxProvider, SandboxLocalConfig, SandboxProvider,
+};
+pub use roots::{
+    SANDBOX_INVALID_ROOT, SandboxInvalidRootError, canonical_path, json_string, path_json,
+    workspace_writable_roots, writable_roots,
+};
+#[cfg(windows)]
+pub use windows::{
+    WINDOWS_ACL_ENFORCEMENT, default_runner_path, temp_write_sid, windows_acl_run,
+    workspace_write_sid,
+};

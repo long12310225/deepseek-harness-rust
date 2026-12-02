@@ -1,5 +1,5 @@
 bin.name = "dsh"
-args = ["--profile", "日本語"]
-env.add.DSH_HOME = "/tmp/dsh-oracle-home/sdk-shutdown"
+args = ["--profile", "İstanbul", "--session-id"]
+env.add.DSH_HOME = "/tmp/dsh-oracle-home/missing-option-value"
 status.code = 1
 fs.sandbox = true

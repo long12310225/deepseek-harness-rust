@@ -1,5 +1,4 @@
 bin.name = "dsh"
-args = ["--profile", "héllo wörld", "   "]
-env.add.DSH_HOME = "/tmp/dsh-oracle-home/whitespace-task"
+args = ["--profile", "日本語", "--help"]
 status.code = 1
 fs.sandbox = true

@@ -1,1 +1,1 @@
-error: --profile needs a name
+error: a task is required, for example: dsh --profile headless "run the tests"

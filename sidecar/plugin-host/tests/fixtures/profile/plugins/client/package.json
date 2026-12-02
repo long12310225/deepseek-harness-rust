@@ -1,0 +1,13 @@
+{
+  "name": "fixture-client",
+  "private": true,
+  "type": "module",
+  "main": "index.js",
+  "dsh": {
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "external": ["react"]
+    }
+  }
+}

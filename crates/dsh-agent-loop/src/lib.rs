@@ -2,6 +2,12 @@
 
 #![forbid(unsafe_code)]
 
+mod child;
+mod pre_step;
+
+pub use child::{LoopDependencies, ToolRegistrySlot};
+pub use pre_step::{PreStepContext, PreStepHook};
+
 use dsh_agent::Agent;
 use dsh_llm::{
     AssistantStreamAccumulator, GenerateOptions, LlmAdapter, RequestMessage, TimedChunk,
@@ -12,6 +18,7 @@ use dsh_tools::{ToolCall, ToolContext, ToolExecutionResult, ToolPipeline, ToolRe
 use dsh_types::{FinishReason, LlmFailure};
 use futures::StreamExt;
 use serde_json::{Value, json};
+use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
 /// One agent-loop failure.
@@ -29,10 +36,13 @@ pub enum LoopError {
     /// The loop exceeded its step budget.
     #[error("turn exceeded {0} steps")]
     StepLimit(u32),
+    /// Owned dependencies were built over a registry slot nobody published.
+    #[error("tool registry is not published")]
+    ToolsUnavailable,
 }
 
 /// Loop configuration.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct LoopConfig {
     /// Provider route.
     pub provider: String,
@@ -44,6 +54,24 @@ pub struct LoopConfig {
     pub max_steps: u32,
     /// Working directory for tool calls.
     pub working_dir: std::path::PathBuf,
+    /// Service run at every step boundary before the next model request.
+    ///
+    /// `None` (the default) leaves the loop exactly as it was.
+    pub pre_step: Option<Arc<dyn PreStepHook>>,
+}
+
+impl std::fmt::Debug for LoopConfig {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("LoopConfig")
+            .field("provider", &self.provider)
+            .field("model", &self.model)
+            .field("system", &self.system)
+            .field("max_steps", &self.max_steps)
+            .field("working_dir", &self.working_dir)
+            .field("pre_step", &self.pre_step.is_some())
+            .finish()
+    }
 }
 
 impl LoopConfig {
@@ -56,6 +84,7 @@ impl LoopConfig {
             system: None,
             max_steps: 32,
             working_dir: std::env::current_dir().unwrap_or_else(|_| ".".into()),
+            pre_step: None,
         }
     }
 }
@@ -125,6 +154,22 @@ impl<'a> AgentLoop<'a> {
                 self.finish(agent, turn, json!({"kind": "aborted"}))?;
                 return Err(LoopError::Cancelled);
             }
+            // The step boundary: every installed service sees the log after the
+            // previous step's usage was recorded and before this request.
+            if let Some(hook) = self.config.pre_step.clone() {
+                let context = PreStepContext {
+                    session: &agent.session,
+                    provider: &self.config.provider,
+                    model: &self.config.model,
+                    turn,
+                    step,
+                    signal: &signal,
+                };
+                // A failing boundary service degrades the turn, not aborts it.
+                if let Err(diagnostic) = hook.pre_step(context).await {
+                    eprintln!("dsh: pre-step: {diagnostic}");
+                }
+            }
             agent.session.append(
                 "step/start",
                 json!({"turn": turn, "step": step}),
@@ -151,7 +196,8 @@ impl<'a> AgentLoop<'a> {
             let mut stream = match self.adapter.stream(options).await {
                 Ok(stream) => stream,
                 Err(failure) => {
-                    self.finish(agent, turn, json!({"kind": "error", "failure": failure}))?;
+                    self.end_step(agent, turn, step)?;
+                    self.finish(agent, turn, json!({"kind": "error", "error": failure}))?;
                     return Err(LoopError::Llm(failure));
                 }
             };
@@ -167,7 +213,8 @@ impl<'a> AgentLoop<'a> {
                         accumulator.push(&chunk);
                     }
                     Err(failure) => {
-                        self.finish(agent, turn, json!({"kind": "error", "failure": failure}))?;
+                        self.end_step(agent, turn, step)?;
+                        self.finish(agent, turn, json!({"kind": "error", "error": failure}))?;
                         return Err(LoopError::Llm(failure));
                     }
                 }
@@ -184,7 +231,8 @@ impl<'a> AgentLoop<'a> {
                     request_id: None,
                     offload_images: None,
                 };
-                self.finish(agent, turn, json!({"kind": "error", "failure": failure}))?;
+                self.end_step(agent, turn, step)?;
+                self.finish(agent, turn, json!({"kind": "error", "error": failure}))?;
                 return Err(LoopError::Llm(failure));
             }
 
@@ -214,6 +262,7 @@ impl<'a> AgentLoop<'a> {
             let tool_calls = tool_calls(&content);
             for (name, call_id, arguments) in &tool_calls {
                 if signal.is_cancelled() {
+                    self.end_step(agent, turn, step)?;
                     self.finish(agent, turn, json!({"kind": "aborted"}))?;
                     return Err(LoopError::Cancelled);
                 }
@@ -222,6 +271,7 @@ impl<'a> AgentLoop<'a> {
                     call_id: call_id.clone(),
                     session_id: Some(agent.session_id().to_string()),
                     agent_id: Some(agent.id.to_string()),
+                    session: Some(agent.session.clone()),
                     working_dir: self.config.working_dir.clone(),
                     signal: signal.clone(),
                 };
@@ -273,7 +323,7 @@ impl<'a> AgentLoop<'a> {
                         request_id: None,
                         offload_images: None,
                     };
-                    self.finish(agent, turn, json!({"kind": "error", "failure": failure}))?;
+                    self.finish(agent, turn, json!({"kind": "error", "error": failure}))?;
                     return Err(LoopError::Llm(failure));
                 }
                 continue;
@@ -301,8 +351,18 @@ impl<'a> AgentLoop<'a> {
             request_id: None,
             offload_images: None,
         };
-        self.finish(agent, turn, json!({"kind": "error", "failure": failure}))?;
+        self.finish(agent, turn, json!({"kind": "error", "error": failure}))?;
         Err(LoopError::StepLimit(self.config.max_steps))
+    }
+
+    fn end_step(&self, agent: &mut Agent, turn: u64, step: u32) -> Result<(), LoopError> {
+        agent.session.append(
+            "step/end",
+            json!({"turn": turn, "step": step}),
+            None,
+            Vec::new(),
+        )?;
+        Ok(())
     }
 
     fn finish(&self, agent: &mut Agent, turn: u64, reason: Value) -> Result<(), LoopError> {
@@ -320,7 +380,7 @@ impl<'a> AgentLoop<'a> {
 fn next_turn(agent: &Agent) -> u64 {
     agent
         .session
-        .artifact()
+        .snapshot()
         .events
         .iter()
         .filter(|event| event.event_type == "turn/start")
@@ -357,10 +417,10 @@ mod tests {
     use dsh_llm::StreamChunk;
     use dsh_llm_replay::ReplayAdapter;
     use dsh_session::{SessionHeader, SessionStore};
-    use dsh_tools::{Tool, ToolError, ToolOutput, object_schema};
+    use dsh_tools::{TodoWriteTool, Tool, ToolError, ToolOutput, object_schema};
     use dsh_types::{SessionId, TokenUsage, ToolCallId};
     use serde_json::json;
-    use std::sync::Arc;
+    use std::sync::{Arc, Mutex};
 
     struct Echo;
 
@@ -442,6 +502,30 @@ mod tests {
         ]
     }
 
+    fn todo_script() -> Vec<StreamChunk> {
+        let arguments = "{\"todos\":[{\"content\":\"a\",\"status\":\"pending\"}]}";
+        vec![
+            StreamChunk::BlockStart {
+                index: 0,
+                block_type: "tool-call".to_owned(),
+            },
+            StreamChunk::ToolCallDelta {
+                index: 0,
+                id: ToolCallId::new("call_todo"),
+                name: Some("todo_write".to_owned()),
+                arguments_delta: arguments.to_owned(),
+            },
+            StreamChunk::BlockEnd {
+                index: 0,
+                block: json!({"type": "tool-call", "id": "call_todo", "name": "todo_write", "arguments": arguments}),
+            },
+            StreamChunk::Usage {
+                usage: TokenUsage::default(),
+            },
+            finish(FinishReason::ToolCalls),
+        ]
+    }
+
     #[tokio::test]
     async fn runs_a_text_turn_and_logs_it() {
         let adapter = ReplayAdapter::new("replay", text_script());
@@ -464,9 +548,8 @@ mod tests {
             .expect("turn");
         assert_eq!(outcome.turn, 1);
         assert!(matches!(outcome.finish, FinishReason::Stop));
-        let types: Vec<&str> = agent
-            .session
-            .artifact()
+        let artifact = agent.session.snapshot();
+        let types: Vec<&str> = artifact
             .events
             .iter()
             .map(|event| event.event_type.as_str())
@@ -511,7 +594,8 @@ mod tests {
             .await
             .expect("turn");
         assert!(matches!(outcome.finish, FinishReason::Stop));
-        let events = &agent.session.artifact().events;
+        let artifact = agent.session.snapshot();
+        let events = &artifact.events;
         assert!(events.iter().any(|event| event.event_type == "tool/result"));
         assert_eq!(
             events
@@ -527,5 +611,120 @@ mod tests {
                 .count(),
             2
         );
+    }
+
+    #[tokio::test]
+    async fn threads_the_agent_session_into_tool_calls() {
+        // `sequence` replays the last script first: the todo call, then a stop.
+        let adapter = ReplayAdapter::sequence("replay", vec![text_script(), todo_script()]);
+        let mut registry = ToolRegistry::new();
+        registry
+            .register(Arc::new(TodoWriteTool::new()))
+            .expect("register");
+        let pipeline = ToolPipeline::default();
+        let agent_loop = AgentLoop::new(
+            &adapter,
+            &registry,
+            &pipeline,
+            LoopConfig::new("replay", "model"),
+        );
+        let mut agent = Agent::new(
+            AgentId::new("a1"),
+            SessionStore::new(SessionHeader::new(SessionId::new("s1"), 1)),
+        );
+        agent_loop
+            .run_turn(
+                &mut agent,
+                vec![json!({"type": "text", "text": "hi"})],
+                json!({"kind": "user"}),
+                CancellationToken::new(),
+            )
+            .await
+            .expect("turn");
+        let events = agent.session.snapshot().events;
+        let todo_write = events
+            .iter()
+            .find(|event| event.event_type == "todo/write")
+            .expect("todo/write event");
+        assert_eq!(
+            todo_write.data,
+            json!({"todos": [{"content": "a", "status": "pending"}]})
+        );
+        let tool_result = events
+            .iter()
+            .find(|event| event.event_type == "tool/result")
+            .expect("tool/result event");
+        assert_eq!(
+            tool_result.data["message"]["content"][0]["text"],
+            "Updated todo list: 1 pending, 0 in progress, 0 completed."
+        );
+    }
+
+    #[derive(Default)]
+    struct BoundaryRecorder {
+        seen: Mutex<Vec<(u64, u32)>>,
+    }
+
+    #[async_trait::async_trait]
+    impl PreStepHook for BoundaryRecorder {
+        async fn pre_step(&self, context: PreStepContext<'_>) -> Result<(), String> {
+            assert_eq!(context.provider, "replay");
+            self.seen.lock().unwrap().push((context.turn, context.step));
+            // A boundary rewrite is visible to the loop through the same handle.
+            let mut store = SessionStore::from_artifact(context.session.snapshot());
+            store
+                .append(
+                    "compaction/prune",
+                    json!({"shadowedSeqs": [], "step": context.step}),
+                    None,
+                    Vec::new(),
+                )
+                .expect("append");
+            context.session.replace(store);
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn runs_the_pre_step_hook_before_every_request() {
+        let adapter = ReplayAdapter::sequence("replay", vec![text_script(), tool_script()]);
+        let mut registry = ToolRegistry::new();
+        registry.register(Arc::new(Echo)).expect("register");
+        let pipeline = ToolPipeline::default();
+        let recorder = Arc::new(BoundaryRecorder::default());
+        let mut config = LoopConfig::new("replay", "model");
+        config.pre_step = Some(recorder.clone());
+        let agent_loop = AgentLoop::new(&adapter, &registry, &pipeline, config);
+        let mut agent = Agent::new(
+            AgentId::new("a1"),
+            SessionStore::new(SessionHeader::new(SessionId::new("s1"), 1)),
+        );
+        agent_loop
+            .run_turn(
+                &mut agent,
+                vec![json!({"type": "text", "text": "hi"})],
+                json!({"kind": "user"}),
+                CancellationToken::new(),
+            )
+            .await
+            .expect("turn");
+        assert_eq!(*recorder.seen.lock().unwrap(), vec![(1, 1), (1, 2)]);
+        let artifact = agent.session.snapshot();
+        assert_eq!(
+            artifact
+                .events
+                .iter()
+                .filter(|event| event.event_type == "compaction/prune")
+                .count(),
+            2
+        );
+        // The boundary writes land before the step they precede.
+        let types: Vec<&str> = artifact
+            .events
+            .iter()
+            .map(|event| event.event_type.as_str())
+            .collect();
+        assert_eq!(&types[2..4], &["compaction/prune", "step/start"]);
+        assert_eq!(artifact.events[2].data["step"], json!(1));
     }
 }

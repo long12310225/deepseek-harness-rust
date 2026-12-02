@@ -1,5 +1,7 @@
 bin.name = "dsh"
-args = ["--profile", "ılık ırmak", "--session-id"]
-env.add.DSH_HOME = "/tmp/dsh-oracle-home/missing-option-value"
+args = ["--profile", "ılık ırmak", "say hi"]
+env.add.DEEPSEEK_API_KEY = "mock-key"
+env.add.DEEPSEEK_BASE_URL = "http://127.0.0.1:8000/v1"
+env.add.DSH_HOME = "/tmp/dsh-oracle-home/hello"
 status.code = 1
 fs.sandbox = true

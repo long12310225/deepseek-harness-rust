@@ -1,0 +1,13 @@
+# Fixture profile's own patch layer: the plugin rows this sidecar test mounts.
+# Rows resolve relative to this file, so the plugins live beside it.
+- insert:
+    - id: fixture-basic
+      name: ./plugins/basic/index.js
+      config:
+        greeting: hello
+    - id: fixture-failing
+      name: ./plugins/failing/index.js
+    - id: fixture-client
+      name: ./plugins/client/index.js
+    - id: fixture-hostcall
+      name: ./plugins/hostcall/index.js

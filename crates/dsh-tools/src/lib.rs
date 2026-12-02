@@ -10,7 +10,7 @@ pub use schema::{
     assert_object_json_schema, assert_supported_json_schema, duplicate_names, object_schema,
     validate_json_schema_value,
 };
-pub use todo::{TodoItem, TodoWriteTool};
+pub use todo::{TodoConfig, TodoItem, TodoStatus, TodoWriteTool};
 
 use dsh_types::ToolSchema;
 use serde_json::Value;
@@ -50,6 +50,8 @@ pub struct ToolContext {
     pub session_id: Option<String>,
     /// Agent identity when one exists.
     pub agent_id: Option<String>,
+    /// The owning agent's session, when the caller has one.
+    pub session: Option<dsh_session::SessionHandle>,
     /// Working directory.
     pub working_dir: std::path::PathBuf,
     /// Cancellation.
@@ -64,9 +66,17 @@ impl ToolContext {
             call_id: call_id.into(),
             session_id: None,
             agent_id: None,
+            session: None,
             working_dir: working_dir.into(),
             signal: CancellationToken::new(),
         }
+    }
+
+    /// Attach the owning agent's session.
+    #[must_use]
+    pub fn with_session(mut self, session: dsh_session::SessionHandle) -> Self {
+        self.session = Some(session);
+        self
     }
 }
 
@@ -154,11 +164,113 @@ pub enum PreDecision {
     },
     /// Select canonical cancellation.
     Cancel,
-    /// Request approval; without an approval service this denies.
+    /// Request approval; without an approval gate this denies fail-closed.
     Ask {
-        /// Approval reason.
-        reason: String,
+        /// The asker's human-readable explanation of why it asks.
+        reason: Option<String>,
+        /// Localized presentation copy for a capable UI; never persisted.
+        display_reason: Option<Value>,
     },
+}
+
+/// The closed answer to one approval ask.
+///
+/// Mirrors the approval seam's outcome vocabulary so the pipeline can resolve a
+/// decision without depending on the approval service. Only [`Self::AllowedOnce`]
+/// is a grant.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ApprovalAnswer {
+    /// A one-shot grant for the requested action.
+    AllowedOnce,
+    /// The user refused.
+    Rejected,
+    /// The question was withdrawn or its answer arrived too late.
+    Cancelled,
+    /// No answerer could decide; consumers fail closed.
+    Unavailable,
+}
+
+/// A coded failure around approval resolution.
+///
+/// A failure that prevents a decision is never a grant: the pipeline records it
+/// as the call's structured error instead of running the tool.
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("{code}: {message}")]
+pub struct ApprovalFailure {
+    /// Stable machine code.
+    pub code: String,
+    /// Human-readable diagnostic.
+    pub message: String,
+}
+
+impl ApprovalFailure {
+    /// Build a coded failure.
+    #[must_use]
+    pub fn new(code: impl Into<String>, message: impl Into<String>) -> Self {
+        Self {
+            code: code.into(),
+            message: message.into(),
+        }
+    }
+}
+
+/// Resolves `Ask` pre-dispatch decisions through the host's approval seam.
+///
+/// The pipeline consults a gate only for an `Ask` decision and only when the
+/// call has a session to route and audit through. A missing gate never reaches
+/// this trait: the pipeline denies with the oracle's fail-closed fallback.
+#[async_trait::async_trait]
+pub trait ApprovalGate: Send + Sync {
+    /// Resolve one ask for `call`.
+    ///
+    /// `reason` is the asker's explanation and `display_reason` is localized
+    /// presentation copy for a capable UI; it is never persisted.
+    async fn decide(
+        &self,
+        call: &ToolCall,
+        context: &ToolContext,
+        reason: Option<&str>,
+        display_reason: Option<&Value>,
+    ) -> Result<ApprovalAnswer, ApprovalFailure>;
+}
+
+/// Error code recorded when the user rejected the call.
+pub const APPROVAL_REJECTED: &str = "APPROVAL_REJECTED";
+/// Error code recorded when the approval request was withdrawn.
+pub const APPROVAL_CANCELLED: &str = "APPROVAL_CANCELLED";
+/// Error code recorded when no approval channel could decide.
+pub const APPROVAL_UNAVAILABLE: &str = "APPROVAL_UNAVAILABLE";
+/// Canonical error code for cancellation before a tool body was invoked.
+pub const ABORTED_BEFORE_DISPATCH: &str = "ABORTED_BEFORE_DISPATCH";
+
+/// The oracle's model-facing reason for a user refusal.
+#[must_use]
+pub fn approval_rejected_reason(tool: &str) -> String {
+    format!("the user rejected tool \"{tool}\"")
+}
+
+/// The oracle's model-facing reason for a withdrawn request.
+#[must_use]
+pub fn approval_cancelled_reason(tool: &str) -> String {
+    format!("approval for tool \"{tool}\" was cancelled")
+}
+
+/// The oracle's model-facing reason when no approval channel can decide.
+#[must_use]
+pub fn approval_unavailable_reason(tool: &str) -> String {
+    format!("tool \"{tool}\" requires approval, but no approval channel is available")
+}
+
+/// The oracle's model-facing reason when the call has no agent to route it.
+#[must_use]
+pub fn approval_agent_required_reason(tool: &str) -> String {
+    format!("tool \"{tool}\" requires approval, but the call has no agent to route it through")
+}
+
+/// The oracle's model-facing reason when no approval seam is mounted.
+#[must_use]
+pub fn approval_unsupported_reason(tool: &str) -> String {
+    format!("tool \"{tool}\" requires approval (not yet supported)")
 }
 
 /// A monotonic guard denial.
@@ -216,6 +328,9 @@ pub struct ToolPipeline {
     pub guards: Vec<Arc<dyn ToolGuard>>,
     /// Post-execute policies, in order.
     pub post: Vec<Arc<dyn PostToolPolicy>>,
+    /// Approval resolver for `Ask` pre-dispatch decisions, when the host mounts
+    /// an approval seam.
+    pub approval: Option<Arc<dyn ApprovalGate>>,
 }
 
 impl std::fmt::Debug for ToolPipeline {
@@ -225,6 +340,7 @@ impl std::fmt::Debug for ToolPipeline {
             .field("pre", &self.pre.len())
             .field("guards", &self.guards.len())
             .field("post", &self.post.len())
+            .field("approval", &self.approval.is_some())
             .finish()
     }
 }
@@ -366,17 +482,26 @@ impl ToolRegistry {
                 }
                 PreDecision::Cancel => {
                     return failure(
-                        "ABORTED_BEFORE_DISPATCH",
+                        ABORTED_BEFORE_DISPATCH,
                         "tool call cancelled".to_owned(),
                         None,
                     );
                 }
-                PreDecision::Ask { reason } => {
-                    return failure(
-                        "APPROVAL_REQUIRED",
-                        format!("approval required: {reason}"),
-                        None,
-                    );
+                PreDecision::Ask {
+                    reason,
+                    display_reason,
+                } => {
+                    if let Err((code, message)) = resolve_ask(
+                        pipeline.approval.as_deref(),
+                        &call,
+                        context,
+                        reason.as_deref(),
+                        display_reason.as_ref(),
+                    )
+                    .await
+                    {
+                        return failure(&code, message, None);
+                    }
                 }
             }
         }
@@ -448,6 +573,54 @@ fn failure(code: &str, message: String, reason: Option<String>) -> ToolExecution
     })
 }
 
+/// Resolve one `Ask` pre-dispatch decision.
+///
+/// The oracle's ordering is preserved: the missing-service fallback is decided
+/// before anything is asked, an agent-less call is refused without a prompt, and
+/// a cancelled answer that coincides with the caller's own cancellation becomes
+/// the canonical pre-dispatch abort instead of an approval denial.
+async fn resolve_ask(
+    approval: Option<&dyn ApprovalGate>,
+    call: &ToolCall,
+    context: &ToolContext,
+    reason: Option<&str>,
+    display_reason: Option<&Value>,
+) -> Result<(), (String, String)> {
+    let Some(gate) = approval else {
+        let message = reason.map_or_else(
+            || approval_unsupported_reason(&call.name),
+            |value| value.to_owned(),
+        );
+        return Err((APPROVAL_UNAVAILABLE.to_owned(), message));
+    };
+    if context.session.is_none() {
+        return Err((
+            APPROVAL_UNAVAILABLE.to_owned(),
+            approval_agent_required_reason(&call.name),
+        ));
+    }
+    match gate.decide(call, context, reason, display_reason).await {
+        Ok(ApprovalAnswer::AllowedOnce) => Ok(()),
+        Ok(ApprovalAnswer::Rejected) => Err((
+            APPROVAL_REJECTED.to_owned(),
+            approval_rejected_reason(&call.name),
+        )),
+        Ok(ApprovalAnswer::Cancelled) if context.signal.is_cancelled() => Err((
+            ABORTED_BEFORE_DISPATCH.to_owned(),
+            "tool call cancelled".to_owned(),
+        )),
+        Ok(ApprovalAnswer::Cancelled) => Err((
+            APPROVAL_CANCELLED.to_owned(),
+            approval_cancelled_reason(&call.name),
+        )),
+        Ok(ApprovalAnswer::Unavailable) => Err((
+            APPROVAL_UNAVAILABLE.to_owned(),
+            approval_unavailable_reason(&call.name),
+        )),
+        Err(failure) => Err((failure.code, failure.message)),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -509,6 +682,321 @@ mod tests {
 
     fn context() -> ToolContext {
         ToolContext::new("call_1", PathBuf::from("/tmp"))
+    }
+
+    fn session_context() -> ToolContext {
+        let session = dsh_session::SessionHandle::new(dsh_session::SessionStore::new(
+            dsh_session::SessionHeader::new(dsh_types::SessionId::new("approval"), 1),
+        ));
+        let mut context = context();
+        context.session = Some(session);
+        context
+    }
+
+    struct Ask {
+        reason: Option<&'static str>,
+        display_reason: Option<Value>,
+    }
+
+    impl Ask {
+        fn bare() -> Self {
+            Self {
+                reason: None,
+                display_reason: None,
+            }
+        }
+    }
+
+    impl PreToolPolicy for Ask {
+        fn decide(&self, _call: &ToolCall) -> PreDecision {
+            PreDecision::Ask {
+                reason: self.reason.map(str::to_owned),
+                display_reason: self.display_reason.clone(),
+            }
+        }
+    }
+
+    /// One recorded ask: its reason, its display copy, and the tool name.
+    type RecordedAsk = (Option<String>, Option<Value>, String);
+
+    #[derive(Default)]
+    struct RecordingGate {
+        answer: Option<Result<ApprovalAnswer, ApprovalFailure>>,
+        calls: std::sync::atomic::AtomicUsize,
+        asked: std::sync::Mutex<Vec<RecordedAsk>>,
+    }
+
+    impl RecordingGate {
+        fn answering(answer: ApprovalAnswer) -> Arc<Self> {
+            Arc::new(Self {
+                answer: Some(Ok(answer)),
+                ..Self::default()
+            })
+        }
+
+        fn failing(failure: ApprovalFailure) -> Arc<Self> {
+            Arc::new(Self {
+                answer: Some(Err(failure)),
+                ..Self::default()
+            })
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl ApprovalGate for RecordingGate {
+        async fn decide(
+            &self,
+            call: &ToolCall,
+            _context: &ToolContext,
+            reason: Option<&str>,
+            display_reason: Option<&Value>,
+        ) -> Result<ApprovalAnswer, ApprovalFailure> {
+            self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.asked.lock().expect("asked").push((
+                reason.map(str::to_owned),
+                display_reason.cloned(),
+                call.name.clone(),
+            ));
+            self.answer.clone().expect("gate answer")
+        }
+    }
+
+    #[derive(Default)]
+    struct CountingGuard {
+        checks: std::sync::atomic::AtomicUsize,
+    }
+
+    impl ToolGuard for CountingGuard {
+        fn check(&self, _call: &ToolCall) -> Option<GuardDenial> {
+            self.checks
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            None
+        }
+    }
+
+    fn failure_of(result: ToolExecutionResult) -> ToolFailure {
+        match result {
+            ToolExecutionResult::Failure(failure) => failure,
+            other => panic!("expected a failure, got {other:?}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn an_ask_without_a_gate_denies_with_the_oracle_fallback() {
+        let mut registry = ToolRegistry::new();
+        registry.register(Arc::new(Echo)).expect("register");
+        let guard = Arc::new(CountingGuard::default());
+        let mut pipeline = ToolPipeline::default();
+        pipeline.pre.push(Arc::new(Ask::bare()));
+        pipeline.guards.push(guard.clone());
+        let failure = failure_of(
+            registry
+                .execute(
+                    ToolCall::new("call_1", "echo", json!({"text": "hi"})),
+                    &session_context(),
+                    &pipeline,
+                )
+                .await,
+        );
+        assert_eq!(failure.error.code, APPROVAL_UNAVAILABLE);
+        assert_eq!(
+            failure.error.message,
+            "tool \"echo\" requires approval (not yet supported)"
+        );
+        assert_eq!(
+            failure.content,
+            vec![
+                json!({"type": "text", "text": "tool \"echo\" requires approval (not yet supported)"})
+            ]
+        );
+        // A refusal short-circuits every guard, as the oracle does.
+        assert_eq!(guard.checks.load(std::sync::atomic::Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn an_ask_forwards_its_reason_as_the_denial() {
+        let mut registry = ToolRegistry::new();
+        registry.register(Arc::new(Echo)).expect("register");
+        let mut pipeline = ToolPipeline::default();
+        pipeline.pre.push(Arc::new(Ask {
+            reason: Some("needs approval"),
+            display_reason: None,
+        }));
+        let failure = failure_of(
+            registry
+                .execute(
+                    ToolCall::new("call_1", "echo", json!({"text": "hi"})),
+                    &session_context(),
+                    &pipeline,
+                )
+                .await,
+        );
+        assert_eq!(failure.error.code, APPROVAL_UNAVAILABLE);
+        assert_eq!(failure.error.message, "needs approval");
+    }
+
+    #[tokio::test]
+    async fn an_agent_less_ask_is_refused_before_the_gate_is_consulted() {
+        let mut registry = ToolRegistry::new();
+        registry.register(Arc::new(Echo)).expect("register");
+        let gate = RecordingGate::answering(ApprovalAnswer::AllowedOnce);
+        let mut pipeline = ToolPipeline::default();
+        pipeline.pre.push(Arc::new(Ask::bare()));
+        pipeline.approval = Some(gate.clone());
+        let failure = failure_of(
+            registry
+                .execute(
+                    ToolCall::new("call_1", "echo", json!({"text": "hi"})),
+                    &context(),
+                    &pipeline,
+                )
+                .await,
+        );
+        assert_eq!(failure.error.code, APPROVAL_UNAVAILABLE);
+        assert_eq!(
+            failure.error.message,
+            "tool \"echo\" requires approval, but the call has no agent to route it through"
+        );
+        assert_eq!(gate.calls.load(std::sync::atomic::Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn allowed_once_runs_the_call_and_its_guards() {
+        let mut registry = ToolRegistry::new();
+        registry.register(Arc::new(Echo)).expect("register");
+        let gate = RecordingGate::answering(ApprovalAnswer::AllowedOnce);
+        let guard = Arc::new(CountingGuard::default());
+        let mut pipeline = ToolPipeline::default();
+        pipeline.pre.push(Arc::new(Ask {
+            reason: Some("hook wants a human"),
+            display_reason: Some(json!({"en": "Allow it?", "zh": "允许吗？"})),
+        }));
+        pipeline.approval = Some(gate.clone());
+        pipeline.guards.push(guard.clone());
+        let result = registry
+            .execute(
+                ToolCall::new("call_1", "echo", json!({"text": "hi"})),
+                &session_context(),
+                &pipeline,
+            )
+            .await;
+        assert!(
+            matches!(result, ToolExecutionResult::Success(_)),
+            "{result:?}"
+        );
+        assert_eq!(gate.calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+        assert_eq!(guard.checks.load(std::sync::atomic::Ordering::SeqCst), 1);
+        let asked = gate.asked.lock().expect("asked");
+        assert_eq!(asked[0].0.as_deref(), Some("hook wants a human"));
+        assert_eq!(
+            asked[0].1,
+            Some(json!({"en": "Allow it?", "zh": "允许吗？"}))
+        );
+        assert_eq!(asked[0].2, "echo");
+    }
+
+    #[tokio::test]
+    async fn a_rejection_and_a_withdrawal_deny_with_the_oracle_texts() {
+        for (answer, code, message) in [
+            (
+                ApprovalAnswer::Rejected,
+                APPROVAL_REJECTED,
+                "the user rejected tool \"echo\"",
+            ),
+            (
+                ApprovalAnswer::Cancelled,
+                APPROVAL_CANCELLED,
+                "approval for tool \"echo\" was cancelled",
+            ),
+            (
+                ApprovalAnswer::Unavailable,
+                APPROVAL_UNAVAILABLE,
+                "tool \"echo\" requires approval, but no approval channel is available",
+            ),
+        ] {
+            let mut registry = ToolRegistry::new();
+            registry.register(Arc::new(Echo)).expect("register");
+            let mut pipeline = ToolPipeline::default();
+            pipeline.pre.push(Arc::new(Ask::bare()));
+            pipeline.approval = Some(RecordingGate::answering(answer));
+            let failure = failure_of(
+                registry
+                    .execute(
+                        ToolCall::new("call_1", "echo", json!({"text": "hi"})),
+                        &session_context(),
+                        &pipeline,
+                    )
+                    .await,
+            );
+            assert_eq!(failure.error.code, code);
+            assert_eq!(failure.error.message, message);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_caller_cancellation_overtakes_a_cancelled_answer() {
+        let mut registry = ToolRegistry::new();
+        registry.register(Arc::new(Echo)).expect("register");
+        let mut pipeline = ToolPipeline::default();
+        pipeline.pre.push(Arc::new(Ask::bare()));
+        pipeline.approval = Some(RecordingGate::answering(ApprovalAnswer::Cancelled));
+        let context = session_context();
+        context.signal.cancel();
+        let failure = failure_of(
+            registry
+                .execute(
+                    ToolCall::new("call_1", "echo", json!({"text": "hi"})),
+                    &context,
+                    &pipeline,
+                )
+                .await,
+        );
+        assert_eq!(failure.error.code, ABORTED_BEFORE_DISPATCH);
+        assert_eq!(failure.error.message, "tool call cancelled");
+    }
+
+    #[tokio::test]
+    async fn a_gate_failure_is_a_structured_failure() {
+        let mut registry = ToolRegistry::new();
+        registry.register(Arc::new(Echo)).expect("register");
+        let mut pipeline = ToolPipeline::default();
+        pipeline.pre.push(Arc::new(Ask::bare()));
+        pipeline.approval = Some(RecordingGate::failing(ApprovalFailure::new(
+            "APPROVAL_AUDIT_FAILED",
+            "approval log append failed: boom",
+        )));
+        let failure = failure_of(
+            registry
+                .execute(
+                    ToolCall::new("call_1", "echo", json!({"text": "hi"})),
+                    &session_context(),
+                    &pipeline,
+                )
+                .await,
+        );
+        assert_eq!(failure.error.code, "APPROVAL_AUDIT_FAILED");
+        assert_eq!(failure.error.message, "approval log append failed: boom");
+    }
+
+    #[tokio::test]
+    async fn guards_do_not_run_after_a_pre_denial() {
+        let mut registry = ToolRegistry::new();
+        registry.register(Arc::new(Echo)).expect("register");
+        let guard = Arc::new(CountingGuard::default());
+        let mut pipeline = ToolPipeline::default();
+        pipeline.pre.push(Arc::new(Deny));
+        pipeline.guards.push(guard.clone());
+        let failure = failure_of(
+            registry
+                .execute(
+                    ToolCall::new("call_1", "echo", json!({"text": "hi"})),
+                    &context(),
+                    &pipeline,
+                )
+                .await,
+        );
+        assert_eq!(failure.error.code, "DENIED_BY_TEST");
+        assert_eq!(guard.checks.load(std::sync::atomic::Ordering::SeqCst), 0);
     }
 
     #[tokio::test]

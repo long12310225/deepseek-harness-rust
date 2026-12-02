@@ -1,5 +1,5 @@
 bin.name = "dsh"
-args = ["--profile", "straße", ""]
-env.add.DSH_HOME = "/tmp/dsh-oracle-home/blank-task"
+args = ["--profile", "👨‍👩‍👧 family"]
+env.add.DSH_HOME = "/tmp/dsh-oracle-home/sdk-unknown"
 status.code = 1
 fs.sandbox = true

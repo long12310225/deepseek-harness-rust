@@ -1,5 +1,5 @@
 bin.name = "dsh"
-args = ["--profile", ""]
-env.add.DSH_HOME = "/tmp/dsh-oracle-home/sdk-shutdown"
+args = ["--profile", "👨‍👩‍👧 family", "--json", ""]
+env.add.DSH_HOME = "/tmp/dsh-oracle-home/json-blank-task"
 status.code = 1
 fs.sandbox = true

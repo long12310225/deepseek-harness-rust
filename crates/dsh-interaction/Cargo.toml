@@ -1,0 +1,23 @@
+[package]
+name = "dsh-interaction"
+description = "Human-interaction seam: ask_user_question, its question/answer service, and the approval policy surface."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+dsh-session = { path = "../dsh-session", version = "0.1.0" }
+dsh-tools = { path = "../dsh-tools", version = "0.1.0" }
+dsh-types = { path = "../dsh-types", version = "0.1.0" }
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+tokio.workspace = true

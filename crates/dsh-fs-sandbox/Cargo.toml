@@ -9,3 +9,10 @@ authors.workspace = true
 repository.workspace = true
 
 [dependencies]
+dsh-fs = { path = "../dsh-fs", version = "0.1.0" }
+dsh-permissions = { path = "../dsh-permissions", version = "0.1.0" }
+dsh-sandbox = { path = "../dsh-sandbox", version = "0.1.0" }
+dsh-tools = { path = "../dsh-tools", version = "0.1.0" }
+
+[dev-dependencies]
+tempfile.workspace = true

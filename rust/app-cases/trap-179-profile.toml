@@ -1,5 +1,5 @@
 bin.name = "dsh"
-args = ["--profile", "👨‍👩‍👧 family", ""]
-env.add.DSH_HOME = "/tmp/dsh-oracle-home/blank-task"
+args = ["--profile", "👨‍👩‍👧 family"]
+env.add.DSH_HOME = "/tmp/dsh-oracle-home/sdk-malformed"
 status.code = 1
 fs.sandbox = true

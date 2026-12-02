@@ -1,4 +1,4 @@
-[package]
+﻿[package]
 name = "dsh-desktop-app"
 description = "Tauri desktop shell for DeepSeek Harness Rust."
 version.workspace = true
@@ -12,9 +12,12 @@ repository.workspace = true
 tauri-build.workspace = true
 
 [dependencies]
-tauri.workspace = true
-dsh-desktop = { path = "../../crates/dsh-desktop", version = "0.1.0" }
+tauri = { workspace = true, features = ["tray-icon", "image-ico", "image-png"] }
 dsh-web = { path = "../../crates/dsh-web", version = "0.1.0" }
+dsh-desktop = { path = "../../crates/dsh-desktop", version = "0.1.0" }
+serde_json.workspace = true
+url.workspace = true
+uuid.workspace = true
 
 [features]
 default = ["custom-protocol"]

@@ -1,5 +1,5 @@
 bin.name = "dsh"
-args = ["--profile", "sdk"]
-env.add.DSH_HOME = "/tmp/dsh-oracle-home/sdk-shutdown"
-status.code = 0
+args = ["--profile", "日本語", "--does-not-exist"]
+env.add.DSH_HOME = "/tmp/dsh-oracle-home/unknown-option"
+status.code = 1
 fs.sandbox = true

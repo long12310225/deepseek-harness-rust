@@ -1,5 +1,4 @@
 bin.name = "dsh"
-args = ["--profile", "héllo wörld"]
-env.add.DSH_HOME = "/tmp/dsh-oracle-home/sdk-unknown"
+args = ["--profile", "a b", "--help"]
 status.code = 1
 fs.sandbox = true

@@ -1,14 +1,1 @@
-file:///home/long/.npm/_npx/ba069bf3c62e8296/node_modules/@deepseek-ai/dsh-app-boot/lib/index.js:9662
-		if (template === void 0) throw new Error(`${binName}: profile ${JSON.stringify(name)} does not exist; create it with 'dsh plugin --profile ${name} add <package>'`);
-		                               ^
-
-Error: dsh: profile "👍🏽 thumbs" does not exist; create it with 'dsh plugin --profile 👍🏽 thumbs add <package>'
-    at loadProfile (file:///home/long/.npm/_npx/ba069bf3c62e8296/node_modules/@deepseek-ai/dsh-app-boot/lib/index.js:9662:34)
-    at prepareProfile (file:///home/long/.npm/_npx/ba069bf3c62e8296/node_modules/@deepseek-ai/dsh/lib/profile-boot-CNviJeja.js:219:18)
-    at composeProfile (file:///home/long/.npm/_npx/ba069bf3c62e8296/node_modules/@deepseek-ai/dsh/lib/profile-boot-CNviJeja.js:238:46)
-    at runProfile (file:///home/long/.npm/_npx/ba069bf3c62e8296/node_modules/@deepseek-ai/dsh/lib/profile-boot-CNviJeja.js:285:26)
-    at async Module.runCli (file:///home/long/.npm/_npx/ba069bf3c62e8296/node_modules/@deepseek-ai/dsh/lib/bin-W6I3O0EG.js:222:5)
-    at async runCli (file:///home/long/.npm/_npx/ba069bf3c62e8296/node_modules/@deepseek-ai/dsh/lib/bin.js:21:2)
-    at async file:///home/long/.npm/_npx/ba069bf3c62e8296/node_modules/@deepseek-ai/dsh/lib/bin.js:25:33
-
-Node.js v24.23.0
+Error: dsh: profile "日本語" does not exist; create it with 'dsh plugin --profile 日本語 add <package>'

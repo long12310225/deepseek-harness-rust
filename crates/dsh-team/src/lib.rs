@@ -1,183 +1,39 @@
-//! Shared team task board and message log.
+//! Shared-team task coordination: the durable task board, its model-facing
+//! tools, and the collaboration guidance the system prompt renders while Team
+//! mode is on.
+//!
+//! Every committed task revision is a `team/task` session event on the Team
+//! Lead's log; the mode selection is a `team/mode` event. Agent-to-agent
+//! messaging is the subagent inbox (`send_message`), not a second Team
+//! mailbox.
+//!
+//! # Wiring
+//!
+//! `dsh-cli::wiring` creates one [`TeamBoard`] for the root agent's session,
+//! selects the mode with [`TeamBoard::set_enabled`], and registers the four
+//! tools with [`register_team_tools`]. Team mode is a deployment selection
+//! (`DSH_TEAM`); while it is off the tools stay mounted and every call fails
+//! closed with [`codes::TEAM_DISABLED`], the same refusal the board returns.
 
 #![forbid(unsafe_code)]
 
-use std::collections::BTreeMap;
-
-/// Task state.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum TaskStatus {
-    /// Not started.
-    Pending,
-    /// Being worked.
-    InProgress,
-    /// Finished.
-    Completed,
-    /// Needs help.
-    Blocked,
-}
-
-impl TaskStatus {
-    /// Stable string.
-    #[must_use]
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Pending => "pending",
-            Self::InProgress => "in_progress",
-            Self::Completed => "completed",
-            Self::Blocked => "blocked",
-        }
-    }
-}
-
-/// One board task.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Task {
-    /// Stable id.
-    pub id: String,
-    /// Short title.
-    pub title: String,
-    /// State.
-    pub status: TaskStatus,
-    /// Optional owner.
-    pub assignee: Option<String>,
-    /// Append-only notes.
-    pub notes: Vec<String>,
-    /// Last update in Unix epoch milliseconds.
-    pub updated_at: u64,
-}
-
-/// One team message.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct TeamMessage {
-    /// Sender id.
-    pub from: String,
-    /// Text.
-    pub text: String,
-    /// Unix epoch milliseconds.
-    pub at: u64,
-}
-
-/// Shared board.
-#[derive(Debug, Default)]
-pub struct TeamBoard {
-    tasks: BTreeMap<String, Task>,
-    messages: Vec<TeamMessage>,
-    next_task: u64,
-}
-
-impl TeamBoard {
-    /// Create an empty board.
-    #[must_use]
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Add a task and return its id.
-    pub fn add_task(&mut self, title: impl Into<String>, assignee: Option<String>) -> String {
-        self.next_task += 1;
-        let id = format!("task-{}", self.next_task);
-        let now = now_millis();
-        self.tasks.insert(
-            id.clone(),
-            Task {
-                id: id.clone(),
-                title: title.into(),
-                status: TaskStatus::Pending,
-                assignee,
-                notes: Vec::new(),
-                updated_at: now,
-            },
-        );
-        id
-    }
-
-    /// Update one task's status.
-    pub fn set_status(&mut self, id: &str, status: TaskStatus) -> Result<(), String> {
-        let task = self
-            .tasks
-            .get_mut(id)
-            .ok_or_else(|| format!("unknown task {id}"))?;
-        task.status = status;
-        task.updated_at = now_millis();
-        Ok(())
-    }
-
-    /// Assign one task.
-    pub fn assign(&mut self, id: &str, assignee: impl Into<String>) -> Result<(), String> {
-        let task = self
-            .tasks
-            .get_mut(id)
-            .ok_or_else(|| format!("unknown task {id}"))?;
-        task.assignee = Some(assignee.into());
-        task.updated_at = now_millis();
-        Ok(())
-    }
-
-    /// Append a note to one task.
-    pub fn note(&mut self, id: &str, note: impl Into<String>) -> Result<(), String> {
-        let task = self
-            .tasks
-            .get_mut(id)
-            .ok_or_else(|| format!("unknown task {id}"))?;
-        task.notes.push(note.into());
-        task.updated_at = now_millis();
-        Ok(())
-    }
-
-    /// Read one task.
-    #[must_use]
-    pub fn task(&self, id: &str) -> Option<&Task> {
-        self.tasks.get(id)
-    }
-
-    /// Tasks in id order.
-    #[must_use]
-    pub fn tasks(&self) -> Vec<&Task> {
-        self.tasks.values().collect()
-    }
-
-    /// Append one team message.
-    pub fn message(&mut self, from: impl Into<String>, text: impl Into<String>) {
-        self.messages.push(TeamMessage {
-            from: from.into(),
-            text: text.into(),
-            at: now_millis(),
-        });
-    }
-
-    /// Messages in arrival order.
-    #[must_use]
-    pub fn messages(&self) -> &[TeamMessage] {
-        &self.messages
-    }
-}
-
-fn now_millis() -> u64 {
-    use std::time::{SystemTime, UNIX_EPOCH};
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|duration| duration.as_millis().min(u128::from(u64::MAX)) as u64)
-        .unwrap_or(0)
-}
-
+mod board;
+mod error;
 #[cfg(test)]
-mod tests {
-    use super::*;
+mod integration_tests;
+mod task;
+mod tools;
 
-    #[test]
-    fn board_tracks_tasks_and_messages() {
-        let mut board = TeamBoard::new();
-        let id = board.add_task("Port fs tools", Some("a1".to_owned()));
-        assert_eq!(id, "task-1");
-        board
-            .set_status(&id, TaskStatus::InProgress)
-            .expect("status");
-        board.note(&id, "started").expect("note");
-        assert_eq!(board.task(&id).unwrap().status, TaskStatus::InProgress);
-        assert_eq!(board.task(&id).unwrap().notes, vec!["started"]);
-        board.message("a1", "hello");
-        assert_eq!(board.messages().len(), 1);
-        assert!(board.set_status("missing", TaskStatus::Completed).is_err());
-    }
-}
+pub use board::{
+    CreateTaskRequest, DEFAULT_MAX_TASKS, TeamBoard, TeamTaskAction, UpdateTaskRequest,
+};
+pub use error::{TeamError, TeamOutcome, codes};
+pub use task::{
+    TaskGraphViolation, TeamTaskSnapshot, TeamTaskStatus, TeamTaskView,
+    assert_task_graph_candidate, named_task_value, project_task_view, required_text, task_ready,
+    task_view_schema, write_scope,
+};
+pub use tools::{
+    TEAM_POLICY, TEAM_POLICY_RETIREMENT, TEAM_TOOL_NAMES, TeamTaskCreateTool, TeamTaskGetTool,
+    TeamTaskListTool, TeamTaskUpdateTool, register_team_tools, team_policy_text,
+};

@@ -49,7 +49,7 @@ impl DeepSeekConfig {
         let base_url = std::env::var("DEEPSEEK_BASE_URL")
             .unwrap_or_else(|_| "https://api.deepseek.com".to_owned());
         let api_key = std::env::var("DEEPSEEK_API_KEY")
-            .map_err(|_| failure("AUTH", "DEEPSEEK_API_KEY is not set", None))?;
+            .map_err(|_| failure("MISSING_CREDENTIAL", "llm-deepseek: no API key for provider route \"deepseek-official\"; store DEEPSEEK_API_KEY through the credentials service (the web Models page writes it), or export DEEPSEEK_API_KEY in the launching environment", None))?;
         Ok(Self {
             base_url,
             api_key,

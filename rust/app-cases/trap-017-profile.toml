@@ -1,5 +1,5 @@
 bin.name = "dsh"
-args = ["--profile", "👍🏽 thumbs", "--does-not-exist"]
-env.add.DSH_HOME = "/tmp/dsh-oracle-home/unknown-option"
+args = ["--profile", "straße", ""]
+env.add.DSH_HOME = "/tmp/dsh-oracle-home/blank-task"
 status.code = 1
 fs.sandbox = true

@@ -1,91 +1,84 @@
-//! Subagent descriptors and fork/seed session creation.
+//! Subagent creation, child execution, control, and model-facing tools.
+//!
+//! The crate owns the Service Definition side of the subagent seam: a named
+//! provider registry, a manager that runs each child as a real agent turn on its
+//! own session, durable parent/child linkage (`subagent/descriptor` and
+//! `subagent/catalog` session events), model-facing agent names and paths,
+//! agent-to-agent messaging, discovery, input waiting, and cancellation.
+//!
+//! Child turns execute through [`dsh_agent_loop::LoopDependencies`] over the
+//! existing [`dsh_agent_loop::AgentLoop`]; the loop itself is unchanged.
+//!
+//! # Wiring
+//!
+//! `dsh-cli::wiring` mounts the service: both providers
+//! ([`ProviderProfile::spawn`] as `spawn`, [`ProviderProfile::fork`] as `fork`),
+//! both delegation tools ([`DelegationToolConfig::spawn`] /
+//! [`DelegationToolConfig::fork`]), and the shared control tools. The manager's
+//! [`dsh_agent_loop::LoopDependencies`] are built over a
+//! [`dsh_agent_loop::ToolRegistrySlot`] that the host publishes after
+//! registering those tools, so children run over the same registry as the root
+//! agent instead of a snapshot taken before they existed.
 
 #![forbid(unsafe_code)]
 
-use dsh_session::{SessionArtifact, SessionFormatError, SessionStore, now_millis};
-use dsh_types::SessionId;
-use serde_json::json;
-use std::collections::BTreeMap;
+mod assistant_output;
+mod catalog;
+mod depth;
+mod descriptor;
+mod error;
+mod manager;
+mod messages;
+mod names;
+mod tools;
 
-/// Subagent lifecycle state.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum SubagentStatus {
-    /// Created but not started.
-    Pending,
-    /// Running a turn.
-    Running,
-    /// Finished successfully.
-    Completed,
-    /// Failed or was stopped.
-    Failed,
-}
+pub use assistant_output::{
+    AssistantOutputFold, final_assistant_output, join_assistant_stream_text,
+};
+pub use catalog::{
+    CatalogMode, SUBAGENT_CATALOG_VERSION, SubagentCatalogEntry, catalog_entries, catalog_names,
+    establish_catalog_child, establish_external_catalog_child,
+};
+pub use depth::{assert_subagent_max_depth, delegation_depth_of, resolve_child_depth};
+pub use descriptor::{
+    SUBAGENT_DESCRIPTOR_VERSION, SubagentDescriptor, SubagentDescriptorMode, descriptor_payload,
+    fold_subagent_descriptor, snapshot_subagent_descriptor,
+};
+pub use error::{SubagentError, SubagentErrorCode, SubagentOutcome};
+pub use manager::{
+    ActivationReceipt, ActivationSpec, ChildActivity, DEFAULT_MAX_ACTIVE_SUBAGENTS,
+    DEFAULT_MAX_DEPTH, DEFAULT_WAIT_TIMEOUT, Delivery, DescendantEntry, DiagnosticReason,
+    InterruptAuthority, LifecycleSink, MemberNames, ProviderCapabilities, ProviderProfile,
+    SeedPolicy, SubagentCapacity, SubagentLifecycle, SubagentManager, WaitOutcome,
+};
+pub use messages::{
+    RESULT_DELIVERY_GUIDANCE, StopReason, SubagentResult, agent_message_content,
+    agent_message_source, settlement_message, settlement_summary, with_result_delivery_guidance,
+};
+pub use names::{
+    ROOT_AGENT_NAME, SiblingNameReservations, agent_address, is_agent_name, join_agent_path,
+    parent_agent_path, quote,
+};
+pub use tools::{
+    DELEGATION_RETIREMENT, DELEGATION_SECTION, DESCRIPTION_PARAMETER, DelegationToolConfig,
+    InterruptAgentTool, ListAgentsTool, NAME_PARAMETER, SUBAGENT_DELEGATION_CONTEXT,
+    SendMessageTool, SubagentTool, WaitAgentTool, delegation_depth_text, delegation_guidance_text,
+    register_control_tools, register_delegation_tool, subagent_identity_text,
+    validate_wait_timeout, wait_value,
+};
 
-/// One subagent descriptor.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SubagentDescriptor {
-    /// Stable identity.
-    pub id: String,
-    /// Short label.
-    pub label: String,
-    /// Model used by the child.
-    pub model: String,
-    /// Session identity.
-    pub session_id: String,
-    /// Current state.
-    pub status: SubagentStatus,
-}
-
-/// Descriptors by id.
-#[derive(Default, Debug)]
-pub struct SubagentRegistry {
-    agents: BTreeMap<String, SubagentDescriptor>,
-}
-
-impl SubagentRegistry {
-    /// Create an empty registry.
-    #[must_use]
-    pub fn new() -> Self {
-        Self::default()
-    }
-
-    /// Insert a descriptor, rejecting duplicate ids.
-    pub fn insert(&mut self, descriptor: SubagentDescriptor) -> Result<(), String> {
-        if self.agents.contains_key(&descriptor.id) {
-            return Err(format!("duplicate subagent {}", descriptor.id));
-        }
-        self.agents.insert(descriptor.id.clone(), descriptor);
-        Ok(())
-    }
-
-    /// Update one descriptor's status.
-    pub fn set_status(&mut self, id: &str, status: SubagentStatus) -> Result<(), String> {
-        let descriptor = self
-            .agents
-            .get_mut(id)
-            .ok_or_else(|| format!("unknown subagent {id}"))?;
-        descriptor.status = status;
-        Ok(())
-    }
-
-    /// List descriptors in id order.
-    #[must_use]
-    pub fn list(&self) -> Vec<&SubagentDescriptor> {
-        self.agents.values().collect()
-    }
-}
-
-/// Create a child session seeded from a parent prefix.
+/// Fork a child session seeded from a parent log prefix.
 ///
 /// The child header records `parentSession`, `isSeeded`, and `seedLength`; the
 /// next event is the inherited cut marker `session/end-seed {inherited:true}`.
 pub fn fork_session(
-    parent: &SessionArtifact,
-    child_id: SessionId,
+    parent: &dsh_session::SessionArtifact,
+    child_id: dsh_types::SessionId,
     inherited_event_count: Option<u64>,
-) -> Result<SessionStore, SessionFormatError> {
+) -> Result<dsh_session::SessionStore, dsh_session::SessionFormatError> {
     let total = parent.events.len() as u64;
     let cut = inherited_event_count.unwrap_or(total).min(total);
-    let time = now_millis();
+    let time = dsh_session::now_millis();
     let mut header = dsh_session::SessionHeader::new(child_id, time);
     header.parent_session = Some(parent.header.id.clone());
     header.is_seeded = true;
@@ -94,7 +87,7 @@ pub fn fork_session(
     header.cwd = parent.header.cwd.clone();
     header.origin = parent.header.origin.clone();
     header.agent_preset = parent.header.agent_preset.clone();
-    let mut store = SessionStore::new(header);
+    let mut store = dsh_session::SessionStore::new(header);
     for event in parent.events.iter().take(cut as usize) {
         store.append_at(
             event.event_type.clone(),
@@ -107,7 +100,7 @@ pub fn fork_session(
     store.append_at(
         "session/end-seed",
         time,
-        json!({"inherited": true}),
+        serde_json::json!({"inherited": true}),
         None,
         Vec::new(),
     )?;
@@ -131,7 +124,8 @@ mod tests {
     fn forks_a_seeded_child() {
         let parent = fixture();
         let cut = 3u64;
-        let child = fork_session(&parent, SessionId::new("child"), Some(cut)).expect("fork");
+        let child =
+            fork_session(&parent, dsh_types::SessionId::new("child"), Some(cut)).expect("fork");
         let artifact = child.artifact();
         assert_eq!(
             artifact.header.parent_session.as_ref().unwrap().as_str(),
@@ -145,19 +139,5 @@ mod tests {
         );
         assert_eq!(artifact.events[cut as usize].event_type, "session/end-seed");
         assert_eq!(artifact.events[cut as usize].data["inherited"], true);
-    }
-
-    #[test]
-    fn registry_rejects_duplicates() {
-        let mut registry = SubagentRegistry::new();
-        let descriptor = SubagentDescriptor {
-            id: "a".to_owned(),
-            label: "A".to_owned(),
-            model: "m".to_owned(),
-            session_id: "s".to_owned(),
-            status: SubagentStatus::Pending,
-        };
-        registry.insert(descriptor.clone()).expect("first");
-        assert!(registry.insert(descriptor).is_err());
     }
 }
