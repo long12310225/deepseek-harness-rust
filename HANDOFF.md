@@ -218,6 +218,23 @@ Round update (W4.8, W9.1, W11.1):
   `windows-acl-run.exe` binary must ship beside `dsh.exe` (W11.2).
 - D-017 records the Windows rung and the remaining degradations.
 
+Round update (W9.2, W10.2, W11.2):
+
+- W9.2 is done: `dsh-browser` exposes the oracle's 24 browser-use tools plus the
+  6 vision-capability tools over a Playwright Node helper, with the pinned
+  result frames, ARIA snapshots, screenshot limits and an exclusive provider
+  registry; computer-use tools carry the platform matrix and fail closed.
+- W10.2/W11.2 are done as configuration, scripts, one Rust seam and docs: the
+  updater seam and localized update copy in `dsh-desktop`, Tauri updater
+  artifact config with a pubkey placeholder, the oracle-shaped feed generator
+  and release verifier, a credential-gated release workflow (macOS
+  sign/notarize, Linux bundles, Windows NSIS/MSI with `windows-acl-run` and
+  Authenticode), and the NSIS hooks that register `dsh://` and remove only their
+  own registration on uninstall.
+- Real signing certificates, the Tauri signing key and a macOS/Linux builder
+  run are the remaining external prerequisites; the updater plugin needs an
+  MSRV decision (it documents Rust >= 1.94 versus the workspace's 1.88).
+
 ### Windows host gate (2026-12)
 
 The oracle app-case corpus was re-recorded on this Windows host because the
