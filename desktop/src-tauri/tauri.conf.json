@@ -23,7 +23,7 @@
     "licenseFile": "../../LICENSE",
     "category": "DeveloperTool",
     "shortDescription": "Desktop shell for the Rust DeepSeek Harness host.",
-    "longDescription": "DeepSeek Harness is an agent harness. This desktop application runs the Rust harness host over loopback and serves the vendored React client in a Tauri 2 webview. The macOS dmg and the Linux AppImage and deb bundles are configured in tauri.macos.conf.json and tauri.linux.conf.json.",
+    "longDescription": "DeepSeek Harness is an agent harness. This desktop application runs the Rust harness host over loopback and serves the vendored React client in a Tauri 2 webview. The macOS dmg and the Linux AppImage and deb bundles are configured in tauri.macos.conf.json and tauri.linux.conf.json, the Windows NSIS and MSI installers in tauri.windows.conf.json, and the release updater in tauri.updater.conf.json.",
     "createUpdaterArtifacts": false,
     "icon": [
       "icons/32x32.png",

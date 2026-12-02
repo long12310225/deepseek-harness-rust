@@ -1,0 +1,522 @@
+name: release
+
+# Builds the three desktop release targets and assembles one release directory
+# with the update feeds the oracle publishes.
+#
+# Oracle: `.github/workflows/{macos-package,macos-intel-package,windows-package}.yml`
+# build one target per run and hand a retained directory to publication;
+# `apps/desktop-publisher/src/desktop-auto-update-environment.mjs` names the
+# channel feeds and picks the update destination;
+# `apps/desktop/.env.{macos,windows}.example` lists the credential names this
+# workflow accepts.
+#
+# Every step that needs a real credential is gated on that credential being
+# present, and prints an explicit notice when it is not, so a fork without
+# secrets still builds and inspects unsigned artifacts. The oracle only
+# publishes a notarized macOS package and a signed Windows package; this
+# workflow applies the same rule when it assembles feeds: a target without a
+# signature is reported and skipped, never silently published.
+#
+# Repository secrets, by platform:
+#   macOS   MACOS_CERTIFICATE (base64 .p12), MACOS_CERTIFICATE_PASSWORD,
+#           MACOS_SIGNING_IDENTITY, KEYCHAIN_PASSWORD
+#           plus one notarization set:
+#             APPLE_API_KEY (Key ID), APPLE_API_ISSUER, APPLE_API_KEY_P8 (.p8 contents)
+#             or APPLE_ID, APPLE_PASSWORD, APPLE_TEAM_ID
+#   Windows WINDOWS_CERTIFICATE (base64 .pfx), WINDOWS_CERTIFICATE_PASSWORD
+#   feeds   TAURI_SIGNING_PRIVATE_KEY, TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+#           (create them with `cargo tauri signer generate`; the public key goes
+#           into desktop/src-tauri/tauri.updater.conf.json)
+# Repository variable:
+#   DESKTOP_DOWNLOAD_ORIGIN  default https://download.deepseek.com
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version (semver, e.g. 0.1.0 or 0.1.0-nightly.1)"
+        type: string
+        required: true
+      channel:
+        description: "Update channel these artifacts are labelled with"
+        type: choice
+        options: [stable, nightly]
+        default: stable
+        required: true
+      publish_feed:
+        description: "Assemble a publishable feed (requires qualified signing)"
+        type: boolean
+        default: false
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: "1"
+  RELEASE_VERSION: ${{ inputs.version }}
+  RELEASE_CHANNEL: ${{ inputs.channel || 'stable' }}
+  DOWNLOAD_ORIGIN: ${{ vars.DESKTOP_DOWNLOAD_ORIGIN || 'https://download.deepseek.com' }}
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      channel: ${{ steps.version.outputs.channel }}
+    steps:
+      - name: Resolve the release version and channel
+        id: version
+        shell: bash
+        run: |
+          set -eu
+          version="${RELEASE_VERSION:-${GITHUB_REF_NAME#v}}"
+          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
+            echo "::error::'$version' is not a semantic version"
+            exit 1
+          fi
+          case "$RELEASE_CHANNEL" in
+            stable|nightly) channel="$RELEASE_CHANNEL" ;;
+            *) echo "::error::unknown channel '$RELEASE_CHANNEL'"; exit 1 ;;
+          esac
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "channel=$channel" >> "$GITHUB_OUTPUT"
+          {
+            echo "## Release $version"
+            echo
+            echo "Channel: $channel"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  macos:
+    needs: plan
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: aarch64-apple-darwin
+            feed_target: mac-arm64
+          - target: x86_64-apple-darwin
+            feed_target: mac-x64
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Install the Tauri CLI
+        run: cargo install tauri-cli --version "^2" --locked
+      - name: Verify the release configuration
+        run: scripts/verify-release.sh
+      - name: Resolve signing availability
+        id: signing
+        shell: bash
+        env:
+          CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
+          KEYCHAIN: ${{ secrets.KEYCHAIN_PASSWORD }}
+          API_KEY: ${{ secrets.APPLE_API_KEY }}
+          API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          APPLE_ID_SECRET: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD_SECRET: ${{ secrets.APPLE_PASSWORD }}
+          UPDATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          set -eu
+          signed=false
+          notarized=false
+          updater=false
+          if [ -n "$CERTIFICATE" ] && [ -n "$CERTIFICATE_PASSWORD" ] && [ -n "$SIGNING_IDENTITY" ] && [ -n "$KEYCHAIN" ]; then
+            signed=true
+            if { [ -n "$API_KEY" ] && [ -n "$API_ISSUER" ] && [ -n "$API_KEY_P8" ]; } \
+              || { [ -n "$APPLE_ID_SECRET" ] && [ -n "$APPLE_PASSWORD_SECRET" ]; }; then
+              notarized=true
+            fi
+          fi
+          if [ "$signed" = true ] && [ -n "$UPDATE_KEY" ]; then updater=true; fi
+          echo "signed=$signed" >> "$GITHUB_OUTPUT"
+          echo "notarized=$notarized" >> "$GITHUB_OUTPUT"
+          echo "updater=$updater" >> "$GITHUB_OUTPUT"
+          if [ "$signed" = false ]; then
+            echo "::notice::MACOS_CERTIFICATE, MACOS_CERTIFICATE_PASSWORD, MACOS_SIGNING_IDENTITY, or KEYCHAIN_PASSWORD is empty: this build is unsigned and is not publishable or updatable."
+          elif [ "$notarized" = false ]; then
+            echo "::notice::The signing certificate is present without a notarization credential set: the package is signed but NOT notarized, so Gatekeeper may block it and it is not published (the oracle's internal-debugging-only case)."
+          fi
+          if [ "$updater" = false ]; then
+            echo "::notice::TAURI_SIGNING_PRIVATE_KEY is empty: no updater artifacts, no update feed for this target."
+          fi
+      - name: Materialize the notarization key
+        if: steps.signing.outputs.notarized == 'true'
+        shell: bash
+        env:
+          API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+          API_KEY_PATH: ${{ runner.temp }}/AuthKey.p8
+        run: |
+          set -eu
+          # APPLE_API_KEY_P8 carries the .p8 contents; an Apple ID credential
+          # set leaves it empty and Tauri notarizes with APPLE_ID instead.
+          if [ -n "$API_KEY_P8" ]; then
+            printf '%s' "$API_KEY_P8" > "$API_KEY_PATH"
+            test -s "$API_KEY_PATH"
+          fi
+      - name: Build the signed bundle
+        if: steps.signing.outputs.signed == 'true'
+        shell: bash
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
+          KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_API_KEY_PATH: ${{ runner.temp }}/AuthKey.p8
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          set -eu
+          args="--target ${{ matrix.target }} --bundles app,dmg"
+          if [ "${{ steps.signing.outputs.updater }}" = true ]; then
+            args="$args --config desktop/src-tauri/tauri.updater.conf.json"
+          fi
+          # shellcheck disable=SC2086 # the option list must word-split.
+          cargo tauri build $args
+      - name: Build the unsigned bundle
+        if: steps.signing.outputs.signed != 'true'
+        shell: bash
+        run: cargo tauri build --target "${{ matrix.target }}" --bundles app,dmg
+      - name: Verify the signature and the notarization ticket
+        if: steps.signing.outputs.signed == 'true'
+        shell: bash
+        env:
+          NOTARIZED: ${{ steps.signing.outputs.notarized }}
+        run: |
+          set -eu
+          app=$(find "target/${{ matrix.target }}/release/bundle/macos" -maxdepth 1 -name '*.app' -print -quit)
+          test -n "$app" || { echo "::error::no .app bundle was produced"; exit 1; }
+          codesign --verify --deep --strict --verbose=2 "$app"
+          if [ "$NOTARIZED" = true ]; then
+            spctl --assess --type execute --verbose=2 "$app"
+            for dmg in "target/${{ matrix.target }}/release/bundle/dmg/"*.dmg; do
+              xcrun stapler validate "$dmg"
+            done
+          else
+            echo "::warning::Notarization was skipped, so Gatekeeper assessment is not a release signal."
+          fi
+      - name: Stage this target's artifacts
+        shell: bash
+        run: |
+          set -eu
+          out="dist/pkg/${{ matrix.feed_target }}"
+          mkdir -p "$out"
+          bundle="target/${{ matrix.target }}/release/bundle/macos"
+          cp "$bundle"/*.app.tar.gz "$out"/ 2>/dev/null || true
+          cp "$bundle"/*.app.tar.gz.sig "$out"/ 2>/dev/null || true
+          cp "target/${{ matrix.target }}/release/bundle/dmg/"*.dmg "$out"/ 2>/dev/null || true
+          ls -la "$out"
+          if [ ! -f "$out"/*.app.tar.gz ]; then
+            echo "::error::no updater archive was produced for ${{ matrix.feed_target }}"
+            exit 1
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.feed_target }}-${{ needs.plan.outputs.version }}
+          path: dist/pkg/${{ matrix.feed_target }}/*
+          if-no-files-found: warn
+          retention-days: 14
+
+  linux:
+    needs: plan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Install the Tauri Linux build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev \
+            libayatana-appindicator3-dev librsvg2-dev patchelf libxdo-dev
+      - name: Install the Tauri CLI
+        run: cargo install tauri-cli --version "^2" --locked
+      - name: Verify the release configuration
+        run: scripts/verify-release.sh
+      - name: Resolve signing availability
+        id: signing
+        shell: bash
+        env:
+          UPDATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          set -eu
+          if [ -n "$UPDATE_KEY" ]; then
+            echo "updater=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "updater=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::TAURI_SIGNING_PRIVATE_KEY is empty: the AppImage builds without an updater signature and gets no update feed. The Linux desktop target is the port's own extension; the oracle ships no Linux desktop build."
+          fi
+      - name: Build the AppImage and the deb
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          set -eu
+          if [ "${{ steps.signing.outputs.updater }}" = true ]; then
+            cargo tauri build --bundles appimage,deb --config desktop/src-tauri/tauri.updater.conf.json
+          else
+            cargo tauri build --bundles appimage,deb
+          fi
+      - name: Stage this target's artifacts
+        shell: bash
+        run: |
+          set -eu
+          out="dist/pkg/linux-x64"
+          mkdir -p "$out"
+          cp target/release/bundle/appimage/*.AppImage "$out"/ 2>/dev/null || true
+          cp target/release/bundle/appimage/*.AppImage.sig "$out"/ 2>/dev/null || true
+          # Tauri archives the AppImage for the updater; carry it when present.
+          cp target/release/bundle/appimage/*.AppImage.tar.gz "$out"/ 2>/dev/null || true
+          cp target/release/bundle/appimage/*.AppImage.tar.gz.sig "$out"/ 2>/dev/null || true
+          cp target/release/bundle/deb/*.deb "$out"/ 2>/dev/null || true
+          ls -la "$out"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-x64-${{ needs.plan.outputs.version }}
+          path: dist/pkg/linux-x64/*
+          if-no-files-found: warn
+          retention-days: 14
+
+  windows:
+    needs: plan
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Install the Tauri CLI
+        run: cargo install tauri-cli --version "^2" --locked
+      - name: Verify the release configuration
+        shell: bash
+        run: scripts/verify-release.sh
+      - name: Stage windows-acl-run beside the application binary
+        shell: bash
+        run: |
+          set -eu
+          # The sandbox resolves its runner beside the running executable and
+          # fails closed without it (DECISIONS.md D-017), so the installer must
+          # carry it. Tauri's externalBin reads <name>-<target-triple>.exe and
+          # installs it as windows-acl-run.exe beside the app binary.
+          cargo build -p dsh-sandbox --bin windows-acl-run --release --target x86_64-pc-windows-msvc
+          mkdir -p desktop/src-tauri/binaries
+          cp target/x86_64-pc-windows-msvc/release/windows-acl-run.exe \
+             desktop/src-tauri/binaries/windows-acl-run-x86_64-pc-windows-msvc.exe
+          test -s desktop/src-tauri/binaries/windows-acl-run-x86_64-pc-windows-msvc.exe
+      - name: Resolve signing availability
+        id: signing
+        shell: pwsh
+        env:
+          CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+          UPDATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          $updater = if ($env:UPDATE_KEY) { 'true' } else { 'false' }
+          "updater=$updater" >> $env:GITHUB_OUTPUT
+          if (-not $updater.Equals('true')) {
+            Write-Output "::notice::TAURI_SIGNING_PRIVATE_KEY is empty: no updater artifacts and no update feed for win-x64."
+          }
+          if (-not $env:CERTIFICATE -or -not $env:CERTIFICATE_PASSWORD) {
+            "signed=false" >> $env:GITHUB_OUTPUT
+            Write-Output "::notice::WINDOWS_CERTIFICATE or WINDOWS_CERTIFICATE_PASSWORD is empty: this build is unsigned, SmartScreen will warn, and it is not publishable or updatable."
+            exit 0
+          }
+          $pfx = Join-Path $env:RUNNER_TEMP "windows-signing.pfx"
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:CERTIFICATE))
+          $password = ConvertTo-SecureString $env:CERTIFICATE_PASSWORD -AsPlainText -Force
+          Import-PfxCertificate -FilePath $pfx -CertStoreLocation Cert:\CurrentUser\My -Password $password | Out-Null
+          $thumbprint = (Get-PfxCertificate -FilePath $pfx).Thumbprint
+          # One overlay carries both the certificate and the updater settings;
+          # the Tauri CLI merges a single --config value over the base config.
+          $overlay = @{ bundle = @{ windows = @{ certificateThumbprint = $thumbprint } } }
+          if ($updater.Equals('true')) {
+            $updaterConfig = Get-Content desktop/src-tauri/tauri.updater.conf.json -Raw | ConvertFrom-Json
+            $overlay.bundle.createUpdaterArtifacts = $true
+            $overlay.plugins = $updaterConfig.plugins
+          }
+          $overlay | ConvertTo-Json -Depth 10 |
+            Set-Content -Path (Join-Path $env:RUNNER_TEMP "release.conf.json") -Encoding utf8
+          "signed=true" >> $env:GITHUB_OUTPUT
+      - name: Build the signed NSIS and MSI installers
+        if: steps.signing.outputs.signed == 'true'
+        shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          cargo tauri build --bundles nsis,msi --config (Join-Path $env:RUNNER_TEMP "release.conf.json")
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Build the unsigned NSIS and MSI installers
+        if: steps.signing.outputs.signed != 'true'
+        shell: pwsh
+        run: |
+          cargo tauri build --bundles nsis,msi
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify the installers
+        shell: pwsh
+        env:
+          SIGNED: ${{ steps.signing.outputs.signed }}
+        run: |
+          $nsis = Get-ChildItem target\release\bundle\nsis\*.exe -ErrorAction SilentlyContinue
+          if (-not $nsis) { throw "no NSIS installer was produced" }
+          $msi = Get-ChildItem target\release\bundle\msi\*.msi -ErrorAction SilentlyContinue
+          if (-not $msi) { throw "no MSI installer was produced" }
+          $runner = Get-Item desktop\src-tauri\binaries\windows-acl-run-x86_64-pc-windows-msvc.exe
+          if ($runner.Length -le 0) { throw "windows-acl-run was not staged" }
+          if ($env:SIGNED -eq 'true') {
+            foreach ($file in @($nsis) + @($msi)) {
+              $signature = Get-AuthenticodeSignature $file
+              if ($signature.Status -ne 'Valid') { throw "$($file.Name) is not validly signed: $($signature.Status)" }
+            }
+          } else {
+            Write-Output "::notice::The installers are unsigned; Authenticode verification was skipped."
+          }
+      - name: Stage this target's artifacts
+        shell: bash
+        run: |
+          set -eu
+          out="dist/pkg/win-x64"
+          mkdir -p "$out"
+          cp target/release/bundle/nsis/*-setup.exe "$out"/ 2>/dev/null || true
+          cp target/release/bundle/nsis/*-setup.exe.sig "$out"/ 2>/dev/null || true
+          cp target/release/bundle/msi/*.msi "$out"/ 2>/dev/null || true
+          ls -la "$out"
+          if [ ! -f "$out"/*-setup.exe ]; then
+            echo "::error::no NSIS installer was staged"
+            exit 1
+          fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: win-x64-${{ needs.plan.outputs.version }}
+          path: dist/pkg/win-x64/*
+          if-no-files-found: warn
+          retention-days: 14
+
+  feed:
+    needs: [plan, macos, linux, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - uses: actions/download-artifact@v4
+        with:
+          name: mac-arm64-${{ needs.plan.outputs.version }}
+          path: artifacts/mac-arm64
+      - uses: actions/download-artifact@v4
+        with:
+          name: mac-x64-${{ needs.plan.outputs.version }}
+          path: artifacts/mac-x64
+      - uses: actions/download-artifact@v4
+        with:
+          name: win-x64-${{ needs.plan.outputs.version }}
+          path: artifacts/win-x64
+      - uses: actions/download-artifact@v4
+        with:
+          name: linux-x64-${{ needs.plan.outputs.version }}
+          path: artifacts/linux-x64
+      - name: Inspect the collected artifacts
+        shell: bash
+        run: |
+          set -eu
+          find artifacts -type f -printf '%P %s\n' | sort
+      - name: Assemble the update feeds
+        shell: bash
+        run: |
+          set -eu
+          mkdir -p dist/release
+          for target in mac-arm64 mac-x64 win-x64 linux-x64; do
+            dir="artifacts/$target"
+            if [ ! -d "$dir" ]; then
+              echo "::notice::$target produced no artifacts"
+              continue
+            fi
+            payload=$(find "$dir" -maxdepth 1 \( -name '*.app.tar.gz' -o -name '*-setup.exe' -o -name '*.AppImage*' \) -print -quit)
+            if [ -z "$payload" ]; then
+              echo "::notice::$target has no update archive"
+              continue
+            fi
+            if ! find "$dir" -maxdepth 1 -name '*.sig' -print -quit | grep -q .; then
+              echo "::notice::$target has no updater signature (the build was unsigned): its feed is not generated, because no client can verify an unsigned feed"
+              continue
+            fi
+            prefix="$DOWNLOAD_ORIGIN/dsh-desk/bin/$target"
+            if [ "${{ needs.plan.outputs.channel }}" = stable ]; then prefix="$prefix/stable"; fi
+            node scripts/make-update-feed.mjs \
+              --target "$target" \
+              --version "${{ needs.plan.outputs.version }}" \
+              --channel "${{ needs.plan.outputs.channel }}" \
+              --artifacts "$dir" \
+              --out dist/release \
+              --base-url "$prefix" \
+              --notes "DeepSeek Harness ${{ needs.plan.outputs.version }}"
+            # Verify this target's feed beside its own artifacts.
+            case "$target" in
+              mac-*) feed="${{ needs.plan.outputs.channel }}-mac.yml" ;;
+              *) feed="${{ needs.plan.outputs.channel }}.yml" ;;
+            esac
+            cp "dist/release/$feed" "$dir"/
+            cp dist/release/latest.json "$dir"/
+            scripts/verify-release.sh --artifacts "$dir" \
+              --target "$target" \
+              --channel "${{ needs.plan.outputs.channel }}" \
+              --version "${{ needs.plan.outputs.version }}"
+          done
+          ls -la dist/release
+      - name: Verify the release configuration
+        shell: bash
+        run: scripts/verify-release.sh
+      - name: Gate publication on real credentials
+        shell: bash
+        env:
+          UPDATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          set -eu
+          if [ -z "$UPDATE_KEY" ]; then
+            echo "::notice::No updater signing key and no download credentials are configured: this run is a build and feed preview, not a publication. Set the secrets listed at the top of release.yml to qualify a release."
+            exit 0
+          fi
+          scripts/verify-release.sh --require-pubkey
+      - name: Publish the update feeds
+        if: inputs.publish_feed
+        shell: bash
+        env:
+          UPDATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          set -eu
+          if [ -z "$UPDATE_KEY" ]; then
+            echo "::error::publish_feed was requested without signing credentials; the assembled feeds are unsigned and must not be published"
+            exit 1
+          fi
+          echo "::notice::publish_feed was requested. This repository configures no upload transport, so the feeds and installers are attached to this run as artifacts. The oracle publishes through its COS uploader after validating a completion record, deployment, target, filenames, sizes, and SHA-512 (docs/install.md, 'Publication')."
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ needs.plan.outputs.version }}-${{ needs.plan.outputs.channel }}
+          path: dist/release/*
+          if-no-files-found: error
+          retention-days: 14

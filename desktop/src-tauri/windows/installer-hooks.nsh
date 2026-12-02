@@ -31,6 +31,11 @@
   !define DSH_PROTOCOL_LABEL "URL:DeepSeek Harness Protocol"
 !endif
 
+!macro NSIS_HOOK_PREINSTALL
+  ; Installation needs no pre-copy work. The hook exists so every hook name the
+  ; bundler may insert is defined, in both the installer and uninstaller build.
+!macroend
+
 !macro NSIS_HOOK_POSTINSTALL
   ; Written after the files land so $INSTDIR is final; the application also
   ; registers itself on first launch, and both writes are idempotent.
@@ -43,6 +48,10 @@
 !macroend
 
 !macro NSIS_HOOK_PREUNINSTALL
+  ; $0 and $1 belong to the generated uninstaller script; save them across the
+  ; comparison so this hook cannot disturb the caller's own registry work.
+  Push $0
+  Push $1
   ReadRegStr $0 HKCU "${DSH_PROTOCOL_KEY}\shell\open\command" ""
   StrCpy $1 '"$INSTDIR\${DSH_BINARY_NAME}" "%1"'
   StrCmp $0 $1 dsh_uninstall_remove
@@ -52,6 +61,8 @@
   DeleteRegKey HKCU "${DSH_PROTOCOL_KEY}"
   DeleteRegKey HKCU "${DSH_OWNER_KEY}"
   dsh_uninstall_done:
+  Pop $1
+  Pop $0
 !macroend
 
 !macro NSIS_HOOK_POSTUNINSTALL
