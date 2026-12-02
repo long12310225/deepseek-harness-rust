@@ -109,7 +109,7 @@ Status values: `open`, `claimed`, `in-progress`, `done`, `blocked`.
 | Unit | Status |
 |---|---|
 | W9.1 PTC runtime/workflow | done (`run_code` per-call TypeScript body over a Node child with the birpc dispatch protocol, `tool/ptc-dispatch*` session records, the `workflow` step engine and tool, abort/timeout/output limits, exact error texts; 28 tests. Subagent/jobs adapters and the SDK prompt section are composition follow-ups) |
-| W9.2 browser-use/computer-use | open |
+| W9.2 browser-use/computer-use | done (`dsh-browser`: 24 browser-use tools + 6 vision tools over the Playwright Node helper with byte-pinned result frames and ARIA snapshots, screenshot limits, exclusive provider registry; computer-use tools with the platform matrix and fail-closed `CUA_UNAVAILABLE`; 40+2 tests. Native CUA helpers are out of scope) |
 | W9.3 Office/LSP/terminal/worktrees/voice/connectors/forge | open |
 | W9.4 Platform downgrade matrix | open |
 
@@ -118,7 +118,7 @@ Status values: `open`, `claimed`, `in-progress`, `done`, `blocked`.
 | Unit | Status |
 |---|---|
 | W10.1 macOS dmg / Linux AppImage+deb | done (Tauri base + platform bundle configs with icons/resources/Info.plist deep-link scheme, desktop template, icon set script; a real macOS/Linux builder run is still unverified — tauri-cli is not on this host) |
-| W10.2 Signing, notarization, updater feed | open |
+| W10.2 Signing, notarization, updater feed | done (Tauri updater config + artifact signing placeholders, the updater seam in `dsh-desktop` with phases/feed headers/localized copy, `scripts/make-update-feed.mjs`, `scripts/verify-release.sh`, the release workflow with credential-gated macOS sign/notarize, Linux and Windows jobs; real certificates/TAURI signing key and the updater plugin/MSRV decision remain) |
 | W10.3 CLI install, PATH, `dsh://` | done (install/uninstall scripts with atomic link + install record + PATH guidance, macOS lsregister / Linux xdg-mime deep-link registration, Windows notes; live-tested under WSL) |
 | W10.4 Licenses, NOTICE, docs | done (root LICENSE + NOTICE with upstream attribution, docs/install.md, packaging CI job validating configs and scripts) |
 
@@ -127,5 +127,5 @@ Status values: `open`, `claimed`, `in-progress`, `done`, `blocked`.
 | Unit | Status |
 |---|---|
 | W11.1 ConPTY and Windows sandbox | done (ACL restricted-token runner `windows-acl-run` with capability SIDs, write-root DACLs + Low integrity label, kill-on-close Job, Partial enforcement per the oracle; real ConPTY backend with protocol replies, sanitizer, resize and kill; 10 real-confinement sandbox tests + 5 ConPTY tests; `windows-acl-run.exe` must ship beside `dsh.exe`) |
-| W11.2 NSIS/MSI packaging and updates | open |
+| W11.2 NSIS/MSI packaging and updates | done (NSIS per-user installer + MSI with a fixed WiX upgrade code, `windows-acl-run` as an external binary, installer hooks registering `dsh://` under HKCU and deleting only their own command on uninstall, Authenticode step in CI; real installer runs stay with W11.3) |
 | W11.3 Windows CI and manual acceptance | open |
