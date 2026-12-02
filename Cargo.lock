@@ -816,6 +816,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "dsh-browser"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "dsh-tools",
+ "regex",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "url",
+]
+
+[[package]]
 name = "dsh-cli"
 version = "0.1.0"
 dependencies = [
@@ -888,6 +905,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "dsh-web",
+ "semver",
  "serde",
  "serde_json",
  "tempfile",

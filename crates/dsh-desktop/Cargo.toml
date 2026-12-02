@@ -11,6 +11,7 @@ repository.workspace = true
 [dependencies]
 async-trait.workspace = true
 dsh-web = { path = "../dsh-web", version = "0.1.0" }
+semver.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 tokio.workspace = true

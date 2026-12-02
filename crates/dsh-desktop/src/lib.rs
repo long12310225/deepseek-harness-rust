@@ -26,6 +26,10 @@
 //! * [`supervisor`] - the in-process host supervisor: the Rust port runs the
 //!   web host in-process, so this drives [`dsh_web::start_server`] and its
 //!   handle with the same lifecycle the oracle drives over child IPC.
+//! * [`update`] - `apps/desktop/src/update-*.ts`, `update-schedule.ts`, and
+//!   `updates/electron-updater/*`: the update check, download, and installation
+//!   state machine behind a [`update::UpdateSource`] seam that opens no network
+//!   by default.
 
 #![forbid(unsafe_code)]
 
@@ -37,3 +41,4 @@ pub mod native;
 pub mod recovery;
 pub mod single_instance;
 pub mod supervisor;
+pub mod update;

@@ -89,6 +89,79 @@ pub struct Messages {
     pub mandatory_notification: &'static str,
     /// `unknownError`
     pub unknown_error: &'static str,
+    /// The desktop update copy (`update*`, `installAndRestart`, `later`).
+    pub update: UpdateMessages,
+}
+
+/// Update copy the shell and its dialogs render.
+///
+/// Oracle: the `update*` keys of `apps/desktop/src/locale.ts`. The failure
+/// summaries are the copy `desktopUpdateErrorSummary` selects; the status
+/// strings are what the update dialog shows while an operation runs.
+#[derive(Clone, Copy, Debug)]
+pub struct UpdateMessages {
+    /// `updateConfigurationFailed`
+    pub configuration_failed: &'static str,
+    /// `updateConfigurationRead`
+    pub configuration_read: &'static str,
+    /// `updateConfigurationFormat`
+    pub configuration_format: &'static str,
+    /// `updateConfigurationChannel`
+    pub configuration_channel: &'static str,
+    /// `updateConfigurationCleanup`
+    pub configuration_cleanup: &'static str,
+    /// `updateCheckFailedTitle`
+    pub check_failed_title: &'static str,
+    /// `updateCheckFailed`
+    pub check_failed: &'static str,
+    /// `updateCheckNetworkFailed`
+    pub check_network_failed: &'static str,
+    /// `updateDownloadFailed`
+    pub download_failed: &'static str,
+    /// `updateDownloadSpaceFailed`
+    pub download_space_failed: &'static str,
+    /// `updateDownloadPermissionFailed`
+    pub download_permission_failed: &'static str,
+    /// `updateDownloadBusyFailed`
+    pub download_busy_failed: &'static str,
+    /// `updateDownloadNetworkFailed`
+    pub download_network_failed: &'static str,
+    /// `updateInstallFailed`
+    pub install_failed: &'static str,
+    /// `updateInstallNetworkFailed`
+    pub install_network_failed: &'static str,
+    /// `updateStopFailed`
+    pub stop_failed: &'static str,
+    /// `updateTasksChanged`
+    pub tasks_changed: &'static str,
+    /// `updateTasksUnavailable`
+    pub tasks_unavailable: &'static str,
+    /// `updateFullscreenTimeout`
+    pub fullscreen_timeout: &'static str,
+    /// `updateFailedTitle`
+    pub failed_title: &'static str,
+    /// `updateTechnicalDetails`
+    pub technical_details: &'static str,
+    /// `updateCurrent`
+    pub current: &'static str,
+    /// `updateCurrentDetail` (carries `{version}`)
+    pub current_detail: &'static str,
+    /// `updateChecking`
+    pub checking: &'static str,
+    /// `updateAvailable` (carries `{version}`)
+    pub available: &'static str,
+    /// `updateDownloading` (carries `{percent}`)
+    pub downloading: &'static str,
+    /// `updateVerifying`
+    pub verifying: &'static str,
+    /// `updateInstalling`
+    pub installing: &'static str,
+    /// `updateDownloadedTitle` (carries `{version}`)
+    pub downloaded_title: &'static str,
+    /// `updateDownloadedDetail`
+    pub downloaded_detail: &'static str,
+    /// `updateDownloadedDetailWindows`
+    pub downloaded_detail_windows: &'static str,
 }
 
 /// English shell copy (`resolveDesktopLocale('en')`).
@@ -134,6 +207,39 @@ pub const EN: Messages = Messages {
     mandatory_ready: "Update ready",
     mandatory_notification: "Return to the application to confirm installation and restart.",
     unknown_error: "Unknown error",
+    update: UpdateMessages {
+        configuration_failed: "Update settings could not be applied. Fix the configuration file and restart, or select an update channel in Settings.",
+        configuration_read: "Settings file error; updates are paused",
+        configuration_format: "Settings file error; updates are paused",
+        configuration_channel: "Settings file error; updates are paused",
+        configuration_cleanup: "Updates paused: cannot discard previous update; restart the app",
+        check_failed_title: "Update Check Failed",
+        check_failed: "Could not check for updates. Please try again later.",
+        check_network_failed: "Could not check for updates. Check your connection and try again.",
+        download_failed: "Could not download the update. Please try again.",
+        download_space_failed: "Not enough disk space to download the update. Free up space, then retry.",
+        download_permission_failed: "Cannot write the update files. Check the folder permissions and retry.",
+        download_busy_failed: "An update file is in use. Close the program using it, then retry.",
+        download_network_failed: "Could not download the update. Check your connection and try again.",
+        install_failed: "Could not install the update. Please try again later.",
+        install_network_failed: "Could not install the update. Check your connection and try again.",
+        stop_failed: "Could not safely stop the tasks. The update has not been installed. Please try again later.",
+        tasks_changed: "New tasks have started. Confirm again to stop the tasks and update.",
+        tasks_unavailable: "Task status is unavailable. Try updating again when the workspace is ready.",
+        fullscreen_timeout: "Could not exit fullscreen. Exit fullscreen, then retry the update.",
+        failed_title: "Update Failed",
+        technical_details: "View technical details",
+        current: "You’re up to date!",
+        current_detail: "Current version: {version}",
+        checking: "Checking for updates…",
+        available: "New version available: {version}",
+        downloading: "Downloading {percent}%…",
+        verifying: "Verifying update files…",
+        installing: "Preparing to restart…",
+        downloaded_title: "Version {version} is ready to install",
+        downloaded_detail: "The app will close during the update and reopen automatically when it is complete.",
+        downloaded_detail_windows: "The app will close temporarily during the update and reopen automatically when it is complete.\n\nThe update may take some time. Please wait and do not launch the app again during installation.",
+    },
 };
 
 /// Simplified Chinese shell copy (`resolveDesktopLocale('zh-CN')`).
@@ -179,6 +285,39 @@ pub const ZH_CN: Messages = Messages {
     mandatory_ready: "更新已准备就绪",
     mandatory_notification: "返回应用确认安装并重启。",
     unknown_error: "未知错误",
+    update: UpdateMessages {
+        configuration_failed: "更新配置无法应用。请修正配置文件并重启，或在设置中选择更新渠道。",
+        configuration_read: "配置文件异常，更新已暂停",
+        configuration_format: "配置文件异常，更新已暂停",
+        configuration_channel: "配置文件异常，更新已暂停",
+        configuration_cleanup: "更新已暂停：无法清理旧更新，请重启应用",
+        check_failed_title: "更新检查失败",
+        check_failed: "检查更新失败，请稍后重试。",
+        check_network_failed: "检查更新失败，请检查网络连接后重试。",
+        download_failed: "下载更新失败，请重试。",
+        download_space_failed: "磁盘空间不足，无法下载更新。请释放空间后重试。",
+        download_permission_failed: "无法写入更新文件，请检查目录权限后重试。",
+        download_busy_failed: "更新文件正被占用，请关闭占用它的程序后重试。",
+        download_network_failed: "下载更新失败，请检查网络连接后重试。",
+        install_failed: "安装更新失败，请稍后重试。",
+        install_network_failed: "安装更新失败，请检查网络连接后重试。",
+        stop_failed: "未能安全停止任务，更新尚未安装，请稍后重试。",
+        tasks_changed: "有新任务开始运行，请重新确认是否停止任务并更新。",
+        tasks_unavailable: "无法确认任务状态，请在工作区就绪后重试更新。",
+        fullscreen_timeout: "无法退出全屏，请退出全屏后重试更新",
+        failed_title: "更新失败",
+        technical_details: "查看技术详情",
+        current: "已是最新版本",
+        current_detail: "当前版本：{version}",
+        checking: "正在检查更新…",
+        available: "发现新版本 {version}",
+        downloading: "正在下载 {percent}%…",
+        verifying: "正在校验更新文件…",
+        installing: "正在准备重启…",
+        downloaded_title: "新版本 {version} 已准备就绪",
+        downloaded_detail: "更新期间应用将暂时关闭，完成后会自动打开。",
+        downloaded_detail_windows: "更新期间应用将暂时关闭，完成后会自动打开。\n\n更新可能需要一些时间，请耐心等待，期间请勿重复启动应用。",
+    },
 };
 
 /// Shell language the desktop renders.

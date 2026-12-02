@@ -6,3 +6,17 @@ target/
 /tmp/
 /compat/fixtures/**/actual/
 /rust/app-cases/**/replay-report.md
+
+# Release outputs. The desktop bundles are built, never committed; the
+# packaging workflow assembles them under /dist/ and stages the Windows
+# sandbox runner into desktop/src-tauri/binaries/ before `cargo tauri build`.
+/dist/
+desktop/src-tauri/binaries/
+*.dmg
+*.app.tar.gz
+*.app.tar.gz.sig
+*-setup.exe
+*-setup.exe.sig
+*.msi
+*.AppImage
+*.deb
