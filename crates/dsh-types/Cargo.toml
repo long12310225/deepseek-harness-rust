@@ -1,0 +1,14 @@
+[package]
+name = "dsh-types"
+description = "Shared domain types: content blocks, messages, tool schemas, usage, branded IDs, errors."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true

@@ -1,0 +1,11 @@
+{"name":"version","args":["--version"]}
+{"name":"help-top","args":["--help"]}
+{"name":"headless-help","args":["--profile","headless","--help"]}
+{"name":"blank-task","args":["--profile","headless",""],"env":{"DSH_HOME":"/tmp/dsh-oracle-home/blank-task"}}
+{"name":"whitespace-task","args":["--profile","headless","   "],"env":{"DSH_HOME":"/tmp/dsh-oracle-home/whitespace-task"}}
+{"name":"unknown-option","args":["--profile","headless","--does-not-exist"],"env":{"DSH_HOME":"/tmp/dsh-oracle-home/unknown-option"}}
+{"name":"missing-option-value","args":["--profile","headless","--session-id"],"env":{"DSH_HOME":"/tmp/dsh-oracle-home/missing-option-value"}}
+{"name":"json-blank-task","args":["--profile","headless","--json",""],"env":{"DSH_HOME":"/tmp/dsh-oracle-home/json-blank-task"}}
+{"name":"hello","args":["--profile","headless","say hi"],"env":{"DEEPSEEK_BASE_URL":"http://127.0.0.1:8000/v1","DEEPSEEK_API_KEY":"mock-key","DSH_HOME":"/tmp/dsh-oracle-home/hello"}}
+{"name":"hello-json","args":["--profile","headless","--json","say hi"],"env":{"DEEPSEEK_BASE_URL":"http://127.0.0.1:8000/v1","DEEPSEEK_API_KEY":"mock-key","DSH_HOME":"/tmp/dsh-oracle-home/hello-json"}}
+{"name":"hello-stdin","args":["--profile","headless"],"stdin":"say hi\n","env":{"DEEPSEEK_BASE_URL":"http://127.0.0.1:8000/v1","DEEPSEEK_API_KEY":"mock-key","DSH_HOME":"/tmp/dsh-oracle-home/hello-stdin"}}

@@ -1,0 +1,8 @@
+target/
+**/node_modules/
+**/.pnpm-store/
+*.log
+.DS_Store
+/tmp/
+/compat/fixtures/**/actual/
+/rust/app-cases/**/replay-report.md

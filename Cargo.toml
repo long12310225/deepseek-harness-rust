@@ -1,0 +1,50 @@
+[workspace]
+resolver = "3"
+members = [
+  "crates/*",
+  "desktop/src-tauri",
+]
+exclude = ["vendor", "sidecar", "compat", "tools"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+license = "MIT"
+authors = ["DeepSeek Harness Rust contributors"]
+repository = "https://github.com/deepseek-ai/deepseek-harness-rust"
+
+[workspace.dependencies]
+anyhow = "1"
+async-trait = "0.1"
+axum = { version = "0.8", features = ["ws"] }
+clap = { version = "4", features = ["derive"] }
+eventsource-stream = "0.2"
+futures = "0.3"
+globset = "0.4"
+indexmap = { version = "2", features = ["serde"] }
+libc = "0.2"
+nix = { version = "0.30", features = ["signal", "process"] }
+notify = "8"
+portable-pty = "0.9"
+reqwest = { version = "0.12", default-features = false, features = ["json", "stream", "rustls-tls"] }
+regex = "1"
+rmcp = "0.12"
+rusqlite = { version = "0.37", features = ["bundled"] }
+schemars = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = "0.10"
+tauri = { version = "2", features = [] }
+tauri-build = { version = "2", features = [] }
+tempfile = "3"
+thiserror = "2"
+tokio = { version = "1", features = ["full"] }
+tokio-tungstenite = "0.28"
+tokio-util = { version = "0.7", features = ["rt"] }
+tower-http = { version = "0.6", features = ["compression-gzip", "cors", "fs", "trace"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
+uuid = { version = "1", features = ["serde", "v4"] }
+walkdir = "2"
+zstd = "0.13"

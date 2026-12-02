@@ -1,0 +1,60 @@
+{
+  "oracle": "@deepseek-ai/dsh@0.2.3-alpha.3",
+  "profile": "sdk",
+  "provider": "deepseek-official",
+  "model": "deepseek-v4-flash",
+  "mock": {
+    "baseURL": "http://127.0.0.1:8000/v1",
+    "apiKey": "mock-key",
+    "sequence": "success",
+    "successText": "Hello from mock."
+  },
+  "sessionId": "session-sdk-basic",
+  "cwd": "/tmp/dsh-sdk-cwd",
+  "home": "/tmp/dsh-oracle-sdk-yGkNq8",
+  "exit": {
+    "code": 0,
+    "signal": null
+  },
+  "timeline": [
+    {
+      "step": "initialize",
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 1,
+        "result": {
+          "serverInfo": {
+            "name": "deepseek-harness-sdk-runtime",
+            "version": "0.0.1"
+          }
+        }
+      }
+    },
+    {
+      "step": "session/prompt",
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 2,
+        "result": {
+          "messageId": "3c795251-515b-4189-8fc2-ddd680175baf"
+        }
+      }
+    },
+    {
+      "step": "session/wait",
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 3,
+        "result": {}
+      }
+    },
+    {
+      "step": "shutdown",
+      "response": {
+        "jsonrpc": "2.0",
+        "id": 4,
+        "result": {}
+      }
+    }
+  ]
+}

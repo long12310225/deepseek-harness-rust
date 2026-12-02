@@ -1,0 +1,4 @@
+bin.name = "dsh"
+args = ["--profile", "日本語", "--help"]
+status.code = 1
+fs.sandbox = true

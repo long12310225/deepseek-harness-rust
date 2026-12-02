@@ -1,0 +1,4 @@
+{"name":"sdk-unknown-method","args":["--profile","sdk"],"stdin":"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"no/such/method\"}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"shutdown\"}\n","env":{"DSH_HOME":"/tmp/dsh-oracle-home/sdk-unknown"}}
+{"name":"sdk-prompt-before-initialize","args":["--profile","sdk"],"stdin":"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"session/prompt\",\"params\":{\"sessionId\":\"session-sdk-before\",\"contentBlocks\":[{\"type\":\"text\",\"text\":\"hi\"}]}}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"shutdown\"}\n","env":{"DSH_HOME":"/tmp/dsh-oracle-home/sdk-before"}}
+{"name":"sdk-malformed-line","args":["--profile","sdk"],"stdin":"not json\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"shutdown\"}\n","env":{"DSH_HOME":"/tmp/dsh-oracle-home/sdk-malformed"}}
+{"name":"sdk-shutdown-only","args":["--profile","sdk"],"stdin":"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"shutdown\"}\n","env":{"DSH_HOME":"/tmp/dsh-oracle-home/sdk-shutdown"}}

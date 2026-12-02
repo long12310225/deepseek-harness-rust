@@ -1,0 +1,13 @@
+[package]
+name = "dsh-permissions"
+description = "Permission presets, approval flow, and additional writable roots."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+dsh-tools = { path = "../dsh-tools", version = "0.1.0" }
+serde_json.workspace = true

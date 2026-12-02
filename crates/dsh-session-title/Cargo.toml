@@ -1,0 +1,11 @@
+[package]
+name = "dsh-session-title"
+description = "Automatic session title generation and limits."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]

@@ -1,0 +1,14 @@
+[package]
+name = "dsh-agent"
+description = "Agent handles, registry, inbox, and agent/* events."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+dsh-session = { path = "../dsh-session", version = "0.1.0" }
+dsh-types = { path = "../dsh-types", version = "0.1.0" }
+serde_json.workspace = true

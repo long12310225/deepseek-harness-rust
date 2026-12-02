@@ -1,0 +1,11 @@
+[package]
+name = "dsh-sandbox"
+description = "Platform sandbox backends: macOS sandbox-exec and Linux bubblewrap/landlock."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
