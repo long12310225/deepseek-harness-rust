@@ -11,6 +11,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
 import type { ParsedInstallSpec } from "./install-spec.js";
+import { assertBundlePlatform } from "./platform.js";
 import { PROFILE_PATCH_FILENAME, ProfileError } from "./profile.js";
 
 /** Root manifest filename inside a profile directory. */
@@ -210,6 +211,7 @@ export function declaresBundle(manifest: ProfileManifest): boolean {
   const bundle = dsh["bundle"];
   if (bundle === undefined) return false;
   if (!isRecord(bundle)) throw new ProfileError("dsh.bundle must be an object");
+  assertBundlePlatform(bundle["platforms"]);
   const patch = bundle["patch"];
   if (typeof patch === "string") return true;
   if (Array.isArray(patch) && patch.every(entry => typeof entry === "string")) return true;

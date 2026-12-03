@@ -1024,6 +1024,24 @@ impl SessionStore {
         self.append_at(event_type, time, data, surface_op, source_event_seqs)
     }
 
+    /// Append one ignorable event, the shape a plugin record uses.
+    ///
+    /// An ignorable event is skipped by a reader that does not know its type;
+    /// `append` stays non-ignorable.
+    pub fn append_ignorable(
+        &mut self,
+        event_type: impl Into<String>,
+        data: Value,
+    ) -> Result<SessionEvent, SessionFormatError> {
+        let now = now_millis();
+        let time = self
+            .artifact
+            .events
+            .last()
+            .map_or(now, |event| event.time.max(now));
+        self.append_with(event_type.into(), time, data, None, Vec::new(), true)
+    }
+
     /// Append one event with an explicit time.
     pub fn append_at(
         &mut self,
@@ -1033,7 +1051,25 @@ impl SessionStore {
         surface_op: Option<SurfaceOp>,
         source_event_seqs: Vec<u64>,
     ) -> Result<SessionEvent, SessionFormatError> {
-        let event_type = event_type.into();
+        self.append_with(
+            event_type.into(),
+            time,
+            data,
+            surface_op,
+            source_event_seqs,
+            false,
+        )
+    }
+
+    fn append_with(
+        &mut self,
+        event_type: String,
+        time: u64,
+        data: Value,
+        surface_op: Option<SurfaceOp>,
+        source_event_seqs: Vec<u64>,
+        ignorable: bool,
+    ) -> Result<SessionEvent, SessionFormatError> {
         if event_type.is_empty() {
             return Err(SessionFormatError::Malformed(
                 "event type must not be empty".to_owned(),
@@ -1066,7 +1102,7 @@ impl SessionStore {
             time,
             event_type,
             data,
-            ignorable: false,
+            ignorable,
             source_event_seqs,
             surface_op,
         };

@@ -11,6 +11,7 @@
  */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { assertBundlePlatform } from "./platform.js";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { applyEntryPatches, parseEntryYaml } from "@deepseek-ai/cordis-plugin-include";
@@ -184,6 +185,7 @@ export function composeProfile(request) {
             if (!isRecord(declaration)) {
                 throw new ProfileError(`${packageName}: package.json declares no dsh.bundle`);
             }
+            assertBundlePlatform(declaration["platforms"]);
             files = bundlePatchFiles(declaration, join(packageDir, "package.json")).map(file => join(packageDir, file));
         }
         catch (error) {

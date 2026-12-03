@@ -85,3 +85,29 @@ the gate therefore runs `cargo test --workspace` first, then re-runs the
 reported crates alone (`cargo test -p <crate>`); `cargo fmt --check`,
 `cargo clippy --workspace --all-targets --all-features -- -D warnings` and
 `rust-anything app replay` are unaffected.
+
+## rust-anything on the WSL host (2026-12)
+
+- Built from `/home/long/work/github/rust-anything` @ `f1596dd` with
+  `cargo install --path … --locked`; reports `rust-anything 5.1.1` and installs
+  to `/e/opt/rust/cargo/bin/rust-anything` (on `PATH`).
+- The read-only oracle checkout on this host is
+  `/home/long/work/github/deepseek-harness` at the pinned
+  `841f76d3c51966375ebed9b25512ebce4ac02079`.
+
+## Node 24 for the sidecar (2026-12)
+
+- Installed with `PATH="$HOME/.local/share/pnpm/bin:$PATH" pnpm env use --global 24.22.3`;
+  the binary lives at `$HOME/.local/share/pnpm/bin/node`.
+- Run sidecar build/tests with that directory first on `PATH`:
+  `PATH="$HOME/.local/share/pnpm/bin:$PATH" pnpm -C sidecar/plugin-host test`.
+
+## Vendored frontend browser roster (2026-12)
+
+- The shell needs `vendor/dsh-frontend/dist/client-modules.json` plus
+  `dist/client-modules/`; regenerate after upgrading the frontend:
+  `pnpm -C vendor/dsh-frontend install --ignore-scripts`
+  then `pnpm -C vendor/dsh-frontend run vendor:client-modules`.
+- The generated dist files are tracked; `node_modules` and the pnpm lockfile
+  are not. `scripts/vendor-client-modules.mjs` copies only the core roster's
+  `lib/client.js` bundles (no source maps).

@@ -40,7 +40,7 @@ Deferred by design:
   `/e/opt/node24/bin`.
 - The oracle recorder uses `npx @deepseek-ai/dsh@0.2.3-alpha.3`; the source
   checkout's libraries are not built. The version matches the pinned commit.
-- MSRV is 1.88 (D-011). Session migration oracle policy is D-012.
+- MSRV is 1.89 (D-011). Session migration oracle policy is D-012.
 - Tauri Linux dependencies were installed with apt; `bwrap` is present.
 
 ## Next actions
@@ -233,7 +233,7 @@ Round update (W9.2, W10.2, W11.2):
   own registration on uninstall.
 - Real signing certificates, the Tauri signing key and a macOS/Linux builder
   run are the remaining external prerequisites; the updater plugin needs an
-  MSRV decision (it documents Rust >= 1.94 versus the workspace's 1.88).
+  MSRV decision (it documents Rust >= 1.94 versus the workspace's 1.89).
 
 ### Windows host gate (2026-12)
 
@@ -330,3 +330,996 @@ Still unwired, with the reason:
 - **SDK app.** `--profile sdk` still builds its own minimal registry per prompt;
   the new services are only composed by the headless app.
 - **Sandbox/shell wiring** stays as previously recorded (W5.3 next).
+
+## Round update (W9.3a - Session working directory)
+
+- `crates/dsh-working-directory` ports `packages/session/working-directory`:
+  `get`/`set`/`ensure`, the `workspace-root/change` durable event, per-session
+  serialization, original-project recovery, the `WORKING_DIRECTORY_INVALID` /
+  `_NOT_FOUND` / `_UNAVAILABLE` codes and the oracle's transition message
+  texts. 13 tests cover independent sessions, projection folding from a fork
+  log, fallback recording, recovery, rejection of files/empty/cancelled paths,
+  unchanged-operation silence, concurrent relative changes, and disposal.
+- Deviations, both explicit: the oracle registers a session projection and
+  injects the transition notice through the agent inbox. The port folds the
+  same projection state from the shared session log on demand, and exposes the
+  notice through `NoticeSink` because the port's agent loop has no general
+  inbox yet. `context_text` supplies the `working-directory:current` context
+  for the host to mount; it is not yet wired into `dsh-system-prompt`.
+- Next W9.3 unit: the experimental worktree service, whose working-directory
+  dependency now exists. Then document/LSP/connectors/forge.
+
+## Round update (W9.3b - retained Git worktrees)
+
+- `crates/dsh-worktree` ports `packages/experimental/worktree`: create (pin,
+  branch/path collision rules, fetch of a remote-tracking base, clean/smudge/
+  process filter overrides, prepare→checkout phases), enter (pool containment,
+  registered-worktree lookup, detached branch), exit (longest recorded
+  containing checkout, source checkout return), restore (canonical-pool
+  identity, locked registration, branch recreation), generated names, the
+  `plugin:worktree/created` / `plugin:worktree/entered` projection fold, and
+  removal inspection. 22 tests drive real Git repositories: pinned HEAD with
+  preserved source edits/index, pool `.gitignore`, nested worktrees, existing
+  checkout entry, symlink escape refusal, branch/path collisions, restore with
+  and without the branch, configured pool/prefix, UUID names, phase callbacks,
+  and disposal.
+- Supporting ports: `dsh-session` gained `append_ignorable` (plugin records are
+  ignorable events and the writer previously had no way to mark one), and
+  `dsh-subprocess::SubprocessSpawnSpec` gained `unset_env` so Git child
+  environments can drop inherited repository/config selectors while still
+  honoring a caller-supplied override.
+- Deviations, all explicit: the Cordis service, session-projection registry,
+  and Workspace-archive listener become `WorktreeService`,
+  `fold_worktree_projection`, and `cleanup_checkout` seams; the host still has
+  to mount them and drive archive events. Streamed `git worktree list` /
+  `git status` output is collected under a 64 MiB stdout bound instead of a
+  per-field stream. Directory allocation runs in trusted Rust host code
+  instead of the oracle's Node child.
+- Next W9.3 unit: document (`office-kit` + `tool-document`), then LSP and the
+  connector/forge packages.
+
+## Round update (W7.4a - market index format 1)
+
+- `crates/dsh-plugin-market-index` ports
+  `packages/util/plugin-market-index`: format-1 validation with the oracle's
+  `path reason` diagnostics, localized text (string or `en`-bearing language
+  map), declared category/label/sort-key references, icon URL resolution and
+  32 KiB inline-data limit, descending SemVer version order, plugin install
+  targets (`name@version`, pinned `git+…#commit&path:/dir`), and the Git index
+  source address grammar (`isGit…`, `parseGit…`, `gitMarketIndexSource`).
+  17 tests mirror the oracle spec, including exact error strings, origin-relative
+  icons, `__proto__` ids, canonical clone URLs without options, and a file-origin
+  icon refusal.
+- The DSH engine range is validated with the Rust `semver` crate after
+  normalizing node-semver's space-separated comparators, hyphen ranges, and
+  `||` alternatives to what `VersionReq` accepts.
+- Not ported in this unit: `MarketSearch`'s MiniSearch scoring/relevance
+  ordering (the catalog schema and filters are ready), the market repository
+  cache/fetch worker, detail pages, and the market UI. Those remain W7.4.
+
+## Round update (W7.4b - market search, ordering, and paging)
+
+- `crates/dsh-plugin-market` ports `packages/boot/plugin-market/src/search.ts`
+  and the query half of its `types.ts`: `MarketQuery`/`MarketSort`, publisher
+  order, category and label filters, CJK-aware term tokenization (overlapping
+  pairs plus the last character), AND across query terms, prefix matching and
+  the oracle's length-gated edit distance, `index`/`relevance`/`published`/`key`
+  orders with missing values last, and offset/limit paging with `total` and
+  `next_offset`. 6 tests replay the oracle's `SEARCHABLE` fixture, including
+  Chinese/Japanese queries, typo matching, filters, both sort directions, and
+  paging.
+- Documented deviation: relevance ordering sums each term's best field weight
+  (name/title 3, keywords 2, description/author/taxonomy 1) instead of
+  MiniSearch's BM25-like score. Membership, filters, and the non-relevance
+  orders are exact; NFKC normalization is not applied yet (lowercase folding is).
+- Remaining W7.4: the market service and index-source fetch/cache worker,
+  listing compatibility/installation annotations, detail pages, market UI, and
+  the upgrade flow.
+
+## Round update (W7.4c/W7.4d - listing annotations and install specs)
+
+- `crates/dsh-plugin-manager` ports the reading half of
+  `packages/boot/plugin-manager/src/install-spec.ts`: `parse_install_spec` for
+  registry/path/tarball/Git forms (with the oracle's refusal texts and host
+  extraction) and `pinned_git_origin`, including pnpm's saved forms, scp
+  addresses, ports, `.git`, and `path:` directories. 6 tests mirror the oracle
+  spec. Not yet ported from that module: `dependencySpec` and
+  `classifyInstallFailure`.
+- `crates/dsh-plugin-market::listing` ports `listingOf`, `installationOf`, and
+  `compatibilityOf`: annotated versions (install target, DSH compatibility via
+  `dsh_plugin_bridge::evaluate`, exempted issues), stable/prerelease default
+  selection, every installation status (not-installed, installed,
+  update-available, different-version, provided), and a Git update only when
+  the market commit is newer and `pinned_git_origin` matches the recorded
+  source. 6 tests cover the status matrix, prerelease defaults, incompatible
+  default skipping, exemptions, and same/different Git directories.
+- Remaining W7.4: the market service and source fetch/cache worker, the
+  `search`/`readEntryDetail` Remote methods, detail pages, UI, and the upgrade
+  flow. The listing and compatibility building blocks are now available.
+
+## Round update (W7.4e - index source URLs)
+
+- `crates/dsh-plugin-market::source` ports `index-url.ts` and the `sources()`
+  normalization of `index.ts`: `normalize_index_url` (Git `git+` canonicalization
+  through `parse_git_market_index_source`, absolute http(s) checks, credential
+  and fragment refusal), `index_sources` (exact-duplicate collapse, canonicality
+  diagnostics, unusable sources retained as written), and `normalize_index_list`
+  (configured URLs kept as written, new URLs normalized, canonical duplicate
+  refusal). Every refusal is a `MarketRemoteError` with the oracle's
+  `plugin-market/invalid-index-url` code and `{url, reason}` details.
+- 4 tests cover canonicalization, each reason (`not-absolute`, `scheme`,
+  `credentials-or-fragment`, `git-source`, `duplicate`), unusable-source
+  reporting, and relative-list normalization.
+- Remaining W7.4: the fetch/cache service that reads index bodies and validates
+  them, the `search`/`readEntryDetail` Remote methods, the repository/detail
+  readers, UI, and the upgrade flow.
+
+## Round update (W7.4f - market index fetch/cache service)
+
+- `crates/dsh-plugin-market::service` ports the service half of
+  `packages/boot/plugin-market/src/index.ts`: `PluginMarket` over a
+  `MarketFetcher` seam and a `ProfileFacts` seam, with `MarketConfig` defaults
+  (15 s, 128 MiB, 10 min TTL), a `Clock` for tests, `list_indexes`, `search`
+  (limit validation, paging, listing annotations), and `entry`. Failures carry
+  the oracle's `plugin-market/unknown-index`, `invalid-index-url` (reason
+  `configured`), `fetch-failed`, `invalid-index` (`{url, path, reason}`), and
+  `invalid-query` codes/details; the last read error is remembered per URL and
+  cleared by a successful read.
+- The cache is serialized per URL: concurrent non-refresh reads share the first
+  fetch, TTL expiry or `refresh` reads again, and a caller-supplied `fetchedAt`
+  pins the cached document. Concurrent `refresh` reads are serialized instead
+  of sharing one in-flight promise; this is the documented deviation.
+- `HttpMarketFetcher` refuses redirects, asks for JSON, enforces the byte bound
+  while streaming, and honors the deadline and disposal token. Git index bodies
+  still need the repository cache (next unit), and `parseIndexInWorker` becomes
+  an in-process parse.
+- 8 new service tests cover source listing/errors, TTL/pin/refresh, paging and
+  annotations, remembered failures and recovery, invalid JSON, unknown and
+  noncanonical sources, limit validation, and shared concurrent reads.
+
+## Round update (W7.4g - plugin_market tool)
+
+- `crates/dsh-plugin-market::tool` ports `tools.ts` and `error.ts` over
+  `PluginMarket`: `list_indexes` (invalid Git sources filtered like
+  `canListIndex`), `list_plugins` (page defaults/bounds, index order for blank
+  text, relevance for non-blank text, default-version payload, version count),
+  and `list_versions` (paged versions, unlisted-bundle refusal), returning the
+  oracle's JSON-string shapes. `english` truncates to 300 UTF-16 code units
+  with an ellipsis; `iso_timestamp` reproduces `toISOString()` for integer Unix
+  seconds. Tool failures use `PLUGIN_MARKET_INDEX_NOT_FOUND`,
+  `PLUGIN_MARKET_INVALID_INDEX_URL`, `PLUGIN_MARKET_FETCH_FAILED`,
+  `PLUGIN_MARKET_INVALID_INDEX`, `PLUGIN_MARKET_PLUGIN_NOT_FOUND`,
+  `PLUGIN_MARKET_FAILED`, plus `INVALID_ARGS` for the tool's own validation.
+- 7 tests cover index filtering/titles, default-version and paging payloads,
+  relevance text, version listing and unlisted bundles, argument validation,
+  market error mapping, truncation, and ISO timestamps.
+- Deviations: truncation stops on a character boundary instead of splitting a
+  surrogate pair; the Cordis `defineTool` registration/schema stays host-side,
+  so this module is the validated read implementation the host wraps.
+
+## Round update (W7.4h - pluginMarket Remote namespace)
+
+- `crates/dsh-web::market` serves the `pluginMarket` namespace: `listIndexes`
+  returns the configured source summaries (array, as the oracle's Remote
+  method does), `search` validates the `{url, query}` payload (extracting
+  `refresh`/`fetchedAt`), calls `PluginMarket::search`, and returns the
+  `MarketSearchResult` wire shape. `setIndexes` answers
+  `plugin-market/settings-unavailable` because this host composes no market
+  settings/profile entry; `readEntryDetail` is not registered yet, so an
+  uncomposed detail reader answers `gateway/invocation-unavailable`.
+- `MARKET_METHODS` joins the method registry, `WebServerConfig` and
+  `Dispatcher` gained `with_market`, and `Dispatcher::call` (with its
+  `try_call`/`try_call_value` helpers) is now async so the read can await the
+  fetch. The server's unary handler awaits it; the three sync dispatcher tests
+  became `#[tokio::test]`.
+- 6 tests cover an unmounted market, index summaries before/after a read,
+  annotated search pages, `setIndexes`, remote failure codes, and malformed
+  query arguments. All 124 `dsh-web` lib tests plus the integration suites pass.
+
+## Round update (W9.3c - LSP stdio framing)
+
+- New `crates/dsh-lsp` ports `packages/lsp/lsp-stdio/src/framing.ts`:
+  `encode_message` frames compact UTF-8 JSON with the byte-length header;
+  `MessageDecoder` streams partial chunks, emits every complete body in order,
+  ignores headers other than `Content-Length`, bounds the header block at 64 KiB
+  and each body at the configured limit, and raises `LSP_PROTOCOL_ERROR` /
+  `LSP_MESSAGE_TOO_LARGE` with the oracle's diagnostics. `Content-Length`
+  parsing mirrors `Number(value)` for decimals, exponents, hex, and an empty
+  value.
+- 12 tests mirror `framing.spec.ts`: UTF-8 length, single/multiple/split
+  frames, header/body split, case-insensitive headers, size limits, missing and
+  invalid lengths, unterminated and oversized headers, and invalid JSON.
+- Next LSP units: the JSON-RPC connection (request ids, notifications,
+  cancellation, timeouts), then the server host/instance/translate layers and
+  the `tool-lsp` tool.
+
+## Round update (W9.3d - LSP JSON-RPC connection)
+
+- `crates/dsh-lsp::connection` ports `connection.ts` over supplied
+  `AsyncRead`/`AsyncWrite` streams: numeric id allocation and correlation,
+  requests/notifications/`$/cancelRequest`, server→client requests answered by
+  a `ServerRequestHandler` (default: static `workspace/configuration`,
+  lifecycle no-ops, and the `workspace/applyEdit` refusal), a spawned read pump
+  with the framing decoder, fatal decoder/write/EOF propagation to every
+  pending request, `peek_next_id`, and `closed()`. Error codes add
+  `LSP_SERVER_ERROR` and `LSP_SERVER_EXITED`.
+- 8 tests use in-memory duplex streams: result correlation/ids, JSON-RPC error
+  responses, notifications and cancellation, configuration and lifecycle
+  answers, the `applyEdit` refusal, framing failure, EOF close, and write
+  failure.
+- Deviation for now: the connection takes streams rather than spawning the
+  server, because `dsh-subprocess` currently exposes a fixed stdin string and
+  captured readers, not a live piped stdin. The next LSP unit adds process
+  spawn with managed-range termination and wires this connection to it, then
+  the host/instance/translate layers and `tool-lsp`.
+
+## Round update (W9.3e - LSP process spawn)
+
+- `crates/dsh-lsp::process` adds `LspProcessSpec`/`LspProcess`: spawn with
+  piped stdin/stdout/stderr, the ambient environment from
+  `dsh_subprocess::merged_environment` plus the spec's overrides, a fresh Unix
+  process group, the connection bound to the child's pipes, a bounded stderr
+  tail (keep-last-N), a wait task that records exit, and
+  `terminate` (SIGTERM to the group → grace → SIGKILL). `Drop` force-kills a
+  live group; `LSP_SPAWN_FAILED` covers a failed spawn.
+- 4 Unix tests spawn `/bin/sh`: a fixed scripted response correlated through the
+  connection, stderr + cwd capture, a missing executable, and terminate →
+  exit → closed connection.
+- Deviation: non-Unix managed-range signaling still relies on kill-on-drop and
+  remains part of W11.3; the live stdin/stdout pipe is owned here rather than by
+  `dsh-subprocess`, whose interface is capture-oriented.
+- Next LSP units: the host/instance lifecycle (`initialize`, capability
+  translation, shutdown/exit), `translate.ts`, and `tool-lsp`.
+
+## Round update (W9.3f - LSP protocol translation)
+
+- `crates/dsh-lsp::seam` ports the seam vocabulary (operations, positions,
+  ranges, locations, hover, and the closed result union) and
+  `crates/dsh-lsp::translate` ports `translate.ts` as pure transforms over
+  untrusted JSON: `request_method`, `supports_operation` (boolean or options
+  slot), `supports_transient_open` (legacy kind 1/2 or explicit
+  `openClose:true`), `negotiate_position_encoding`, `initialize_capabilities`,
+  `normalize_locations` (`Location`/`LocationLink`/array/null), and
+  `normalize_hover` (string, MarkedString object/array, MarkupContent, optional
+  range). New codes: `LSP_MALFORMED_RESPONSE`, `LSP_UNSUPPORTED_ENCODING`.
+- 9 tests mirror `translate.spec.ts`, including negative/fractional
+  coordinates, every hover encoding, the empty-content null, and each
+  malformed shape.
+- Next LSP units: the instance lifecycle (`initialize`, capability checks,
+  transient `didOpen`/`didClose`, shutdown/exit, cancellation), then `tool-lsp`.
+
+## Round update (W9.3g - LSP instance lifecycle)
+
+- `crates/dsh-lsp::instance` ports `instance.ts`: `InstanceSpec` over the
+  process spec, lazy cached `initialize` (capabilities + UTF-16 negotiation +
+  `initialized`), a serialized query queue that observes cancellation while
+  waiting, operation/transient-open capability refusals, the transient
+  `didOpen`→request→`didClose` lifecycle with `findReferences` context,
+  normalized results, `$/cancelRequest` + grace before termination, and
+  idempotent graceful `shutdown`/`exit` followed by managed-range termination.
+  Adds `LSP_DISPOSED`, `LSP_UNSUPPORTED_OPERATION`, and `CANCELLED` codes plus
+  the seam's `LspQueryRequest`/`LspProviderQuery`.
+- 4 Unix tests run a Node fixture server (skipped when `node` is unavailable):
+  hover, definition normalization, an unadvertised operation, and cancellation
+  of a hover the server never answers (which terminates the instance).
+- Deviations: the handshake starts on the first query rather than in the
+  constructor, with its failure cached; cancellation carries a `CANCELLED`
+  error instead of rethrowing an abort reason. The local provider (extension
+  mapping, single-flight instance pool) and `tool-lsp` remain.
+
+## Round update (W9.3h - tool-lsp rendering)
+
+- `crates/dsh-tool-lsp` ports `packages/lsp/tool-lsp/src/render.ts` as pure
+  functions: `parse_lsp_args` (four operations, non-empty path, positive
+  one-based integer coordinates, `INVALID_ARGS` messages), `format_locations`
+  (grouping by rendered path, one-based `path:line:character`, singular/plural
+  omission markers, complete-result cap), `format_hover`/`format_hover_result`,
+  and `present_lsp_call`. `render_uri` reproduces the oracle's file-URI rules
+  for POSIX, Windows-drive, and UNC worlds without Node's path built-ins,
+  including case-insensitive Windows/UNC comparisons, encoded-separator and
+  invalid-percent refusals, and verbatim fallbacks. Caps count UTF-16 code units
+  and stop on character boundaries.
+- 9 tests mirror `render.spec.ts`, including the Windows/UNC matrix, malformed
+  URIs, `..generated`, huge-URI truncation, and small caps.
+- Remaining LSP work: an `LspService` registry + local provider (extension
+  mapping, single-flight instance pool, workspace/source reads through the
+  filesystem seam), then registering/executing the tool over it.
+
+## Round update (W9.3i - LSP provider registry)
+
+- `crates/dsh-lsp::registry` ports `packages/lsp/lsp/src/index.ts`:
+  `final_extension` (last `/` or `\`, lowercase, leading-dot, dotfiles and bare
+  names empty), the `LspProvider` trait, `LspRegistry::register_provider`
+  (non-empty id, non-empty table, normalized leading-dot keys, non-empty
+  language ids, intra-provider duplicates, cross-provider conflicts, all
+  validated before any mutation), `query` (order-independent selection by final
+  extension, derived language id, `LSP_UNAVAILABLE`), and `LspRegistration`
+  whose explicit dispose or drop releases the id and every extension together.
+  Adds `LSP_INVALID_PROVIDER`, `LSP_CONFLICT`, and `LSP_UNAVAILABLE`.
+- 7 tests mirror `lsp.spec.ts`: extension extraction, route/release, key
+  normalization, every malformed registration, atomic rollback, reusable ids
+  after disposal, order independence, and cancellation forwarding.
+- Deviations: the Cordis service/effect lifetime becomes an explicit
+  `LspRegistration` that also disposes on drop. Remaining LSP work: the local
+  provider (workspace canonicalization and source reads through an injectable
+  filesystem seam, executable resolution, single-flight instance pool), then
+  registering/executing the `lsp` tool over the registry.
+
+## Round update (W9.3j - LSP local provider)
+
+- `crates/dsh-lsp::provider` ports the provider half of
+  `packages/lsp/lsp-stdio/{index,host}.ts`: `LocalLspConfig` with the oracle's
+  defaults and `servers.<id>.<field>` validation messages, `resolve_executable`
+  (explicit paths, PATH with empty segments skipped, Windows PATHEXT), canonical
+  workspace resolution, contained UTF-8 source reads through the local process
+  filesystem with `FS_NOT_FOUND`/`FS_NOT_DIRECTORY`/`FS_TOO_LARGE`/
+  `FS_INVALID_UTF8`/`LSP_FILE_OUTSIDE_WORKSPACE`, and `LocalLspProvider`
+  implementing `LspProvider` with one lazily spawned `LspInstance` per canonical
+  workspace, dead-transport replacement, `dispose_all`, and `live_instances`.
+- 5 Node-fixture tests: PATH resolution with empty segments, bound validation,
+  hover plus one pooled instance across two queries and disposal, a source
+  outside the workspace, and the document-byte cap.
+- Deviation: source/workspace access uses the local process filesystem rather
+  than the oracle's execution-world `ctx.fs`, because the port's `dsh-fs` has no
+  `fileUrl`/execution-world surface. A remote world can supply the same provider
+  contract later. Remaining LSP work: register/execute the `lsp` tool over the
+  registry and this provider.
+
+## Round update (W9.3k - the `lsp` tool)
+
+- `crates/dsh-tool-lsp::tool` ports `tool-lsp/src/index.ts` as a `Tool`:
+  parameters/output schemas (standard `required` arrays, `oneOf`, enum,
+  null branch), `LspToolConfig` caps/timeout validation with the oracle's
+  `tool-lsp: <field>` messages, one-based argument conversion, `LspRegistry::query`
+  under the call cancellation token, canonical `locations`/`hover` output
+  shaping, and rendered text with `format_locations`/`format_hover_result`.
+  `dsh-tools::Tool` gained a default `timeout_ms()`; this tool returns its
+  configured budget.
+- 4 tests: locations execution (value + rendered `path:line:character`), hover
+  execution, argument and provider-error mapping, and config validation plus
+  schema acceptance by `ToolRegistry`.
+- Deviations: the workspace root is the call's `ToolContext.working_dir` (the
+  oracle calls `workingDirectory.ensure`); the prompt section and registration
+  lifecycle stay host-side (a dropped `LspRegistration` removes the provider).
+  Remaining LSP work: compose a default local provider from the profile,
+  register the tool/prompt section, then the non-LSP W9.3 packages.
+
+## Round update (W8.2 - credentials close-out)
+
+- Fixed `LocalCredentialProvider::assert_owner_only`: a regular file in the
+  document's parent position surfaces as `ENOTDIR`, not `ENOENT`, so the
+  inspect-only branch missed it and reported `cannot inspect …: Not a
+  directory`. Both kinds now inspect the parent and report the oracle's
+  `cannot reach …: <parent> is not a directory` refusal. All 51 credentials
+  tests pass.
+- W8.2 is now closed: the reference store (keychain→file→env→project-env→
+  user-env, masking, atomic writes, flat-layout migration) matches the oracle,
+  and the keychain seam is intentionally unavailable by default because the
+  oracle `credentials-local` ships no OS-keychain provider either. A host may
+  inject an available backend as a port-only deployment choice.
+
+## Round update (W9.4a - bundle platform admission)
+
+- New `crates/dsh-platform` ports the pure platform-admission logic from
+  `packages/boot/app-boot/src/bundle-platform.ts` and
+  `packages/util/native-command/src/host-environment.ts`: the Node platform
+  list, `HostFacts` (current platform, non-Unicode-safe environment reads, and
+  `/proc/sys/kernel/osrelease` on Linux), `is_wsl` (non-empty WSL env markers or
+  a `microsoft` kernel release, Linux only), and `assert_bundle_platform`
+  (omission admits every platform; malformed metadata and the oracle's
+  `Bundle supports Host platforms …; the DSH Host is running …` refusal).
+- 5 tests mirror both oracle specs, including WSL-vs-Linux-vs-Windows, the
+  explicit-host and undeclared cases, the `darwin`-only refusal fields, every
+  malformed metadata shape, and the WSL marker table.
+- Remaining W9.4: wire `assert_bundle_platform` into the sidecar's
+  `composeProfile` (skip with the reason) and install reconciliation (reject the
+  selection), where the Node 24 sidecar toolchain is required to build/test.
+  The Rust host can reuse the same crate for its own bundle admission.
+
+## Round update (W9.3l - LSP end-to-end composition)
+
+- Added `crates/dsh-tool-lsp/tests/lsp_integration.rs`: a real Node fixture
+  server goes through `LspRegistry` → `LocalLspProvider` (PATH/node, contained
+  source read, pooled `LspInstance`) → `LspTool`, asserting the hover canonical
+  value/text and clean provider/registration disposal. All 14 `dsh-tool-lsp`
+  tests and all 49 `dsh-lsp` tests pass.
+- Sidecar W9.4 attempt: `pnpm install` succeeds, but the host has Node 22 while
+  the sidecar requires `^24.22.3 || >=26.13.1`; its baseline suite already fails
+  `boots a profile tree and speaks the host protocol` because the fixture bundle
+  cannot resolve under that runtime. Sidecar platform wiring therefore cannot be
+  validated here; the Rust `dsh-platform` primitives are complete and tested.
+
+## Round update (W9.3m - workspace-change paths and numstat)
+
+- New `crates/dsh-workspace-changes` ports the pure parts of
+  `packages/deliverables/workspace-changes`: POSIX display conversion,
+  component-wise containment and `../`-aware relative paths, the
+  cwd→repository→home→absolute display order, the durable relative/absolute
+  split, code-point display ordering, nearest-existing-ancestor canonicalization
+  (so a missing file keeps its spelling before creation), raw+canonical
+  temporary-root matching, and NUL-terminated `git diff-tree --numstat -z`
+  parsing with plain, binary, rename, and tab-in-name records plus the oracle's
+  unterminated/malformed refusals.
+- 9 tests mirror `paths.spec.ts` and `numstat.spec.ts`.
+- Remaining deliverables work: the git snapshot runner, whole-file captures
+  around file-tool edits, the turn recorder/summary event, and the line
+  comparison (`compare.ts`, currently an oracle dependency on `diff`).
+
+## Round update (W9.3n - workspace-change line comparison)
+
+- `crates/dsh-workspace-changes::compare` ports `compare.ts`: line
+  termination/empty-side rules, a Myers shortest-edit script, three context
+  lines per hunk with adjacent changes merged when their equal gap is at most
+  six, 1-based old/new starts and line counts, `added`/`deleted` totals, and the
+  deadline fallback that reports the whole file as deleted then added
+  (`coarse`). Empty inputs return no hunks.
+- 3 tests mirror `compare.spec.ts`: context/merge and far-apart hunks,
+  missing sides and unterminated last lines, and the 1 ms coarse fallback for a
+  4000-line replacement/creation.
+- Deviation: tie-breaking in ambiguous minimal scripts may choose a different
+  equal run than jsdiff's `structuredPatch`; hunk boundaries/counts are
+  equivalent for the recorded cases. Remaining deliverables work: git snapshot
+  runner, whole-file captures around file-tool edits, and the turn recorder.
+
+## Round update (W9.3o - workspace-change whole-file captures)
+
+- `crates/dsh-workspace-changes::capture` ports `capture.ts`: `Capture` as
+  absent/oversized/stored-file, `capture_file` reading at most `maxBytes + 1`
+  bytes (cap inclusive), SHA-1 content-addressed copies under the Session's
+  temporary directory with `create_new` sharing, an 8000-byte NUL probe for the
+  binary flag, and `same_capture` where absent sides match, equal hashes match,
+  and an unread oversized side never matches anything.
+- 2 tests mirror `capture.spec.ts`: content sharing and each classification
+  (regular, absent, oversized, binary, directory, exact cap), and the full
+  `same_capture` matrix.
+- Deviation: reads/writes are synchronous Rust I/O rather than Node promises;
+  the recorder will run them off the async path. Remaining deliverables work:
+  the git snapshot runner (`git.ts`) and the turn recorder/summary event.
+
+## Round update (W9.3p - workspace-change git runner)
+
+- `crates/dsh-workspace-changes::git` ports `git.ts`: `GitRunner` over
+  `dsh-subprocess` with the inherited `GIT_*` selectors unset, caller env
+  overrides, `GIT_CONFIG_COUNT=0`/no prompts/no optional locks/`LC_ALL=C`,
+  deadline/cancellation → terminate + wait, bounded stdout, and retained stderr;
+  `locate_git_workspace` (not-a-repository → `None`, other rev-parse failures
+  raise, private object store + alternate, excludes when the store is inside the
+  work tree), `snapshot_tree` (private index copied from the repository, `git
+  add --all --ignore-errors` with excludes, `write-tree`), `tree_blob` (literal
+  pathspec, blob-only), `blob_text` (cap refusal), `diff_trees` (`-r -M -z
+  --numstat`), `gitlink_paths`, and `ignored_paths` (stdin NUL list, exit 1 =
+  none).
+- 4 tests drive real repositories: runner timeout/abort/version, locate +
+  snapshot + blob + literal bracket path + diff + gitlink + ignore, an
+  in-work-tree private store excluded from snapshots, and outside/broken
+  repository handling.
+- Deviations: `locate_git_workspace` takes a concrete scratch path rather than
+  an async factory; the runner is async over the port's managed subprocess.
+  Remaining deliverables work: the turn recorder/summary event and file-tool
+  capture integration.
+
+## Round update (W9.3q - workspace-change summaries)
+
+- `crates/dsh-workspace-changes::summary` ports the observable types and
+  shaping of `types.ts`/`recorder.ts`: `WorkspaceChangedFile` (optional
+  `binary`/`oversized` serialized only when true), `Snapshot`,
+  `WorkspaceChangesSummary` (cwd, capped files, `total`, added/deleted over
+  every file, optional snapshot), and the `WorkspaceFileDiff` union
+  (text/binary/oversized with camelCase hunks). `summary_of` sorts by display
+  code order, caps, and totals all files; `changed_file` builds durable/display
+  paths; `text_diff` carries before/after presence plus hunks/coarse;
+  `refused_diff` serves the binary/oversized refusals.
+- 3 tests cover ordering/caps/totals, path forms and conditional JSON fields,
+  and the three diff shapes.
+- Remaining deliverables work: the `TurnRecorder` itself — turn start/stopping,
+  `workspace/changes` session event, tool-capture ordering, repository reuse,
+  and disposal.
+
+## Round update (W9.3r - workspace-change turn recorder)
+
+- `crates/dsh-workspace-changes::recorder` ports `recorder.ts` as an
+  explicitly driven `TurnRecorder`: `start` opens a turn and snapshots the
+  baseline (repository cached per canonical cwd), `capture` stores the
+  pre-mutation side, `mark_tool_result` records the latest tool sequence,
+  `stopping`/`end` snapshot the end, diff the trees, add captured paths the
+  snapshots do not cover (gitignored files inside the workspace; non-temporary
+  paths outside), compare text/binary/oversized sides, append the
+  `workspace/changes` event, and keep the summary plus content sources keyed by
+  sequence. `summary`/`diff` serve them; `dispose` clears records and removes
+  the private temporary directory. Operations serialize on an async mutex; an
+  empty in-turn record still appends when a prior record exists.
+- 4 tests: captured files without a repository, snapshot diffs plus a captured
+  ignored file, `maxFiles` capping with totals over every change, and empty
+  turns recording nothing.
+- Deviations: the host calls the lifecycle methods instead of Cordis
+  turn/tool subscriptions; the recorder is built for an explicit `SessionHandle`.
+  `PORT_MAP`/`HANDOFF` now treat the deliverables recorder as complete.
+
+## Round update (W9.3s - read-aloud pacing)
+
+- New `crates/dsh-read-aloud` ports
+  `packages/experimental/read-aloud/src/{segments,frames}.ts`: spoken-length
+  weights (200 ms ideograph/kana/Hangul/digit, 70 ms letter, 300 ms strong
+  pause, 150 ms weak/`、`/`：`), UTF-16 `segment_speech` with sentence/clause/run
+  closure multipliers, half-target remainder merging, `UNIT_CAP` and provider
+  `maxCharacters`, unreadable-only text excluded, surrogate-pair-safe cuts, and
+  a stateful `PcmFramer` that emits whole-sample frames and drops a final odd
+  byte. Ranges are half-open UTF-16 units like the oracle.
+- 9 tests mirror `segments.spec.ts` and `frames.spec.ts`, including Chinese/
+  Japanese, money-like ASCII punctuation, weak/hard boundaries, the provider
+  limit, unreadable spans, and surrogate cuts.
+- Remaining voice work: Markdown-to-speech reduction (`speech-text.ts`, needs
+  mdast/GFM), the playback controller/Web audio contract, and the SenseVoice
+  speech-to-text runtime.
+
+## Round update (W9.3t - read-aloud reply lookup)
+
+- `crates/dsh-read-aloud::message` ports `message.ts`: a `ReplyLog` trait
+  (`read(offset, length, cancellation)`) returning the small `StoredEvent` view
+  (`Assistant { message_id, text }` or `Other`), `find_reply` with the 256-event
+  window run from the newest window backward when the length is known and
+  forward until a short window otherwise, identity matching with text-block
+  join, `reply_at`, and cancellation propagation. Windows are 256 events; a
+  known length searches `[length-256, length)`, then earlier windows.
+- 4 tests mirror `message.spec.ts`: newest-first reads and joined blocks,
+  forward search and the exact-256 boundary, identity/`reply_at` misses, and a
+  pre-cancelled listener.
+- Deviation: the lookup is generic over `StoredEvent`; the host adapts the
+  port's `SessionEvent` log (the port's store is in-memory, so the windowing
+  matters only when a large log is backed by storage).
+
+## Round update (W9.3u - read-aloud Markdown reduction)
+
+- `crates/dsh-read-aloud::speech_text` ports `speech-text.ts` with
+  pulldown-cmark (CommonMark + GFM tables/strikethrough/footnotes/tasklists):
+  headings/paragraphs/quotes/list items become lines; emphasis, links and inline
+  code keep text; code blocks, tables, images, HTML, rules and footnotes are
+  dropped; formula preprocessing runs on source ranges outside code/HTML
+  (block `$$…$$` and long inline formulas disappear, short inline formulas are
+  escaped and read as written), money-like dollars stay text, and soft/hard
+  breaks map to space/newline. Text markers left unpaired are removed.
+- 7 tests mirror `speech-text.spec.ts`: block lines, emphasis/links/code and
+  unpaired markers, omitted block kinds, short/long/block formulas, code/HTML
+  literal ranges and dollars, money, and source/hard breaks. All 20
+  `dsh-read-aloud` tests pass.
+- Deviation: pulldown-cmark replaces mdast/GFM; the recorded cases match, but
+  exotic extension nodes may reduce differently. Remaining voice work: the
+  playback controller and SenseVoice speech-to-text.
+
+## Round update (W9.3v - read-aloud controller logic)
+
+- `crates/dsh-read-aloud::controller` ports the JSON-safe types and pure rules
+  of `read-aloud/src/{types,index}.ts`: `Config` bounds (5–300 s, 1–300 s),
+  status mapping from the selected provider's availability phase (ready /
+  unavailable→sign-in-required / other→unavailable), provider facts, sample
+  sentences with the English fallback (including `constructor`), 200 ms frame
+  sizing, `plan` from Markdown (segments, dispatchBelowMs, sampleRate, fixed
+  voice), segment/voice validation (`readAloud/stale-plan` reasons), and the
+  `message-not-found`/`synthesis-failed`/`service-unavailable` error shapes.
+- 6 tests cover config bounds, status/serialization, phase mapping, samples and
+  frame bytes, the MARKDOWN plan and stale refusals, and error shapes.
+- Remaining voice work: the TTS registry `follow`/`configure`, base64 audio
+  frame streaming over `synthesize`, session-log reads/flush, Typert Remote
+  registration, and the SenseVoice speech-to-text runtime.
+
+## Round update (W9.3w - read-aloud audio frames)
+
+- `crates/dsh-read-aloud::controller` adds `frames_from_chunks`: provider PCM
+  chunks are re-cut by `PcmFramer` into 200 ms whole-sample frames and base64
+  encoded as `AudioFrame`s, and `SynthesisError` (optional provider code +
+  reason) maps to the `readAloud/synthesis-failed` Remote error. 2 tests cover
+  uneven-chunk framing/round-trip (400/400/200 at 1000 Hz) and classified/plain
+  failures. All 28 `dsh-read-aloud` tests pass.
+- Remaining voice work: the TTS registry `follow`/`configure` seam, base64
+  streaming from a live synthesis iterator with cancellation, session-log
+  reads/flush, Typert Remote registration, and the SenseVoice speech-to-text
+  runtime.
+
+## Round update (W9.3x - STT download diagnostics)
+
+- New `crates/dsh-speech-to-text` ports `download-error.ts`:
+  `classify_download_failure` walks a `DownloadErrorInfo` cause tree and
+  aggregate members in order (visited-pointer guard) and classifies
+  dns/timeout/certificate/storage/network/unknown from native codes and
+  `TimeoutError`/deadline markers, with a generic `fetch failed` network
+  fallback; `SpeechDownloadError` renders the safe
+  `Unable to prepare …: reason (code) (HTTP status)` message without raw causes
+  or URLs beyond the resource/source the caller chose.
+- 3 tests mirror `download-error.spec.ts`: the nested-code table,
+  deadline/generic/unknown fallbacks, and message rendering.
+- Remaining STT work: the SenseVoice config schema, model source ordering and
+  verified download/install, VAD/WAV input, ONNX inference, the private worker
+  process, and the provider queue.
+
+## Round update (W9.3y - STT configuration)
+
+- `crates/dsh-speech-to-text::config` ports `config.ts` without schemastery:
+  `SpeechConfig` with every documented default (provider id, data root,
+  optional model/VAD paths, INT8 precision, HF/hf-mirror origins, 3 s probe,
+  2 threads, 30 s segments, VAD thresholds/padding, 4 MiB audio cap, prepare/
+  inference/idle/grace timers, queue/retention/progress limits) and JSON
+  validation with explicit paths for required/malformed/out-of-range values;
+  unknown members are ignored.
+- 4 tests: minimal defaults, explicit overrides + unknown keys, required/choice
+  errors, and the out-of-range/non-integer table.
+- Remaining STT work: `orderModelSources` racing, verified download/install and
+  model hashes, WAV decode/VAD, ONNX inference, the private worker process, and
+  the provider queue.
+
+## Round update (W9.3z - STT model source ordering)
+
+- `crates/dsh-speech-to-text::model_sources` ports `model-sources.ts` over a
+  `ModelProber` seam: asset path joined to deduplicated origins (single origin
+  skips probing), concurrent HEAD probes preferring the first success while
+  joining every probe, all-failure order preservation, a probe deadline that
+  cancels the probes but not the caller, and caller cancellation rejected only
+  after every probe settles. `ModelSourceError` covers cancellation and invalid
+  asset URLs.
+- 5 tests mirror `model-sources.spec.ts`: first-success preference in both
+  orders, HTTP-error/all-failure ordering, timeout→configured order with both
+  probes cancelled, caller cancellation after joining, and the single-origin
+  dedupe fast path.
+- Remaining STT work: verified download/install with hashes, WAV decode/VAD,
+  ONNX inference, the private worker process, and the provider queue.
+
+## Round update (W9.3aa - STT WAV and input validation)
+
+- `crates/dsh-speech-to-text::wave` ports `wave.ts`: canonical 16 kHz mono
+  PCM16 RIFF checks (all header fields, RIFF/data lengths, even sample bytes)
+  with the exact refusal texts and the duration cap; `::input` ports `input.ts`
+  with the language table, byte-limit refusal, WAV validation before native
+  inference, and `SpeechInputError` messages.
+- 3 tests mirror `wave.spec.ts` and the input rules: complete/overlong audio,
+  every corrupted RIFF offset plus an odd tail, and language/byte/WAV input
+  failures.
+- Remaining STT work: verified download/install with hashes, VAD/segment
+  extraction, ONNX inference and protocol, the private worker process, and the
+  provider queue.
+
+## Round update (W9.3ab - STT runtime inspection)
+
+- `crates/dsh-speech-to-text::runtime` ports the inspection half of
+  `runtime.ts`: the pinned `assets.json` (INT8/FP32 model, tokens, Silero VAD
+  with sizes and SHA-256), supported platform/arch and precision resolution,
+  offline model/VAD path overrides, size+hash matching with regular-file
+  refusals, cache verification that skips offline assets, and
+  `inspect_runtime`/`inspect_runtime_with_lock` without downloads or a worker.
+- 4 tests: match/size/hash/non-file, precision/offline/platform resolution,
+  cached verification with corruption/missing entries, and offline skips.
+- Remaining STT work: streaming download into a partial file with progress,
+  verification, and atomic publish; VAD segmentation; ONNX inference/protocol;
+  the private worker; and the provider queue.
+
+## Round update (W9.3ac - STT verified download)
+
+- `crates/dsh-speech-to-text::runtime` adds the download half of `runtime.ts`:
+  an `AssetDownloader` trait (manual boxed-future signature because the sink
+  carries the caller's borrow), a unique `0600` `.part` file, streamed size and
+  SHA-256 verification with progress callbacks, atomic publish (replacing a
+  stale destination on Windows), partial cleanup on every failure, and
+  `DownloadError`/`AssetFetchError` mapping to HTTP, classified transport,
+  storage, integrity, timeout, and cancellation diagnostics.
+- 5 tests: streamed publish/progress/cleanup, verified-destination reuse,
+  hash/oversize integrity failures, HTTP/transport safe sources and codes, and
+  caller cancellation.
+- Remaining STT work: `prepareRuntime` source racing + download orchestration
+  with progress steps, VAD segmentation, ONNX inference/protocol, the private
+  worker process, and the provider queue.
+
+## Round update (W9.3ad - STT prepare orchestration)
+
+- `crates/dsh-speech-to-text::runtime::prepare_runtime` ports the orchestration
+  of `runtime.ts`: resolve the bundled manifest, check/download the selected
+  model and tokens, then the VAD model, racing configured origins with the first
+  success and falling through other sources unless the failure is storage or
+  unknown, reporting checking/downloading/verify states with byte progress, and
+  finishing with full cache verification (`PrepareError` covers cancellation,
+  ordering, download, and verification). `prepare_runtime_with_lock` is the
+  test/offline seam.
+- 2 tests: download → verify → cache reuse → corrupt-model repair with progress
+  states, and HTTP failure/cancellation propagation.
+- Remaining STT work: VAD segmentation, ONNX inference/protocol, the private
+  worker process, and the provider queue.
+
+## Round update (W9.3ae - STT provider selection)
+
+- `crates/dsh-speech-to-text::selection` ports the pure selection rules of
+  `speech-to-text/src/index.ts`: construction validation (reserved `auto`,
+  non-empty autoOrder, no empty ids), saved-language fallback to `auto`, explicit
+  selection kept even while unregistered, automatic selection
+  recordable→non-refusing→first-registered (else the first configured id), and
+  request resolution with unknown-provider/unsupported-language refusals and the
+  provider-specific `auto` fallback.
+- 5 tests cover validation, explicit/unregistered, the automatic precedence
+  ladder, saved language, and resolution refusals.
+- Remaining STT work: VAD/ONNX inference inside the private worker, the worker
+  protocol/queue, and host wiring of the registry stream.
+
+## Round update (W9.3af - STT worker protocol parsing)
+
+- `crates/dsh-speech-to-text::protocol` ports the wire-shape half of
+  `recognizer.ts`: `parse_ready_line` (bounded line, one `port` member, integer
+  1..65535) and `parse_transcript_body` (bounded body, `text` +
+  non-negative finite `audioSeconds`/`inferenceSeconds`, marked 400/413
+  `invalid-input` classified as `TranscriptError::Input`, every other failure
+  as `Worker`). `Transcript` carries the camelCase wire shape.
+- 3 tests mirror the pure `protocol.spec.ts` cases: valid/CRLF readiness and
+  malformed/oversized frames, valid/empty/oversized/broken/negative transcript
+  bodies, and input-status classification.
+- Remaining STT work: the private worker process and its idle/queue lifecycle,
+  VAD/sherpa inference, and host registry wiring.
+
+## Round update (W9.3ag - STT PCM/VAD helpers)
+
+- `crates/dsh-speech-to-text::pcm` ports the preprocessing inside
+  `inference.ts`: canonical WAV body decoding to normalized `f32` samples,
+  512-sample VAD frame ranges (short tail included), cold-detector onset
+  restoration from the recording, and non-empty transcript joining.
+- 3 tests: PCM normalization/odd-length refusal, frame bounds/short tail, onset
+  restoration and joining.
+- Remaining STT work: the private worker process and its idle/queue lifecycle,
+  sherpa/ONNX VAD+inference, and host registry wiring.
+
+## Round update (W9.4b - sidecar bundle platform wiring)
+
+- Restored the missing tracked `fixture-bundle` package under
+  `sidecar/plugin-host/tests/fixtures/profile/node_modules` (package manifest,
+  bundle patch, marker plugin); the baseline `boots a profile tree` test had
+  been failing because this fixture was absent. Added the narrow `.gitignore`
+  exceptions that keep this fixture tracked.
+- Installed Node `24.22.3` through `pnpm env` (the sidecar requires
+  `^24.22.3 || >=26.13.1`); all 13 sidecar protocol tests now pass.
+- Added `sidecar/plugin-host/src/platform.ts` (`NODE_PLATFORMS`, `is_wsl`,
+  `assertBundlePlatform`) and wired it into `composeProfile` (a bundle whose
+  `dsh.bundle.platforms` excludes the Host is skipped with the oracle's reason)
+  and `declaresBundle` (selection is rejected). New unit tests cover the
+  WSL/platform matrix, malformed metadata, the oracle's unsupported message, and
+  install rejection; a boot test verifies an unsupported bundle contributes no
+  layer/tool. Sidecar suite: 19/19.
+- W9.4 is closed. The Rust `dsh-platform` primitives remain available for the
+  Rust host, and the sidecar owns its own admission because composition happens
+  there.
+
+## Round update (W9.3ah - Feishu account parsing)
+
+- New `crates/dsh-connector-feishu` ports the wire half of
+  `connector/feishu/src/account.ts`: the not-configured refusal,
+  `auth status --verify --json` parsing into unchecked/not-installed/
+  unconfigured/signed-out/unverified/connected (with optional user name and open
+  id), device-authorization/link/completion login events, strict `missing`
+  string lists, `https://` setup links, and the exit-3 "missing permissions
+  accepted" rule. Malformed statuses fail with `feishu: auth status failed`;
+  malformed login lines with `feishu: auth login did not complete`.
+- 4 tests mirror the account table and login-event cases.
+- Remaining connector work: the operation controller and CLI download, the
+  presenter/locales for the Plugins page, and the WeCom connector directory.
+
+## Round update (W9.3ai - Feishu account presentation)
+
+- `crates/dsh-connector-feishu::presentation` ports `presentation.ts`:
+  `operations`/`copy`, the checking/connecting/unavailable/disconnected/connected
+  phases, operation steps (downloading/configuring/authorizing/connecting/
+  signing-out), authorization-page buttons and guidance, app/link/replace notes
+  with destructive confirmations, retry/sign-in/sign-out commands, and failure
+  text plus `[command, "exit N"]` details. Locale text reaches the module through
+  a host callback with a typed key enum; the tables stay host-side.
+- 4 tests mirror the presentation spec's state matrix, operation phases, notes/
+  confirmations, and failure details using a token-forming text callback.
+- Remaining connector work: the operation controller and CLI download/link,
+  real locale tables, and the WeCom connector directory.
+
+## Round update (W9.3aj - WeCom connector)
+
+- New `crates/dsh-connector-wecom` ports the pure parts of
+  `connector/wecom`: `executable_file_name`/`resolve_cli_executable` (explicit
+  or platform bin, executable check, the oracle's missing-package and
+  not-executable messages), `auth show` status/bot parsing and `https://`
+  QR links, and the authorization section (check/connect operations, download
+  and authorizing steps, open/cancel/retry/rebind buttons, rebind confirmation,
+  bound-bot note, failure text with optional `[command, exit N]` details). Locale
+  text uses a typed key + host callback.
+- 6 tests mirror `directory.spec.ts`, the account states, and the presentation
+  matrix.
+- Remaining connector work: both operation controllers and CLI downloads, real
+  locale tables, the Feishu/WeCom skill providers, and the forge packages.
+
+## Round update (W9.3ak - Forge keys and cadence)
+
+- New `crates/dsh-forge` ports the pure parts of
+  `experimental/forge`: `change_request_key` (lowercased
+  `<forge>:<host>/<owner>/<name>#<number>`), `next_poll_delay` (merged stops;
+  closed idles; pending checks or a first unknown mergeability uses the active
+  interval; a repeated unknown idles), `backoff_delay` (active doubled per
+  failure, capped), and the brief/ref/enum subset types.
+- 4 tests cover the key, the interval matrix, the one-poll unknown rule, and the
+  backoff cap.
+- Remaining forge work: the watch service (lanes, joinAt/midpoint batching,
+  refreshes, outcome routing), provider bridge and briefs/snapshots, viewer and
+  lifecycle, and the GitHub/GitLab provider packages.
+
+## Round update (W11.3 - Windows CI, audit, and acceptance)
+
+- Added `windows` and `checks` CI jobs to `.github/workflows/ci.yml`: Windows
+  runs fmt, clippy (all targets/features), the full nextest suite, and the
+  sidecar install/build/tests on Node 24; the Linux checks job runs nextest,
+  `cargo-deny`, and `cargo-audit`.
+- Fixed RUSTSEC-2026-0459 (CVE-2026-119375 via `libsqlite3-sys` 0.35):
+  upgraded `rusqlite` 0.37 → 0.43 (`libsqlite3-sys` 0.35 → 0.40) and adapted
+  `dsh-session-query` to SQLite's signed integers. `cargo audit` now reports
+  zero vulnerabilities (10 allowed unmaintained/yanked warnings).
+- rusqlite 0.43 requires Rust 1.89: raised the workspace MSRV and `clippy.toml`
+  to 1.89, and updated D-011, `HANDOFF.md`, and `docs/install.md`.
+- `cargo deny check licenses bans sources` now passes after allowing
+  `CDLA-Permissive-2.0` (the `webpki-roots` data license); the advisory check
+  needs the RustSec database fetch that the CI runner performs.
+- Added `docs/windows-acceptance.md`: build/installers and HKCU deeplink,
+  desktop/CLI smoke, ConPTY/cancellation, restricted-token/ACL sandbox,
+  worktrees, LSP, voice, and updater feeds. The signed installer/manual run is
+  recorded on the release ticket; the first Windows CI run is the platform
+  validation.
+
+## Round update (W9.3al - Feishu operation controller)
+
+- `crates/dsh-connector-feishu::perform` ports the operation half of
+  `account.ts`: an `AccountControl` seam (stage, trusted-link offer, publish,
+  streaming `run`), the check/link-app/sign-in/sign-out flows, one trusted setup
+  link, device-authorization links, exit-3 ungranted permissions, verification
+  by the `user_open_id`, and the oracle's failure messages
+  (`auth status failed`, `config init failed`, `config init left no app`,
+  `auth login did not complete`, `sign-in did not verify`, `auth logout failed`).
+- 5 tests over a scripted control cover unconfigured/connected checks, trusted
+  setup links, sign-in with links/exit 3, a failed verification, sign-out, and
+  command failures. All 13 connector-feishu tests pass.
+- Remaining connector work: the host-side CLI download/subprocess and streaming
+  adapter, locale tables, the WeCom controller, and the skill providers.
+
+## Round update (W9.3am - WeCom operation controller)
+
+- `crates/dsh-connector-wecom::perform` ports the operation half of
+  `account.ts`: an `AccountControl` seam (stage/offer/publish/streaming run),
+  check via `auth show`, connect via `auth init --noninteractive --no-browser`
+  with trusted stdout QR links, a published authorization, and the oracle's
+  `auth init exited with N` / `auth init left no authorization` refusals.
+- 3 tests over a scripted control cover check/publish, connect with QR offering
+  and verification, and failed/unauthorized bindings. All 9 WeCom tests pass.
+- Remaining connector work: the host-side CLI download/subprocess streaming
+  adapters, locale tables, and the Feishu/WeCom skill providers.
+
+## Round update (W9.3an - plugin-detail file sources)
+
+- New `crates/dsh-plugin-detail` ports the filesystem and source-ordering parts
+  of `util/plugin-detail/src/files.ts`: a `DetailFiles` seam with `key`,
+  `read`, and `readme`; `README_NAMES` ranking and path joining; contained
+  local package reads (realpath containment, traversal/symlink/size refusals);
+  npm CDN preference ordering; `encodeURIComponent`-compatible path encoding;
+  and `NpmFiles` asking CDNs in order (404 = absent, network/other status
+  falls through, too-large fails, all-failed aggregates). `DetailFailure`
+  carries the oracle's reason enum.
+- 6 tests mirror `files.spec.ts`: README ranking/joins, local read/README/
+  traversal/oversize, symlink escape, source order/encoding, npm fallback and
+  README lookup.
+- Remaining detail work: the HTTP `fetchBody` adapter (same-origin redirects),
+  the document renderer/sanitizer, repository single-file APIs and the Git
+  partial-clone cache, and the `readEntryDetail` Remote method.
+
+## Round update (W9.3ao - plugin-detail documents)
+
+- `crates/dsh-plugin-detail::document` ports `document.ts` and the `response.ts`
+  mapping: `language_chain` (prefixes → `en`, rejecting non-ids), `detail_path`
+  validation, locale-file lookup with the capitalised two-letter region name,
+  `meta.detail`-first document selection with README fallback, BOM/front-matter
+  stripping, `detail_image` destination resolution (query/fragment, percent
+  decode, traversal/type refusal), and image-route statuses/headers
+  (200/404/413/502/403/503/400, `nosniff`, sandbox CSP, cache control).
+- 5 tests mirror `document.spec.ts`: chains/Markdown, locale precedence and
+  region names, malformed/invalid metadata, README fallback, image resolution,
+  and response mapping.
+- Remaining detail work: the bounded HTTP `fetchBody` adapter, repository
+  single-file APIs and the Git partial-clone cache, the `readEntryDetail`
+  Remote method, and the client UI.
+
+## Round update (W9.3ap - plugin-detail HTTP reader)
+
+- `crates/dsh-plugin-detail::http` ports `fetchBody` over reqwest: automatic
+  redirects are disabled; up to three redirects are followed only within the
+  original origin; non-2xx answers become `Status`; `content-length` and the
+  streamed body are bounded by `maxBytes`; a deadline and the caller token stop
+  the request (`Cancelled` vs `Network("timed out")`); transport failures name
+  the URL. `DetailFetchError` gained `Cancelled`, and `NpmFiles` aborts instead
+  of falling through on cancellation.
+- 3 local axum-server tests cover reads, same-origin redirects, cross-origin and
+  looping redirects, 404 status, oversize, timeout, pre-cancelled reads, and a
+  closed-port network failure.
+- Remaining detail work: repository single-file APIs (GitHub/GitLab) and the Git
+  partial-clone cache, the `readEntryDetail` Remote method, and the client UI.
+
+## Round update (W9.3aq - repository single-file sources)
+
+- `crates/dsh-plugin-detail::repository` ports `detail-files.ts`: GitHub raw
+  and GitLab files-API URL construction (component-encoded project/ref/path),
+  pinned-commit/default-branch keys, readme probing of `README.md` first and the
+  remaining names only for anonymous repositories, a `RepositoryCache` seam
+  (`is_public`/`read`/`readme`) for the clone fallback, private repositories,
+  hosts without an API, and failed anonymity checks surfacing as the read's
+  failure.
+- 3 tests mirror `detail-files.spec.ts`: public GitHub/GitLab reads, the exact
+  `is_public`/clone call order for private/non-API hosts, and repeated
+  anonymity-check failures.
+- Remaining detail work: the Git partial-clone cache and smart-HTTP anonymity
+  probe, the `readEntryDetail` Remote method, and the client UI.
+
+## Round update (W9.3ar - market detail reader)
+
+- `crates/dsh-plugin-market::detail` ports `detail.ts`: `repositoryOf` for
+  GitHub/GitLab/bitbucket/gist shorthands, scp and http(s) URLs (GitHub page
+  paths → `o/r`, GitLab `/-/` suffixes, ports, credentials refused),
+  `manifestRepository` (string/object, normalized directory, escaping dropped),
+  and `DetailReader` resolving package document → manifest repository → README
+  at the default branch. Reads are shared by a per-key async lock and cached for
+  `ttlMs` (lasting `too-large`/`denied`/`invalid` failures cached, transient
+  failures retried); document ids hash `files.key\0path`, and images resolve
+  beside the returned document.
+- 6 tests mirror `detail-reader.spec.ts`: repository/manifest tables, package
+  document precedence/invalid, manifest/direct repository READMEs, offline
+  failure, cache/refresh concurrency, and image resolution/refusals.
+- Remaining detail work: the Git partial-clone cache and smart-HTTP anonymity
+  probe, the `readEntryDetail` Remote method, and the client UI.
+
+## Round update (W9.3as - detail source selection)
+
+- `crates/dsh-plugin-market::detail::detail_location` ports the source-selection
+  part of `readEntryDetail`: a Git version reads through `repositoryFiles` at its
+  pinned commit into `source.path`, dropping the entry repository when it names
+  that same repository and directory; a public npm version reads the configured
+  CDNs with the caller's preference order and keeps the entry repository (or
+  `manifest`); a private-registry version leaves only the entry repository.
+- 2 tests cover Git source dedupe/retention and public/private npm sources with
+  repository-manifest fallback. All 40 `dsh-plugin-market` tests pass.
+- Remaining W7.4 detail work: the `readEntryDetail` Remote method (service
+  composition over the reader), the Git partial-clone cache, and the client UI.
+
+## Round update (W7.4i - readEntryDetail)
+
+- `crates/dsh-plugin-market::service` gained `DetailContext`/`with_detail` and
+  `read_entry_detail`: index lookup, `unknown-plugin`, language-chain validation,
+  source selection, reader reads, and `detail-unavailable` mapping with the
+  failure reason. `crates/dsh-web::market` serves
+  `pluginMarket/readEntryDetail` with optional `refresh` and `npmFileSources`,
+  validating option types.
+- 3 new tests: public npm detail through the reader, unknown name/version,
+  invalid language, and an unmounted/absent detail context; the RPC test also
+  covers malformed options and the language refusal. All 17 plugin-detail, 42
+  plugin-market, and 125 dsh-web lib tests pass.
+- Remaining W7.4: the Git partial-clone cache and smart-HTTP anonymity probe,
+  the detail image HTTP route, settings-backed `setIndexes`, the market UI, and
+  the upgrade flow.
+
+## Round update (desktop boot + shutdown hotfix)
+
+- The desktop failure `client-modules: HTML did not preload
+  @deepseek-ai/dsh-client-modules/client.js` had two causes: the vendored
+  `dist` had no `client-modules.json`, and the bootstrap/UI client bundles were
+  never vendored. Added `vendor/dsh-frontend/scripts/vendor-client-modules.mjs`
+  (run via `pnpm -C vendor/dsh-frontend run vendor:client-modules` after
+  `pnpm install`), which selects the shell's core browser roster (23 web
+  packages, transitively closing over `inject`), copies each `lib/client.js`
+  into `dist/client-modules/`, and writes `dist/client-modules.json` with the
+  oracle's `inject`/`external`/`immediately` fields. The core roster is 30
+  packages after adding the `ui-primitives`, `ui-slots`, and `ui-dockkit` seams
+  the bundles require but do not list in `inject`; the dist output is committed
+  and `node_modules` stays ignored. A new `web_vendored_boot` test starts the
+  real server, asserts the core entries are injected, and fetches every
+  advertised bootstrap/application batch. A headless-Chromium load of the real
+  dist now renders the shell (`DSH 本地构建`, workspace/session empty state) with
+  no plugin-boot error; the remaining console warning is the unimplemented
+  `sessionStatus/follow` Remote endpoint.
+- Closing lingered because the in-process web host's graceful shutdown waited
+  for open mux WebSockets. `ServerState` now carries the shutdown token,
+  `handle_socket` closes on it, and `WebServerHandle::shutdown` bounds the
+  graceful join at 2 s before aborting. On Linux, where this shell installs no
+  tray, a window close now exits the app instead of hiding an unreachable
+  window; the Tauri `Exit` handler force-exits after saving window state so the
+  terminal process cannot linger on background tasks.
+- Verified: `cargo test -p dsh-web -p dsh-desktop` (all suites), the new boot
+  test and open-socket shutdown test, Tauri shell `cargo check`, fmt/clippy.
+  The vendored browser roster is 2.5 MB (source maps omitted).

@@ -1,0 +1,21 @@
+[package]
+name = "dsh-read-aloud"
+description = "Spoken-length estimation, segment pacing, and PCM framing for read-aloud."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+base64 = "0.22"
+pulldown-cmark = "0.13"
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio-util.workspace = true
+
+[dev-dependencies]
+tokio.workspace = true

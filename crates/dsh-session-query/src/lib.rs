@@ -179,12 +179,12 @@ impl SessionIndex {
                generation = excluded.generation",
             params![
                 key,
-                artifact.header.version,
-                artifact.header.created_at,
+                sql_u64(artifact.header.version),
+                sql_u64(artifact.header.created_at),
                 artifact.header.cwd,
                 artifact.header.parent_session.as_ref().map(ToString::to_string),
-                artifact.header.seed_length,
-                artifact.header.delegation_depth,
+                artifact.header.seed_length.map(sql_u64),
+                sql_u64(artifact.header.delegation_depth),
                 artifact.header.agent_preset,
                 revision,
                 generation,
@@ -306,6 +306,10 @@ impl SessionIndex {
     pub fn is_empty(&self) -> Result<bool, SessionQueryError> {
         Ok(self.len()? == 0)
     }
+}
+
+fn sql_u64(value: u64) -> i64 {
+    value.min(i64::MAX as u64) as i64
 }
 
 fn header_from_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<SessionPointer> {

@@ -20,3 +20,7 @@ desktop/src-tauri/binaries/
 *.msi
 *.AppImage
 *.deb
+
+# The sidecar fixture profile's local bundle package must be tracked.
+!sidecar/plugin-host/tests/fixtures/profile/node_modules/
+!sidecar/plugin-host/tests/fixtures/profile/node_modules/**

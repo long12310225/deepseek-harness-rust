@@ -873,3 +873,16 @@ async fn the_event_stream_opens_with_ready_and_answers_an_approval() {
     assert_eq!(fixture.server.remote_events().pending_count(), 0);
     fixture.server.shutdown().await;
 }
+
+#[tokio::test]
+async fn shutdown_closes_an_open_stream_mux_within_the_deadline() {
+    let fixture = anonymous_fixture().await;
+    let mut socket = socket(&fixture.server).await;
+    let started = std::time::Instant::now();
+    tokio::time::timeout(std::time::Duration::from_secs(5), fixture.server.shutdown())
+        .await
+        .expect("shutdown completes");
+    assert!(started.elapsed() < std::time::Duration::from_secs(4));
+    // The server closes the socket rather than leaving the client waiting.
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(2), socket.next()).await;
+}

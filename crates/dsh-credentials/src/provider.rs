@@ -752,7 +752,15 @@ impl LocalCredentialProvider {
                 let _ = metadata;
                 Ok(())
             }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
+                ) =>
+            {
+                // A regular file in the parent position surfaces as ENOTDIR on
+                // some platforms, not ENOENT; both mean the document is absent
+                // and the parent decides whether it can be created.
                 let Some(parent) = filename.parent() else {
                     return Ok(());
                 };

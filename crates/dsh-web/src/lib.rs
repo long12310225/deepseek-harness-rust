@@ -20,6 +20,7 @@ mod client_modules;
 mod credentials;
 mod fetch_http;
 mod html;
+mod market;
 mod media;
 mod mux;
 mod onboarding;
@@ -70,6 +71,7 @@ pub use fetch_http::{
     HttpFetchProvider, LOCAL_FETCH_PROVIDER_ID, WEB_FETCH_MAX_URL_LENGTH, classify_content_type,
     decoder_for_charset, is_same_origin, parse_charset, validate_fetch_url,
 };
+pub use market::{MARKET_METHODS, MarketApi};
 pub use media::{
     ABSOLUTE_PATH_REQUIRED, DEFAULT_MEDIA_TYPE, FILE_TOO_LARGE, MEDIA_FILE_PATH, MISSING_PATH,
     MediaFileFailure, MediaFileInfo, MediaFileKind, MediaFiles, MediaResponse,

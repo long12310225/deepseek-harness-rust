@@ -359,7 +359,7 @@ entry per platform, refuses to mix versions, and inlines each `.sig`
 content, because Tauri needs the signature, not a path to it.
 
 The updater plugin is not a workspace dependency: `tauri-plugin-updater`
-documents a Rust 1.94 minimum, and the workspace MSRV is 1.88
+documents a Rust 1.94 minimum, and the workspace MSRV is 1.89
 (`DECISIONS.md` D-011). Adding it therefore needs an MSRV decision or a
 pinned older plugin release; until then, `plugins.updater` is configuration
 and `crates/dsh-desktop/src/update.rs` is the API surface a shell would call.

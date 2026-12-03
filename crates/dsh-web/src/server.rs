@@ -20,6 +20,7 @@ use crate::client_modules::{
     CLIENT_MODULE_MANIFEST, ClientModuleSource, ClientModuleTable, ManifestClientModules,
     PLUGIN_ROUTE, PluginResponse,
 };
+use crate::market::MarketApi;
 use crate::media::{MediaResponse, serve_file};
 use crate::mux::{
     CLOSE_BINARY, CLOSE_BINARY_REASON, CLOSE_INVALID, CLOSE_INVALID_REASON, ClientFrame, Live,
@@ -47,6 +48,7 @@ use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
 /// API authentication policy.
@@ -76,6 +78,8 @@ pub struct WebServerConfig {
     pub release: String,
     /// Settings view the `settings` namespace serves.
     pub settings: SettingsView,
+    /// Market namespace the `pluginMarket` methods serve.
+    pub market: MarketApi,
     /// Credential namespace the `credentials` namespace serves.
     pub credentials: crate::credentials::CredentialsApi,
     /// Raw-byte upload service behind `POST /api/session/uploadFileBinary`.
@@ -103,6 +107,7 @@ impl std::fmt::Debug for WebServerConfig {
             .field("sessions", &self.sessions.is_some())
             .field("release", &self.release)
             .field("settings", &self.settings)
+            .field("market", &self.market)
             .field("credentials", &self.credentials)
             .field("uploads", &self.uploads.is_some())
             .field("workspace_bytes", &self.workspace_bytes.is_some())
@@ -124,6 +129,7 @@ impl WebServerConfig {
             sessions: None,
             release: env!("CARGO_PKG_VERSION").to_owned(),
             settings: SettingsView::unavailable(),
+            market: MarketApi::unavailable(),
             credentials: crate::credentials::CredentialsApi::unavailable(),
             uploads: None,
             workspace_bytes: None,
@@ -151,6 +157,13 @@ impl WebServerConfig {
     #[must_use]
     pub fn with_settings(mut self, settings: SettingsView) -> Self {
         self.settings = settings;
+        self
+    }
+
+    /// Serve the `pluginMarket` namespace over one market service.
+    #[must_use]
+    pub fn with_market(mut self, market: MarketApi) -> Self {
+        self.market = market;
         self
     }
 
@@ -243,10 +256,16 @@ impl WebServerHandle {
         Arc::clone(&self.remote_events)
     }
 
-    /// Stop the server.
-    pub async fn shutdown(self) {
+    /// Stop the server, bounding how long open sockets may delay exit.
+    pub async fn shutdown(mut self) {
         self.shutdown.cancel();
-        let _ = self.join.await;
+        if tokio::time::timeout(Duration::from_secs(2), &mut self.join)
+            .await
+            .is_err()
+        {
+            self.join.abort();
+            let _ = self.join.await;
+        }
     }
 }
 
@@ -262,6 +281,7 @@ pub struct ServerState {
     uploads: Option<Arc<dyn crate::upload::FileUploads>>,
     media_files: Option<Arc<dyn crate::media::MediaFiles>>,
     media_max_bytes: u64,
+    shutdown: CancellationToken,
 }
 
 impl std::fmt::Debug for ServerState {
@@ -302,8 +322,10 @@ pub async fn start_server(config: WebServerConfig) -> Result<WebServerHandle, St
     };
     let events = Arc::new(crate::mux::EventHub::new());
     let remote_events = Arc::new(RemoteEvents::default());
+    let shutdown = CancellationToken::new();
     let client_modules = resolve_client_modules(&config)?;
     let dispatcher = Dispatcher::new(sessions, config.settings.clone())
+        .with_market(config.market.clone())
         .with_credentials(config.credentials.clone());
     let dispatcher = match &config.workspace_bytes {
         Some(source) => dispatcher.with_workspace_bytes(Arc::clone(source)),
@@ -320,6 +342,7 @@ pub async fn start_server(config: WebServerConfig) -> Result<WebServerHandle, St
         uploads: config.uploads.clone(),
         media_files: config.media_files.clone(),
         media_max_bytes: config.media_max_bytes,
+        shutdown: shutdown.clone(),
     });
     let app = Router::new()
         .route("/api/health", get(health))
@@ -333,7 +356,6 @@ pub async fn start_server(config: WebServerConfig) -> Result<WebServerHandle, St
         .route("/api/{namespace}/{method}", post(rpc))
         .fallback(client_asset)
         .with_state(state);
-    let shutdown = CancellationToken::new();
     let signal = shutdown.clone();
     let join = tokio::spawn(async move {
         let server = axum::serve(listener, app).with_graceful_shutdown(async move {
@@ -428,7 +450,7 @@ async fn rpc(
     let Some((rpc_id, payload)) = decode_request(&body) else {
         return invalid_envelope();
     };
-    let outcome = state.dispatcher.call(&endpoint, payload.as_ref());
+    let outcome = state.dispatcher.call(&endpoint, payload.as_ref()).await;
     if !outcome.attachments().is_empty() {
         // A successful result carrying byte values travels as
         // `multipart/form-data`: one `bytes-<index>` part per value and a final
@@ -870,6 +892,11 @@ async fn handle_socket(mut socket: WebSocket, state: Arc<ServerState>) {
     let mut hub_open = true;
     loop {
         tokio::select! {
+            biased;
+            _ = state.shutdown.cancelled() => {
+                close(&mut socket, 1001, "server shutting down").await;
+                break;
+            }
             _ = heartbeat.tick() => {
                 if missed_heartbeats >= crate::mux::MAX_MISSED_HEARTBEATS {
                     break;
