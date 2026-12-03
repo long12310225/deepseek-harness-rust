@@ -1,0 +1,27 @@
+[package]
+name = "dsh-upstream-skills"
+description = "Pinned upstream skill archives: kept files, path checks, size bound, and digest."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+flate2 = "1"
+futures.workspace = true
+regex.workspace = true
+reqwest.workspace = true
+serde_yaml_ng = "0.10"
+sha2.workspace = true
+tar = "0.4"
+thiserror.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+axum.workspace = true
+tempfile.workspace = true
+tokio.workspace = true

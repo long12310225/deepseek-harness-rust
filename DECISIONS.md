@@ -287,3 +287,257 @@ contract; `interactive_pwsh()` keeps the resolution for a future pwsh tool.
   own canonical root spelling (`\\?\`-prefixed), which is self-consistent: the
   grant and the token always agree, but two different spellings of one workspace
   derive two identities (self-healing, one extra tree propagation).
+
+## D-018 - Git market/detail cache runs in-process
+
+`crates/dsh-plugin-market::repository_cache` ports the oracle's bare partial
+clone cache. Two deviations are deliberate:
+
+- The oracle serializes operations on a repository with both an in-process
+  promise chain and a lock file shared across processes (Web and Desktop on one
+  profile). The port keeps the in-process async lock only; a second process
+  reading the same cache directory is unsupported. The cache directory is
+  profile-scoped in every composition that mounts it.
+- The oracle lets a non-remote Git command failure escape as a plain error
+  (which `readEntryDetail` reports as an internal failure) while its cache seam
+  throws `DetailFailure` only for repository outcomes. The port's
+  `RepositoryCache` trait returns `DetailFailure`, so a local command failure
+  (missing ref, disk error, timeout of a local command) is reported as
+  `DetailFailureReason::Invalid` with the Git diagnostic. Remote fetch failures
+  keep the oracle's `network`/`denied` classification.
+- Eviction skips the repository whose lock is held, so a repository larger than
+  the whole cache budget is not deleted in the middle of its own read; the next
+  eviction pass retries it after the operation ends.
+
+Git index bodies (`git+https`/`git+ssh`) now read through the same cache;
+`HttpMarketFetcher::with_git_cache` must be mounted for them, otherwise the
+fetcher keeps the explicit "Git index reads require the mounted repository
+cache" refusal.
+
+## D-019 - Read-aloud TTS registry ownership
+
+`dsh-text-to-speech` ports the provider registry and `dsh-read-aloud::service`
+the Remote controller. Two deviations are explicit:
+
+- `configure` validates the selected provider and voice and stores the choice
+  in memory. The oracle persists it through the settings service and its profile
+  entry; that entry is composed by the host (Wave 7/8), so persistence stays a
+  host wiring step. A host that mounts settings writes the same `voice` field
+  and calls `configure`.
+- A `RegistrationHandle` owns the provider registration but dropping it does
+  not withdraw the provider, matching the oracle's disposer function. Explicit
+  `dispose` (or registry disposal) cancels the provider lifetime and joins its
+  calls; a lost handle therefore leaves the provider registered until the
+  registry is disposed.
+- Providers stream into a bounded `mpsc` channel and must stop when the sink
+  closes; the registry turns a returned classified error into the terminal
+  stream error. This replaces the JS async-iterator contract with the same
+  observable chunk order and failure class.
+
+## D-020 - DeepSeek TTS reads credentials through a seam
+
+`crates/dsh-text-to-speech-deepseek` ports
+`packages/experimental/text-to-speech-deepseek`. The provider reaches the
+credential layer through `SynthesisAuthorizer`, which `DeepSeekAuth`
+implements, instead of depending on a mounted account service in its
+constructor. The oracle's order, configured checks, unresolved diagnostics, and
+`api-key-invalid` mapping are preserved.
+
+- **Release seam.** `DeepSeekAuth::authorize` returns the crate's own
+  `DeepSeekAuthorization`; the port maps it to `AuthorizedCall` (endpoint,
+  headers, revocation signal, rejection closure) so another host or test can
+  supply authorization without a credential store. The account branch keeps the
+  oracle's "reject the sign-in on HTTP 401" callback.
+- **Cancellation.** The oracle merges the caller's `AbortSignal` with the
+  credential's revocation signal. The port selects on both directly
+  (`request::stopped`) rather than spawning a merge task, so no signal task
+  outlives the request.
+- **Transport wording.** Network and HTTP-client failures are rendered with the
+  Rust client's message and first source, for example `error sending request for
+  url (...) (client error (...))`. The oracle renders Node's
+  `fetch failed (<cause>)`; the classification
+  (`service-unavailable` and the `Cloud synthesis request failed:` prefix) is
+  unchanged. The client refuses redirects; a `3xx` is reported as a transport
+  failure, matching `fetch(..., {redirect: 'error'})`.
+- **Availability ownership.** `DeepSeekRegistration` wraps the registry handle:
+  `dispose` stops the credential availability source before withdrawing the
+  provider, matching the oracle plugin's disposer. The availability source still
+  starts unavailable and publishes only settled inspections.
+
+## D-021 - Read-aloud reads the current Session artifact
+
+`SessionReplies` serves the read-aloud controller from the host's
+`SessionSource` instead of the oracle's live-session flush followed by a
+persistence `open` read.
+
+- **Flush is a source hook.** `SessionSource::flush` defaults to a no-op, so the
+  in-memory and durable directories need no change. `SessionReplies` calls it
+  before every reply read, and a future live Agent source overrides it to commit
+  its newest events, matching the oracle's flush-before-open ordering.
+- **Whole-log adaptation.** The reply lookup windows the artifact in memory
+  (`StoredEvent` vectors) rather than issuing storage reads per window. The
+  windowing and cancellation rules are unchanged; only the backing read is
+  cheaper for the in-memory directory.
+- **Stream lifecycle.** Read-aloud streams are producer tasks on the mux. They
+  are cancelled by the client's `end`/`cancel`, by socket close, and by server
+  shutdown, and they report a classified `readAloud/*` error as the terminal
+  frame without an `end`.
+
+## D-022 - STT recognition server runs inference off the async runtime
+
+`crates/dsh-speech-to-text::server` ports the worker's loopback HTTP contract
+with two deliberate implementation choices:
+
+- The synchronous `Transcriber` runs on `spawn_blocking`, so a long native
+  inference does not stall the worker's HTTP runtime. The oracle calls it
+  directly in the Node request callback; the observable response and error
+  shapes are unchanged.
+- `RecognitionServer` owns the spawned `axum::serve` task and aborts it on
+  `shutdown` or drop. The process exits when its main task ends, matching the
+  oracle's process-lifetime listener without a graceful-close wait.
+
+## D-023 - Upstream skill archives use flate2 and tar
+
+`crates/dsh-upstream-skills` adds `flate2` and `tar` rather than calling an
+external `tar` binary. Extraction stays in process, applies the oracle's path,
+type, duplicate, size, and license checks before writing, and never extracts
+links or special files.
+
+- **Lossy path text.** Archive entry paths are read through
+  `Path::to_string_lossy`; a path that is not UTF-8 becomes a replacement-char
+  path and then fails the segment checks or the keep comparison rather than
+  being extracted under unexpected bytes.
+- **Synchronous writes.** `write_files` uses `std::fs` rather than async file
+  I/O. It runs in the host's download task and writes only the already verified
+  kept files.
+
+## D-024 - Bounded archive downloads
+
+`fetch_archive` retains the compressed response and then extracts in memory
+instead of streaming the archive into the parser. The retained bound is
+`clamp(max_bytes * 16, 8 MiB, 64 MiB)`, where `max_bytes` is the pinned kept
+size. This keeps the port's memory use bounded for a hostile or broken
+response while still allowing compression ratios well above typical skill
+sets; a full streaming bridge can replace it without changing the public
+result. One prefix's timeout is applied per attempt, and caller cancellation
+is checked before the request, while reading the body, and before trying the
+next prefix.
+
+## D-025 - File-drag requests use JSON byte arrays
+
+The desktop IPC in the oracle transfers a `Uint8Array` through Electron's
+structured clone. The Tauri bridge is JSON, so `request_of` accepts `bytes` as
+an array of `0..=255` integers. A future binary IPC carrier can add a base64
+form without changing the naming or resource validation.
+
+Filename suffixes come from `mime_guess`, whose database gives the preferred
+extension and the compatible-extension set. The oracle uses the JavaScript
+`mime` package; both agree on the tested common types, and the port's rule is
+unchanged: explicit suffix wins, a compatible suffix survives, a known
+conflicting suffix is replaced, and an unknown MIME type never rejects a name.
+
+## D-026 - Drag exports use a shared inner state
+
+`DragFiles` holds its state behind one `Arc<Inner>` with a `std::sync::Mutex`
+and a `Notify` rather than a `tokio::sync::Mutex`. Locks are held only for map
+and counter updates, never across filesystem awaits, and `dispose` waits for
+in-flight `prepare` calls through the counter/notification instead of tracking
+join handles. A prepare future the caller drops is cancelled; callers awaiting
+export creation are the ones the shell tracks, matching the IPC handler's
+awaited write. Removal is idempotent and best-effort in `dispose`, as in the
+oracle's cleanup pass.
+
+## D-027 - Borrowed file identity uses the platform metadata available
+
+The oracle compares Node `Stats` fields. The port compares file type, byte
+size, modified and created times, then on Unix device, inode, ctime, and ctime
+nanoseconds. A non-Unix build compares only the portable fields, because Rust's
+standard metadata has no file identifier there; a future Windows build can add
+the volume/file index from `std::os::windows::fs::MetadataExt`. The digest
+check is still authoritative for content, and the before/after comparison only
+rejects a file that changed while it was hashed.
+
+## D-028 - STT readiness reads a stream, not a subprocess handle
+
+`read_ready` takes any `AsyncBufRead` instead of the oracle's subprocess stdout
+event target. This keeps the frame parser independent of the process host and
+testable with an in-memory reader. The oracle races readiness against the
+child's exit and appends its stderr tail to the failure; the port reports EOF as
+`Speech worker exited before readiness`, and the future process host can read
+the retained stderr tail when it composes the message. `read_transcript` retains
+at most `limit` body bytes before delegating to the existing parser.
+
+## D-029 - Upstream entry frontmatter uses serde_yaml_ng
+
+The oracle parses the entry's YAML frontmatter with the `yaml` package. The
+port uses the workspace's `serde_yaml_ng` and accepts only the fields it reads,
+matching the oracle's behavior of ignoring additional mapping members. A
+malformed mapping, a missing frontmatter block, a non-string name/description,
+an invalid skill name, or an empty description all produce the same diagnostic,
+with the provider name and entry path.
+
+`read_entry` is synchronous because it reads one small packaged file during
+registration; the download path remains asynchronous.
+
+## D-030 - STT queue uses a fair mutex gate
+
+The oracle chains jobs onto a promise `tail`. The port uses a
+`tokio::sync::Mutex` guard, whose lock queue is FIFO, to serialize work while a
+counter enforces `maxPending`. Admission increments the counter before waiting
+for the gate, so a queued job counts toward the bound exactly like the oracle's
+`pending`. A cancelled waiter decrements the counter and never acquires the
+gate. Idle cleanup is a spawned task that rechecks the pending count and
+provider lifetime before running, so a job admitted after the timer starts
+suppresses the cleanup even if its abort races the spawn.
+
+`idle_timeout: None` models the oracle's `idleTimeoutMs <= 0` case, where no
+cleanup is scheduled.
+
+## D-031 - Inference uses one absolute deadline
+
+`transcribe_http` computes one `Instant` and applies `sleep_until` to both the
+request send and the transcript read, so the configured inference timeout bounds
+the whole call rather than each phase. The timeout text is the oracle's
+`SPEECH_INFERENCE_TIMEOUT after {ms}ms`. Cancellation is checked before the
+request and during the read; dropping the read future closes the response body.
+
+The port does not stop the worker on an inference failure itself; that belongs
+to the yet-to-be-ported worker host, which owns start/stop and publishes the
+standby transition.
+
+## D-032 - Upstream registration receives its cache paths
+
+The oracle resolves the shared cache through `dshCachePath` and a profile's pin
+directory through the profile context. The port takes both as explicit
+`LocationRequest` inputs (`cache_root`, `profile_pins`) so this crate stays
+independent of the launcher's home-path policy and can be tested with temporary
+directories. A configured `skillsDir` is resolved against the current directory
+and lexically normalized, matching `path.resolve` for the paths a plugin
+supplies; its existence is checked, as in the oracle.
+
+## D-033 - Upstream publish renames a hidden sibling staging directory
+
+`publish` follows the oracle's staging/rename protocol so a reader never sees a
+partially written pin. The staging name is `.<pin>-<uuid>` beside the
+destination. The write is synchronous (`std::fs`) inside the async function: the
+files are already in memory and the copy is small; a future streaming writer can
+move it to blocking I/O without changing the protocol. A failed rename is
+treated as success only when the destination is now a directory, matching the
+oracle's "another process published first" rule.
+
+Pruning is synchronous and best-effort per pin; it returns only a directory-read
+failure, while each removal failure is handed to the caller's warning callback.
+
+## D-034 - Registration installs are serialized through a gate
+
+The oracle joins a running download and starts a new one after failure. The port
+serializes `install` with a `tokio::sync::Mutex` gate and rechecks `installed`
+after acquiring it, so concurrent installers of the same registration do one
+download and the rest return with the files in place. Caller cancellation is
+checked before waiting for the gate and again inside `download_skill_set` and
+`publish`.
+
+`UpstreamLocation::configured` records whether a configured `skillsDir` supplied
+the directory, letting `install` reproduce the oracle's "skillsDir is no longer
+a directory" refusal without re-resolving the path. Prune failures are warned
+per pin; only reading the pin directory fails the install.

@@ -2,12 +2,15 @@
 //! paged search the client UI calls.
 //!
 //! Ported from the pinned oracle's `@deepseek-ai/dsh-plugin-market`. The port
-//! serves `listIndexes` and `search` over a mounted [`PluginMarket`]; a
-//! deployment that mounts no market answers `gateway/invocation-unavailable`,
-//! and `setIndexes` answers `plugin-market/settings-unavailable` because this
-//! host composes no settings/profile entry for market sources.
+//! serves `listIndexes`, `search`, `readEntryDetail`, and `setIndexes` over a
+//! mounted [`PluginMarket`]; a deployment that mounts no market answers
+//! `gateway/invocation-unavailable`, and `setIndexes` answers
+//! `plugin-market/settings-unavailable` unless the host mounts a settings
+//! namespace for the source list.
 
 use crate::rpc::RpcFailure;
+use crate::settings_view::{SettingsView, SettingsWrite};
+use dsh_plugin_detail::{DetailFailure, DetailImage};
 use dsh_plugin_market::{MarketError, MarketQuery, NpmFileSource, PluginMarket};
 use serde_json::{Map, Value, json};
 use std::sync::Arc;
@@ -44,6 +47,14 @@ pub const MARKET_METHODS: &[crate::rpc::MethodSpec] = &[
 #[derive(Clone)]
 pub struct MarketApi {
     market: Option<Arc<PluginMarket>>,
+    settings: Option<MarketSettings>,
+}
+
+/// The settings namespace `setIndexes` writes.
+#[derive(Clone)]
+struct MarketSettings {
+    view: SettingsView,
+    ns: String,
 }
 
 impl std::fmt::Debug for MarketApi {
@@ -51,6 +62,7 @@ impl std::fmt::Debug for MarketApi {
         formatter
             .debug_struct("MarketApi")
             .field("mounted", &self.market.is_some())
+            .field("settings", &self.settings.is_some())
             .finish()
     }
 }
@@ -59,7 +71,10 @@ impl MarketApi {
     /// A deployment that mounts no market.
     #[must_use]
     pub fn unavailable() -> Self {
-        Self { market: None }
+        Self {
+            market: None,
+            settings: None,
+        }
     }
 
     /// Mount the market over one service.
@@ -67,13 +82,53 @@ impl MarketApi {
     pub fn with_market(market: Arc<PluginMarket>) -> Self {
         Self {
             market: Some(market),
+            settings: None,
         }
+    }
+
+    /// Let `setIndexes` persist the source list in one settings namespace.
+    #[must_use]
+    pub fn with_settings(mut self, view: SettingsView, ns: impl Into<String>) -> Self {
+        self.settings = Some(MarketSettings {
+            view,
+            ns: ns.into(),
+        });
+        self
     }
 
     /// Whether a market is mounted.
     #[must_use]
     pub fn mounted(&self) -> bool {
         self.market.is_some()
+    }
+
+    /// Read one image beside a detail document served by the mounted market.
+    ///
+    /// # Errors
+    ///
+    /// The mounted market's detail failure, or an invalid-source refusal when
+    /// no market or detail reader is mounted.
+    pub async fn detail_image(
+        &self,
+        document: &str,
+        path: &str,
+    ) -> Result<Option<DetailImage>, DetailFailure> {
+        let Some(market) = &self.market else {
+            return Err(DetailFailure::new(
+                dsh_plugin_detail::DetailFailureReason::Invalid,
+                "detail reads are not configured",
+            ));
+        };
+        market.detail_image(document, path).await
+    }
+
+    /// The `Cache-Control` header value for a successful detail image.
+    #[must_use]
+    pub fn detail_cache_control(&self) -> String {
+        match &self.market {
+            Some(market) => format!("private, max-age={}", market.cache_ttl_ms().div_ceil(1000)),
+            None => "private, max-age=0".to_owned(),
+        }
     }
 
     /// Dispatch one `pluginMarket` method.
@@ -185,11 +240,37 @@ impl MarketApi {
                     RpcFailure::new("gateway/internal", error.to_string(), json!({}))
                 })
             }
-            "pluginMarket/setIndexes" => Err(RpcFailure::new(
-                "plugin-market/settings-unavailable",
-                "Index sources require the settings service and a profile entry",
-                json!({}),
-            )),
+            "pluginMarket/setIndexes" => {
+                let values = args
+                    .get("urls")
+                    .and_then(Value::as_array)
+                    .ok_or_else(|| argument_refusal(endpoint, "urls must be an array"))?;
+                let urls = values
+                    .iter()
+                    .map(|value| {
+                        value.as_str().map(str::to_owned).ok_or_else(|| {
+                            argument_refusal(endpoint, "urls must contain only strings")
+                        })
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                let normalized = market.normalize_indexes(&urls).map_err(|error| {
+                    RpcFailure::new(error.code(), error.message(), error.details().clone())
+                })?;
+                let Some(settings) = &self.settings else {
+                    return Err(RpcFailure::new(
+                        "plugin-market/settings-unavailable",
+                        "Index sources require the settings service and a profile entry",
+                        json!({}),
+                    ));
+                };
+                settings.view.write(
+                    &settings.ns,
+                    &SettingsWrite::Update(json!({ "indexes": normalized })),
+                    None,
+                )?;
+                market.set_indexes(normalized);
+                Ok(Value::Null)
+            }
             other => Err(RpcFailure::gateway(
                 "gateway/invocation-unavailable",
                 other,
@@ -217,10 +298,12 @@ fn market_failure(error: MarketError) -> RpcFailure {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::settings_view::SettingsView;
     use async_trait::async_trait;
     use dsh_plugin_market::{
         InstalledBundle, MarketConfig, MarketFetcher, PluginMarket, StaticProfile,
     };
+    use dsh_settings::{NamespaceSpec, Schema, SettingsStore, SettingsStoreConfig};
     use serde_json::{Map, Value, json};
     use std::sync::Arc;
     use tokio_util::sync::CancellationToken;
@@ -353,6 +436,69 @@ mod tests {
             error.message,
             "Index sources require the settings service and a profile entry"
         );
+    }
+
+    fn market_settings(home: &std::path::Path) -> SettingsView {
+        let schema = Schema::object([(
+            "indexes",
+            Schema::array(Schema::string())
+                .default(json!([]))
+                .volatile(),
+        )])
+        .volatile();
+        let config = SettingsStoreConfig::new(home, "test")
+            .with_namespace(NamespaceSpec::new("plugin-entry", schema));
+        SettingsView::with_store(Arc::new(std::sync::Mutex::new(
+            SettingsStore::open(config).expect("store"),
+        )))
+    }
+
+    #[tokio::test]
+    async fn set_indexes_normalizes_persists_and_updates_the_market() {
+        let home = tempfile::tempdir().expect("home");
+        let settings = market_settings(home.path());
+        let market = Arc::new(PluginMarket::new(
+            MarketConfig::default().with_indexes([URL]),
+            Arc::new(BodyFetcher(body())),
+            Arc::new(StaticProfile::default()),
+        ));
+        let api =
+            MarketApi::with_market(Arc::clone(&market)).with_settings(settings, "plugin-entry");
+        let added = "https://other.example/index.json";
+        let args = json!({ "urls": [URL, added] })
+            .as_object()
+            .expect("object")
+            .clone();
+        assert_eq!(
+            api.call("pluginMarket/setIndexes", &args)
+                .await
+                .expect("set"),
+            Value::Null
+        );
+        assert_eq!(market.indexes(), vec![URL.to_owned(), added.to_owned()]);
+        let listed = api
+            .call("pluginMarket/listIndexes", &Map::new())
+            .await
+            .expect("list");
+        assert_eq!(listed.as_array().expect("sources").len(), 2);
+
+        let duplicate = json!({ "urls": [URL, URL] })
+            .as_object()
+            .expect("object")
+            .clone();
+        let error = api
+            .call("pluginMarket/setIndexes", &duplicate)
+            .await
+            .expect_err("duplicate");
+        assert_eq!(error.code, "plugin-market/invalid-index-url");
+        assert_eq!(error.details["reason"], json!("duplicate"));
+
+        let malformed = json!({ "urls": [1] }).as_object().expect("object").clone();
+        let error = api
+            .call("pluginMarket/setIndexes", &malformed)
+            .await
+            .expect_err("malformed");
+        assert_eq!(error.code, "gateway/arguments-invalid");
     }
 
     #[tokio::test]

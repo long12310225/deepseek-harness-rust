@@ -7,16 +7,24 @@
 
 #![forbid(unsafe_code)]
 
+mod client;
 mod config;
 mod download_error;
 mod input;
 mod model_sources;
 mod pcm;
 mod protocol;
+mod queue;
 mod runtime;
 mod selection;
+mod server;
+mod transport;
 mod wave;
 
+pub use client::{
+    DEFAULT_INFERENCE_TIMEOUT, DEFAULT_MAX_RESPONSE_BYTES, InferenceError, InferenceSettings,
+    transcribe_http,
+};
 pub use config::{MAX_TIMER_DELAY_MS, Precision, SpeechConfig, SpeechConfigError};
 pub use download_error::{
     DownloadErrorInfo, DownloadFailure, DownloadFailureReason, SpeechDownloadError,
@@ -28,6 +36,7 @@ pub use pcm::{SAMPLE_RATE, WINDOW, frame_offsets, join_transcripts, restore_onse
 pub use protocol::{
     ProtocolError, Transcript, TranscriptError, parse_ready_line, parse_transcript_body,
 };
+pub use queue::{IdleCleanup, QueueConfig, QueueError, SerialQueue};
 pub use runtime::{
     Asset, AssetDownloader, AssetFetchError, DownloadError, PreparationState, PrepareError,
     PreparePhase, PrepareStep, RuntimeError, RuntimeLock, RuntimePaths, SinkError, asset_lock,
@@ -38,6 +47,10 @@ pub use selection::{
     AUTO, ProviderInfo, ResolvedSpec, SelectionConfig, SelectionError, SelectionMode,
     SpeechSelection, resolve, saved_language, selection, validate_selection_config,
 };
+pub use server::{
+    MIN_AUDIO_BYTES, RecognitionServer, TranscribeError, Transcriber, start_recognition_server,
+};
+pub use transport::{ReadinessError, read_ready, read_transcript};
 pub use wave::{WaveError, validate_wave};
 
 #[cfg(test)]

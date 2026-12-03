@@ -338,7 +338,7 @@ async fn prefers_the_first_successful_response() {
             &prober,
             &format!("{ONE}{PATH}"),
             &[ONE.to_owned(), TWO.to_owned()],
-            50,
+            500,
             None,
         )
         .await
@@ -352,7 +352,7 @@ async fn prefers_the_first_successful_response() {
             &prober,
             &format!("{ONE}{PATH}"),
             &[ONE.to_owned(), TWO.to_owned()],
-            50,
+            500,
             None
         )
         .await
@@ -371,7 +371,7 @@ async fn ignores_http_errors_and_preserves_order_when_every_probe_fails() {
             &prober,
             &format!("{ONE}{PATH}"),
             &[ONE.to_owned(), TWO.to_owned()],
-            50,
+            500,
             None
         )
         .await
@@ -384,7 +384,7 @@ async fn ignores_http_errors_and_preserves_order_when_every_probe_fails() {
             &prober,
             &format!("{ONE}{PATH}"),
             &[ONE.to_owned(), TWO.to_owned()],
-            50,
+            500,
             None
         )
         .await
@@ -1331,4 +1331,578 @@ fn restores_the_first_segment_onset_and_joins_transcripts() {
         "第一段 第二段"
     );
     assert_eq!(join_transcripts(Vec::<String>::new()), "");
+}
+
+async fn recognition_server(
+    transcribe: impl Fn(&[u8], &str) -> Result<Transcript, TranscribeError> + Send + Sync + 'static,
+    max_audio_bytes: u64,
+) -> (RecognitionServer, String) {
+    let server = start_recognition_server("secret", max_audio_bytes, Arc::new(transcribe))
+        .await
+        .expect("server");
+    let url = format!("http://127.0.0.1:{}/transcribe", server.port());
+    (server, url)
+}
+
+fn transcript() -> Transcript {
+    Transcript {
+        text: "hello".to_owned(),
+        audio_seconds: 1.5,
+        inference_seconds: 0.25,
+    }
+}
+
+#[tokio::test]
+async fn returns_one_authenticated_transcription() {
+    let spoken = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let captured = Arc::clone(&spoken);
+    let (server, url) = recognition_server(
+        move |_audio, language| {
+            captured.lock().expect("capture").push(language.to_owned());
+            Ok(transcript())
+        },
+        1_000,
+    )
+    .await;
+    let response = reqwest::Client::new()
+        .post(format!("{url}?language=zh"))
+        .header("authorization", "Bearer secret")
+        .body(vec![0_u8; 46])
+        .send()
+        .await
+        .expect("request");
+    assert_eq!(response.status(), reqwest::StatusCode::OK);
+    let body: serde_json::Value = response.json().await.expect("json");
+    assert_eq!(
+        body,
+        json!({"text": "hello", "audioSeconds": 1.5, "inferenceSeconds": 0.25})
+    );
+    assert_eq!(*spoken.lock().expect("capture"), vec!["zh".to_owned()]);
+    server.shutdown();
+}
+
+#[tokio::test]
+async fn refuses_a_missing_token_before_reading_the_body() {
+    let called = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let flag = Arc::clone(&called);
+    let (server, url) = recognition_server(
+        move |_audio, _language| {
+            flag.store(true, std::sync::atomic::Ordering::SeqCst);
+            Ok(transcript())
+        },
+        1_000,
+    )
+    .await;
+    let response = reqwest::Client::new()
+        .post(&url)
+        .header("authorization", "Bearer wrong")
+        .body(vec![0_u8; 46])
+        .send()
+        .await
+        .expect("request");
+    assert_eq!(response.status(), reqwest::StatusCode::UNAUTHORIZED);
+    let body: serde_json::Value = response.json().await.expect("json");
+    assert_eq!(body, json!({"error": "Unauthorized"}));
+    assert!(!called.load(std::sync::atomic::Ordering::SeqCst));
+    server.shutdown();
+}
+
+#[tokio::test]
+async fn refuses_an_unknown_route_and_method() {
+    let (server, url) = recognition_server(|_audio, _language| Ok(transcript()), 1_000).await;
+    let client = reqwest::Client::new();
+    let other = client
+        .post(url.replace("/transcribe", "/other"))
+        .header("authorization", "Bearer secret")
+        .body(vec![0_u8; 46])
+        .send()
+        .await
+        .expect("request");
+    assert_eq!(other.status(), reqwest::StatusCode::NOT_FOUND);
+    let get = client
+        .get(&url)
+        .header("authorization", "Bearer secret")
+        .send()
+        .await
+        .expect("request");
+    assert_eq!(get.status(), reqwest::StatusCode::NOT_FOUND);
+    server.shutdown();
+}
+
+#[tokio::test]
+async fn bounds_the_declared_recording_size() {
+    let (server, url) = recognition_server(|_audio, _language| Ok(transcript()), 100).await;
+    let client = reqwest::Client::new();
+    let small = client
+        .post(&url)
+        .header("authorization", "Bearer secret")
+        .body(vec![0_u8; 2])
+        .send()
+        .await
+        .expect("request");
+    assert_eq!(small.status(), reqwest::StatusCode::PAYLOAD_TOO_LARGE);
+    let large = client
+        .post(&url)
+        .header("authorization", "Bearer secret")
+        .body(vec![0_u8; 200])
+        .send()
+        .await
+        .expect("request");
+    assert_eq!(large.status(), reqwest::StatusCode::PAYLOAD_TOO_LARGE);
+    let body: serde_json::Value = large.json().await.expect("json");
+    assert_eq!(
+        body,
+        json!({"error": "Invalid speech audio size", "code": "invalid-input"})
+    );
+    server.shutdown();
+}
+
+#[tokio::test]
+async fn reports_an_input_refusal_and_a_worker_failure() {
+    let (input, input_url) = recognition_server(
+        |_audio, _language| {
+            Err(TranscribeError::Input(SpeechInputError(
+                "Invalid speech WAV".to_owned(),
+            )))
+        },
+        1_000,
+    )
+    .await;
+    let response = reqwest::Client::new()
+        .post(&input_url)
+        .header("authorization", "Bearer secret")
+        .body(vec![0_u8; 46])
+        .send()
+        .await
+        .expect("request");
+    assert_eq!(response.status(), reqwest::StatusCode::BAD_REQUEST);
+    let body: serde_json::Value = response.json().await.expect("json");
+    assert_eq!(
+        body,
+        json!({"error": "Invalid speech WAV", "code": "invalid-input"})
+    );
+    input.shutdown();
+
+    let (failed, failed_url) = recognition_server(
+        |_audio, _language| Err(TranscribeError::Failed("model broke".to_owned())),
+        1_000,
+    )
+    .await;
+    let response = reqwest::Client::new()
+        .post(&failed_url)
+        .header("authorization", "Bearer secret")
+        .body(vec![0_u8; 46])
+        .send()
+        .await
+        .expect("request");
+    assert_eq!(
+        response.status(),
+        reqwest::StatusCode::INTERNAL_SERVER_ERROR
+    );
+    let body: serde_json::Value = response.json().await.expect("json");
+    assert_eq!(body, json!({"error": "model broke"}));
+    failed.shutdown();
+}
+
+async fn read_ready_from(
+    bytes: &[u8],
+    limit: usize,
+    cancellation: &CancellationToken,
+) -> Result<u16, ReadinessError> {
+    let mut reader = tokio::io::BufReader::new(bytes);
+    read_ready(&mut reader, limit, cancellation).await
+}
+
+#[tokio::test]
+async fn reads_one_bounded_readiness_frame() {
+    assert_eq!(
+        read_ready_from(
+            b"{\"port\":54321}\nrest ignored",
+            64,
+            &CancellationToken::new()
+        )
+        .await
+        .expect("ready"),
+        54321
+    );
+    assert_eq!(
+        read_ready_from(b"{\"port\":1}\n", 11, &CancellationToken::new())
+            .await
+            .expect("exact bound"),
+        1
+    );
+}
+
+#[tokio::test]
+async fn refuses_oversized_malformed_and_unfinished_readiness() {
+    assert_eq!(
+        read_ready_from(b"{\"port\":1234}\n", 5, &CancellationToken::new()).await,
+        Err(ReadinessError::Exceeded)
+    );
+    assert!(matches!(
+        read_ready_from(b"not json\n", 64, &CancellationToken::new()).await,
+        Err(ReadinessError::Invalid(_))
+    ));
+    assert!(matches!(
+        read_ready_from(b"{\"port\":1,\"extra\":2}\n", 64, &CancellationToken::new()).await,
+        Err(ReadinessError::Invalid(_))
+    ));
+    assert_eq!(
+        read_ready_from(b"{\"port\":1}", 64, &CancellationToken::new()).await,
+        Err(ReadinessError::Exited)
+    );
+    let cancellation = CancellationToken::new();
+    cancellation.cancel();
+    assert_eq!(
+        read_ready_from(b"{\"port\":1}\n", 64, &cancellation).await,
+        Err(ReadinessError::Cancelled)
+    );
+}
+
+#[derive(Clone)]
+struct TranscriptReply {
+    status: u16,
+    body: Vec<u8>,
+}
+
+async fn transcript_server() -> (String, tokio::task::JoinHandle<()>) {
+    async fn handle(
+        axum::extract::State(replies): axum::extract::State<
+            Arc<std::collections::HashMap<String, TranscriptReply>>,
+        >,
+        request: axum::http::Request<axum::body::Body>,
+    ) -> axum::response::Response {
+        let path = request.uri().path().to_owned();
+        let reply = replies.get(&path).expect("route");
+        axum::response::Response::builder()
+            .status(axum::http::StatusCode::from_u16(reply.status).expect("status"))
+            .header("content-type", "application/json")
+            .body(axum::body::Body::from(reply.body.clone()))
+            .expect("response")
+    }
+    let replies: std::collections::HashMap<String, TranscriptReply> = [
+        (
+            "/ok".to_owned(),
+            TranscriptReply {
+                status: 200,
+                body: br#"{"text":"hello","audioSeconds":1.5,"inferenceSeconds":0.25}"#.to_vec(),
+            },
+        ),
+        (
+            "/bad".to_owned(),
+            TranscriptReply {
+                status: 400,
+                body: br#"{"error":"Invalid speech WAV","code":"invalid-input"}"#.to_vec(),
+            },
+        ),
+        (
+            "/huge".to_owned(),
+            TranscriptReply {
+                status: 200,
+                body: vec![b'x'; 2_000],
+            },
+        ),
+        (
+            "/text".to_owned(),
+            TranscriptReply {
+                status: 200,
+                body: b"not json".to_vec(),
+            },
+        ),
+        (
+            "/empty".to_owned(),
+            TranscriptReply {
+                status: 200,
+                body: Vec::new(),
+            },
+        ),
+    ]
+    .into_iter()
+    .collect();
+    let app = axum::Router::new()
+        .fallback(handle)
+        .with_state(Arc::new(replies));
+    let listener = tokio::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))
+        .await
+        .expect("listener");
+    let addr = listener.local_addr().expect("address");
+    let task = tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    (format!("http://{addr}"), task)
+}
+
+#[tokio::test]
+async fn reads_a_bounded_transcript_response() {
+    let (base, task) = transcript_server().await;
+    let client = reqwest::Client::new();
+    let response = client
+        .get(format!("{base}/ok"))
+        .send()
+        .await
+        .expect("response");
+    let transcript = read_transcript(response, 1_024).await.expect("transcript");
+    assert_eq!(
+        transcript,
+        Transcript {
+            text: "hello".to_owned(),
+            audio_seconds: 1.5,
+            inference_seconds: 0.25,
+        }
+    );
+    task.abort();
+}
+
+#[tokio::test]
+async fn classifies_transcript_refusals_and_bounds_the_body() {
+    let (base, task) = transcript_server().await;
+    let client = reqwest::Client::new();
+    let response = client
+        .get(format!("{base}/bad"))
+        .send()
+        .await
+        .expect("response");
+    assert_eq!(
+        read_transcript(response, 1_024).await,
+        Err(TranscriptError::Input("Invalid speech WAV".to_owned()))
+    );
+    let response = client
+        .get(format!("{base}/huge"))
+        .send()
+        .await
+        .expect("response");
+    assert_eq!(
+        read_transcript(response, 100).await,
+        Err(TranscriptError::Worker(
+            "Speech transcript exceeds the byte limit".to_owned()
+        ))
+    );
+    let response = client
+        .get(format!("{base}/text"))
+        .send()
+        .await
+        .expect("response");
+    assert!(matches!(
+        read_transcript(response, 1_024).await,
+        Err(TranscriptError::Worker(_))
+    ));
+    let response = client
+        .get(format!("{base}/empty"))
+        .send()
+        .await
+        .expect("response");
+    assert_eq!(
+        read_transcript(response, 1_024).await,
+        Err(TranscriptError::Worker(
+            "Speech worker returned no response".to_owned()
+        ))
+    );
+    task.abort();
+}
+
+fn noop_cleanup() -> IdleCleanup {
+    Arc::new(|| Box::pin(async {}))
+}
+
+fn counting_cleanup(counter: Arc<std::sync::atomic::AtomicUsize>) -> IdleCleanup {
+    Arc::new(move || {
+        let counter = Arc::clone(&counter);
+        Box::pin(async move {
+            counter.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        })
+    })
+}
+
+fn quick_queue() -> SerialQueue {
+    SerialQueue::new(
+        QueueConfig {
+            max_pending: 4,
+            idle_timeout: Some(Duration::from_secs(60)),
+        },
+        noop_cleanup(),
+    )
+}
+
+async fn record_job(
+    id: u32,
+    order: Arc<std::sync::Mutex<Vec<u32>>>,
+    _cancellation: CancellationToken,
+) -> Result<u32, QueueError> {
+    order.lock().expect("order").push(id);
+    tokio::task::yield_now().await;
+    Ok(id)
+}
+
+#[tokio::test]
+async fn runs_admitted_jobs_in_order() {
+    let queue = quick_queue();
+    let order = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let token = CancellationToken::new();
+    let first = record_job(1, Arc::clone(&order), CancellationToken::new());
+    let second = record_job(2, Arc::clone(&order), CancellationToken::new());
+    let third = record_job(3, Arc::clone(&order), CancellationToken::new());
+    let (a, b, c) = tokio::join!(
+        queue.enqueue(&token, move |_| first),
+        queue.enqueue(&token, move |_| second),
+        queue.enqueue(&token, move |_| third),
+    );
+    assert_eq!((a, b, c), (Ok(1), Ok(2), Ok(3)));
+    assert_eq!(*order.lock().expect("order"), vec![1, 2, 3]);
+}
+
+#[tokio::test]
+async fn refuses_a_job_when_the_pending_bound_is_reached() {
+    let queue = SerialQueue::new(
+        QueueConfig {
+            max_pending: 1,
+            idle_timeout: None,
+        },
+        noop_cleanup(),
+    );
+    let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+    let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+    let running = {
+        let queue = queue.clone();
+        tokio::spawn(async move {
+            queue
+                .enqueue(&CancellationToken::new(), move |_| async move {
+                    let _ = started_tx.send(());
+                    let _ = release_rx.await;
+                    Ok(())
+                })
+                .await
+        })
+    };
+    started_rx.await.expect("started");
+    assert_eq!(
+        queue
+            .enqueue(&CancellationToken::new(), |_| async { Ok(()) })
+            .await,
+        Err(QueueError::Full)
+    );
+    release_tx.send(()).expect("release");
+    running.await.expect("join").expect("job");
+}
+
+#[tokio::test]
+async fn a_cancelled_waiter_never_runs() {
+    let queue = SerialQueue::new(
+        QueueConfig {
+            max_pending: 2,
+            idle_timeout: None,
+        },
+        noop_cleanup(),
+    );
+    let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+    let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+    let running = {
+        let queue = queue.clone();
+        tokio::spawn(async move {
+            queue
+                .enqueue(&CancellationToken::new(), move |_| async move {
+                    let _ = started_tx.send(());
+                    let _ = release_rx.await;
+                    Ok(())
+                })
+                .await
+        })
+    };
+    started_rx.await.expect("started");
+    let ran = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let flag = Arc::clone(&ran);
+    let cancellation = CancellationToken::new();
+    let waiter = {
+        let queue = queue.clone();
+        let cancellation = cancellation.clone();
+        tokio::spawn(async move {
+            queue
+                .enqueue(&cancellation, move |_| async move {
+                    flag.store(true, std::sync::atomic::Ordering::SeqCst);
+                    Ok(())
+                })
+                .await
+        })
+    };
+    cancellation.cancel();
+    assert_eq!(waiter.await.expect("join"), Err(QueueError::Cancelled));
+    assert!(!ran.load(std::sync::atomic::Ordering::SeqCst));
+    release_tx.send(()).expect("release");
+    running.await.expect("join").expect("job");
+}
+
+#[tokio::test]
+async fn cleans_up_once_after_the_last_job_idles() {
+    let cleaned = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let queue = SerialQueue::new(
+        QueueConfig {
+            max_pending: 4,
+            idle_timeout: Some(Duration::from_millis(30)),
+        },
+        counting_cleanup(Arc::clone(&cleaned)),
+    );
+    queue
+        .enqueue(&CancellationToken::new(), |_| async {
+            Ok::<_, QueueError>(())
+        })
+        .await
+        .expect("first");
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(cleaned.load(std::sync::atomic::Ordering::SeqCst), 1);
+    queue
+        .enqueue(&CancellationToken::new(), |_| async {
+            Ok::<_, QueueError>(())
+        })
+        .await
+        .expect("second");
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(cleaned.load(std::sync::atomic::Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn dispose_waits_for_admitted_jobs_and_closes_admission() {
+    let cleaned = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let queue = SerialQueue::new(
+        QueueConfig {
+            max_pending: 2,
+            idle_timeout: Some(Duration::from_secs(60)),
+        },
+        counting_cleanup(Arc::clone(&cleaned)),
+    );
+    let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+    let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+    let running = {
+        let queue = queue.clone();
+        tokio::spawn(async move {
+            queue
+                .enqueue(&CancellationToken::new(), move |_| async move {
+                    let _ = started_tx.send(());
+                    let _ = release_rx.await;
+                    Ok(())
+                })
+                .await
+        })
+    };
+    started_rx.await.expect("started");
+    let mut disposing = {
+        let queue = queue.clone();
+        tokio::spawn(async move { queue.dispose().await })
+    };
+    assert!(
+        tokio::time::timeout(Duration::from_millis(40), &mut disposing)
+            .await
+            .is_err()
+    );
+    release_tx.send(()).expect("release");
+    running.await.expect("join").expect("job");
+    tokio::time::timeout(Duration::from_secs(1), disposing)
+        .await
+        .expect("disposed")
+        .expect("join");
+    assert_eq!(cleaned.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert_eq!(
+        queue
+            .enqueue(&CancellationToken::new(), |_| async { Ok(()) })
+            .await,
+        Err(QueueError::Cancelled)
+    );
 }

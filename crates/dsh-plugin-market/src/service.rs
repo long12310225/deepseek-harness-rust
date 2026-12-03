@@ -13,10 +13,12 @@ use crate::detail::{
 use crate::listing::{InstalledBundle, MarketListingEntry, listing_of};
 use crate::query::MarketQuery;
 use crate::search::{MarketPage, MarketSearch};
-use crate::source::{MarketRemoteError, index_sources};
+use crate::source::{MarketRemoteError, index_sources, normalize_index_list};
 use async_trait::async_trait;
 use dsh_plugin_bridge::{Exemptions, PreflightError};
-use dsh_plugin_detail::{DetailFailure, DetailFailureReason, NpmFileSource, language_chain};
+use dsh_plugin_detail::{
+    DetailFailure, DetailFailureReason, DetailImage, NpmFileSource, language_chain,
+};
 use dsh_plugin_market_index::{
     LocalizedText, MarketIndex, MarketIndexMetadata, parse_market_index,
 };
@@ -233,6 +235,7 @@ pub struct PluginMarket {
     clock: Arc<dyn Clock>,
     lifetime: CancellationToken,
     detail: Option<DetailContext>,
+    indexes: Mutex<Vec<String>>,
     cache: Mutex<HashMap<String, CachedIndex>>,
     errors: Mutex<HashMap<String, String>>,
     gates: Mutex<HashMap<String, Arc<AsyncMutex<()>>>>,
@@ -246,6 +249,7 @@ impl PluginMarket {
         fetcher: Arc<dyn MarketFetcher>,
         profile: Arc<dyn ProfileFacts>,
     ) -> Self {
+        let indexes = config.indexes.clone();
         Self {
             config,
             fetcher,
@@ -253,6 +257,7 @@ impl PluginMarket {
             clock: Arc::new(SystemClock),
             lifetime: CancellationToken::new(),
             detail: None,
+            indexes: Mutex::new(indexes),
             cache: Mutex::new(HashMap::new()),
             errors: Mutex::new(HashMap::new()),
             gates: Mutex::new(HashMap::new()),
@@ -273,6 +278,32 @@ impl PluginMarket {
         self
     }
 
+    /// The configured index sources in display order.
+    #[must_use]
+    pub fn indexes(&self) -> Vec<String> {
+        self.indexes
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Normalize a new source list against the configured one.
+    ///
+    /// # Errors
+    ///
+    /// `plugin-market/invalid-index-url` for an invalid new URL or a repeated
+    /// canonical URL.
+    pub fn normalize_indexes(&self, urls: &[String]) -> Result<Vec<String>, MarketRemoteError> {
+        let configured = self.indexes();
+        normalize_index_list(&configured, urls)
+    }
+
+    /// Replace the configured index sources with an already normalized list.
+    /// The caller persists the list before calling this.
+    pub fn set_indexes(&self, urls: Vec<String>) {
+        *self.indexes.lock().unwrap_or_else(PoisonError::into_inner) = urls;
+    }
+
     /// Stop the service and refuse in-flight reads with `Plugin market
     /// disposed`.
     pub fn dispose(&self) {
@@ -290,7 +321,7 @@ impl PluginMarket {
     pub fn list_indexes(&self) -> Vec<MarketIndexSummary> {
         let cache = self.cache.lock().unwrap_or_else(PoisonError::into_inner);
         let errors = self.errors.lock().unwrap_or_else(PoisonError::into_inner);
-        index_sources(&self.config.indexes)
+        index_sources(&self.indexes())
             .into_iter()
             .map(|source| {
                 let index = cache.get(&source.url).map(|cached| &cached.document.index);
@@ -362,6 +393,35 @@ impl PluginMarket {
             return Ok(None);
         };
         Ok(Some(self.annotate_plugin(plugin)?))
+    }
+
+    /// The configured detail cache lifetime in milliseconds.
+    #[must_use]
+    pub fn cache_ttl_ms(&self) -> u64 {
+        self.config.cache_ttl_ms
+    }
+
+    /// Read one image beside a previously read detail document.
+    ///
+    /// # Errors
+    ///
+    /// A [`DetailFailure`] when no detail reader is mounted or the image source
+    /// fails.
+    pub async fn detail_image(
+        &self,
+        document: &str,
+        path: &str,
+    ) -> Result<Option<DetailImage>, DetailFailure> {
+        let Some(detail) = &self.detail else {
+            return Err(DetailFailure::new(
+                DetailFailureReason::Invalid,
+                "detail reads are not configured",
+            ));
+        };
+        detail
+            .reader
+            .image(document, path, Some(&self.lifetime))
+            .await
     }
 
     /// Read one listed version's detail document.
@@ -450,7 +510,7 @@ impl PluginMarket {
         refresh: bool,
         fetched_at: Option<u64>,
     ) -> Result<Arc<MarketDocument>, MarketError> {
-        let source = index_sources(&self.config.indexes)
+        let source = index_sources(&self.indexes())
             .into_iter()
             .find(|source| source.url == url);
         let Some(source) = source else {
@@ -560,7 +620,7 @@ impl PluginMarket {
     }
 
     fn configured(&self, url: &str) -> bool {
-        index_sources(&self.config.indexes)
+        index_sources(&self.indexes())
             .into_iter()
             .any(|source| source.url == url && source.usable())
     }

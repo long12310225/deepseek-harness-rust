@@ -2,11 +2,15 @@
 //! bound.
 //!
 //! Ports `fetchIndexBody`/`readBody` from
-//! `packages/boot/plugin-market/src/index.ts`. Git index bodies need the
-//! repository cache and are not read here.
+//! `packages/boot/plugin-market/src/index.ts`. A fetcher with a mounted
+//! [`GitRepositoryCache`] also reads `git+https`/`git+ssh` index bodies.
 
+use crate::repository_cache::GitRepositoryCache;
 use crate::service::MarketFetcher;
 use async_trait::async_trait;
+use dsh_plugin_detail::DetailFailureReason;
+use dsh_plugin_market_index::parse_git_market_index_source;
+use std::sync::Arc;
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
@@ -14,6 +18,7 @@ use tokio_util::sync::CancellationToken;
 #[derive(Clone, Debug)]
 pub struct HttpMarketFetcher {
     client: reqwest::Client,
+    git: Option<Arc<GitRepositoryCache>>,
 }
 
 impl HttpMarketFetcher {
@@ -27,13 +32,20 @@ impl HttpMarketFetcher {
             .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(|error| error.to_string())?;
-        Ok(Self { client })
+        Ok(Self { client, git: None })
     }
 
     /// Mount one preconfigured client.
     #[must_use]
     pub fn from_client(client: reqwest::Client) -> Self {
-        Self { client }
+        Self { client, git: None }
+    }
+
+    /// Read `git+https`/`git+ssh` index bodies through a mounted clone cache.
+    #[must_use]
+    pub fn with_git_cache(mut self, cache: Arc<GitRepositoryCache>) -> Self {
+        self.git = Some(cache);
+        self
     }
 }
 
@@ -41,6 +53,7 @@ impl Default for HttpMarketFetcher {
     fn default() -> Self {
         Self::new().unwrap_or_else(|_| Self {
             client: reqwest::Client::new(),
+            git: None,
         })
     }
 }
@@ -55,7 +68,10 @@ impl MarketFetcher for HttpMarketFetcher {
         cancellation: Option<&CancellationToken>,
     ) -> Result<Vec<u8>, String> {
         if url.starts_with("git+") {
-            return Err("Git index reads require the mounted repository cache".to_owned());
+            let Some(cache) = &self.git else {
+                return Err("Git index reads require the mounted repository cache".to_owned());
+            };
+            return read_git_index(cache, url, max_bytes, cancellation).await;
         }
         let request = self
             .client
@@ -96,5 +112,38 @@ impl MarketFetcher for HttpMarketFetcher {
                 Err(_) => Err(timeout),
             },
         }
+    }
+}
+
+async fn read_git_index(
+    cache: &GitRepositoryCache,
+    url: &str,
+    max_bytes: usize,
+    cancellation: Option<&CancellationToken>,
+) -> Result<Vec<u8>, String> {
+    let source = parse_git_market_index_source(url).map_err(|error| error.to_string())?;
+    match cache
+        .read_index(
+            &source.repository,
+            source.git_ref.as_deref(),
+            &source.path,
+            max_bytes,
+            cancellation,
+        )
+        .await
+    {
+        Ok(Some(bytes)) => Ok(bytes),
+        Ok(None) => Err(format!("No regular index file at {}", source.path)),
+        Err(failure) => Err(match failure.reason {
+            DetailFailureReason::Denied => {
+                "Git could not read the repository. Check Host Git authentication, repository permissions, and the branch or commit".to_owned()
+            }
+            DetailFailureReason::GitUnavailable => "Git is unavailable on the Host".to_owned(),
+            DetailFailureReason::Network => "Git could not connect to the repository".to_owned(),
+            DetailFailureReason::TooLarge => {
+                "The Git index file or repository exceeds its size limit".to_owned()
+            }
+            DetailFailureReason::Invalid => "Git could not read the index file on the Host".to_owned(),
+        }),
     }
 }

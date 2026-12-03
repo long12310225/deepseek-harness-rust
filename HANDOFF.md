@@ -1294,6 +1294,85 @@ Still unwired, with the reason:
   the detail image HTTP route, settings-backed `setIndexes`, the market UI, and
   the upgrade flow.
 
+## Round update (W7.4j - Git partial-clone cache)
+
+- `crates/dsh-plugin-market::repository_cache` ports
+  `packages/boot/plugin-market/src/repository-cache.ts`: a bare `--depth 1
+  --filter=blob:none` clone per URL and policy (`detail`/`index`), pinned
+  commits and default branches cached for the TTL, `ls-tree` file lookup,
+  blob reads bounded by their own limit (an oversized file leaves the clone
+  usable), README name lookup, the detail HTTP→SSH retry, one-command size
+  watch, LRU cache eviction, staging-directory cleanup after the Git deadline,
+  the smart-HTTP anonymous probe (2xx public; 401/403/404/redirect private),
+  scrubbed `GIT_*` environment, prompts/fsmonitor/hooks disabled, transport
+  allowlist (`https:ssh` for indexes), and `git-unavailable`/`network`/
+  `denied`/`too-large` mapping. 6 tests drive real local repositories, the
+  public probe over an axum endpoint, an injected missing executable, and the
+  Git index wiring.
+- `HttpMarketFetcher::with_git_cache` reads `git+https`/`git+ssh` index bodies
+  through `GitRepositoryCache::read_index` with the oracle's failure texts
+  ("Git could not read the repository…", "Git is unavailable on the Host",
+  "The Git index file or repository exceeds its size limit", and the missing
+  file diagnostic). `plugin-market` now depends on `dsh-subprocess` for the
+  scrubbed environment and on `nix` for Unix process-group termination.
+- Deviations: the per-repository lock is process-local (the oracle also takes a
+  cross-process file lock shared by Web and Desktop); a local Git command
+  failure is mapped to `DetailFailureReason::Invalid` because the port's
+  `RepositoryCache` seam has no separate internal-error branch; eviction never
+  removes the repository currently in use (it is skipped while its lock is
+  held). See D-018.
+- Remaining W7.4: the detail image HTTP route, settings-backed `setIndexes`,
+  the market UI, and the upgrade flow.
+
+## Round update (W7.4k/W7.4l - detail images and setIndexes)
+
+- The web host serves `GET|HEAD /api/plugin-market/detail-file?document=<id>&path=<destination>`
+  over `PluginMarket::detail_image` and the mounted `DetailReader`: launch auth,
+  GET/HEAD only, a missing parameter as `400 invalid`, the oracle's image
+  response headers (`Content-Type`, `private, max-age=<ttl>`, `nosniff`, the
+  sandbox CSP), and an empty HEAD body. `PluginMarket::cache_ttl_ms` exposes the
+  lifetime the header uses. Tests cover the refusal/HEAD shape and the market
+  image lookup by document id (including traversal and unknown-document
+  misses).
+- `pluginMarket/setIndexes` now writes the source list to a settings namespace
+  (`MarketApi::with_settings(view, ns)`) after normalizing it against the
+  configured spelling, then replaces the live list; without a mounted settings
+  namespace it keeps the oracle's `plugin-market/settings-unavailable`.
+  `PluginMarket` keeps its sources behind a lock (`indexes`, `normalize_indexes`,
+  `set_indexes`) so `listIndexes`/`search`/`readEntryDetail` see the update.
+  Tests cover normalization, persistence, duplicate and malformed refusals.
+- Remaining W7.4: mounting the market in the host/profile composition (the
+  source list and repository-cache directory come from the profile) and the
+  upgrade flow; the vendored market UI is already in the client modules.
+
+## Round update (W9.3at/W9.3au - TTS registry and read-aloud controller)
+
+- New `crates/dsh-text-to-speech` ports
+  `packages/experimental/text-to-speech`: provider facts (host-local/cloud,
+  PCM s16le rate, UTF-16 text cap, voices), availability sources with
+  subscriptions, detached snapshots, disposable registration (duplicate id and
+  empty voice list refused, saved voice offered else the first), `resolve`
+  (UTF-16 code-unit limit, offered voice), streamed PCM chunks through a channel
+  with terminal classified failures, withdraw/dispose that cancels and joins
+  calls, and latest-only `follow`. 7 tests cover registration, voice fallback,
+  UTF-16 limits, streaming/error mapping, withdrawal, follow, and disposal.
+- `crates/dsh-read-aloud::service` ports the Remote half of
+  `packages/experimental/read-aloud`: a `ReplyProvider` seam (find/at), status
+  and follow mapping from the TTS snapshot, voice configuration, stored-reply
+  planning, segment validation, UTF-16 range slicing that refuses a split
+  surrogate, sample and segment synthesis re-cut into 200 ms base64 frames, and
+  the stale-plan/message-not-found/provider failure shapes. 5 tests cover
+  planning, segment synthesis with captured input, stale range/voice,
+  auditions, and UTF-16 slicing.
+- Deviations: `TextToSpeech::configure` applies the voice in memory because the
+  profile settings entry belongs to the host composition; dropping a
+  `RegistrationHandle` leaves the provider registered (matching the oracle's
+  disposer function) and only `dispose`/registry disposal withdraws it; the
+  provider contract streams into a channel and stops when the sink closes.
+- Remaining voice work: the DeepSeek TTS provider (config, availability,
+  request/transport), Remote registration, and live-session flush/read
+  adaptation.
+
 ## Round update (desktop boot + shutdown hotfix)
 
 - The desktop failure `client-modules: HTML did not preload
@@ -1323,3 +1402,313 @@ Still unwired, with the reason:
 - Verified: `cargo test -p dsh-web -p dsh-desktop` (all suites), the new boot
   test and open-socket shutdown test, Tauri shell `cargo check`, fmt/clippy.
   The vendored browser roster is 2.5 MB (source maps omitted).
+
+## Round update (W9.3av - DeepSeek cloud TTS provider)
+
+- New `crates/dsh-text-to-speech-deepseek` ports
+  `packages/experimental/text-to-speech-deepseek`: `providerId`/`idleTimeoutMs`
+  validation, the latest-inspection-wins credential availability source, and
+  the `/v1/tools/tts` provider. The account sign-in is tried before the API key,
+  activation contacts nothing, and readiness comes from `configured()` alone.
+  A missing credential is `sign-in-required`; an unresolved account deployment
+  is a `service-error` with the oracle's wording; an unusable key is
+  `api-key-invalid`; a store failure becomes
+  `service-unavailable: Cloud synthesis request failed: <store message>`.
+- Requests send `{text, voice_id, format:"pcm", filter_markdown:false}` with the
+  account header first, classify `401` as a credential rejection, map
+  `400/402/404/408/413/429/503/504` to the documented failure classes, treat a
+  JSON body under `200` as a failure, and keep at most 16 KiB of an error body
+  and 200 UTF-16 units of its `error.message`. Audio streams back in chunks; a
+  first-chunk or between-chunk idle gap is `timeout`, an empty successful reply
+  is `service-error`, and a broken body keeps delivered chunks and reports
+  `Cloud synthesis audio ended early after N bytes`.
+- Caller cancellation, a dropped consumer, and an account sign-out each end the
+  request; a sign-out during synthesis is `sign-in-required` with the oracle's
+  message. `DeepSeekRegistration::dispose` stops the availability source before
+  withdrawing the provider. The credential layer is reached through the
+  `SynthesisAuthorizer` seam (implemented by `DeepSeekAuth`), documented in
+  D-020.
+- 14 new tests (12 over a real loopback service with an authorization double,
+  2 for availability ordering/shutdown) plus config coverage; fmt and clippy
+  pass on the crate. Remaining voice work: Remote registration and live-session
+  flush/read adaptation.
+
+## Round update (W9.3aw - read-aloud Remote registration)
+
+- `crates/dsh-web::read_aloud` ports the Remote registration half of
+  `packages/experimental/read-aloud/src/index.ts`: the
+  `readAloud/follow|configure|plan|synthesize|sample` descriptors, the unary
+  `configure`/`plan` dispatch, and the three stream openers. `plan`, `configure`,
+  and `sample` share the controller's coded refusals; storage failures surface as
+  `gateway/internal`.
+- `SessionReplies` reads finalized assistant messages from the host's
+  `SessionSource`: assistant/message events become `StoredEvent::Assistant` with
+  their text blocks joined, then `find_reply`/`reply_at` window the same way the
+  controller expects. Every read calls `SessionSource::flush` first; the hook
+  defaults to a no-op and a live source overrides it. The request types now
+  derive `Deserialize` and use the oracle's camelCase wire names for
+  `sessionId`/`messageId`.
+- The mux gained a `StreamState::ReadAloud` task: opening a read-aloud stream
+  starts a producer that writes `item` frames and terminates with `end` or
+  `error`; client `end`/`cancel`, socket close, and server shutdown cancel it.
+  `WebServerConfig::with_read_aloud` mounts the namespace, and the dispatcher
+  exposes `read_aloud()`.
+- 9 tests over an in-memory Session and a fake TTS provider cover configure/plan,
+  flush-before-read ordering, missing messages, an unmounted controller,
+  sample/synthesize frames and their terminal frames, follow status changes,
+  stale-plan refusal, the descriptor table, and a real `/api/remote.mux`
+  WebSocket round trip. All 127 `dsh-web` lib tests plus the 9 read-aloud, 23
+  `web_rpc`, and other suites pass; fmt and clippy are green.
+- Remaining voice work: a live `SessionSource::flush` implementation (no live
+  session service is composed in this port) and mounting the TTS registry plus
+  read-aloud controller in the host composition.
+
+## Round update (W7.4d follow-up - dependency specs and install failures)
+
+- `crates/dsh-plugin-manager::dependency_spec` ports
+  `packages/boot/plugin-manager/src/install-spec.ts`: registry ranges/tags and
+  aliases follow the dependency name, non-registry values keep their form while
+  http(s) user information is stripped and the query string kept, `file:`/
+  `link:` values resolve against the profile (with `~` expanded from
+  `HOME`/`USERPROFILE`), and a package read under another name is installed as
+  `name@spec`. Path resolution is lexical (`.`, `..`, repeated separators) and
+  clamps at the root, matching `path.resolve` for an absolute profile.
+- `crates/dsh-plugin-manager::classify_install_failure` ports
+  `install-failure.ts`: timeout first, then `ENOENT` as `pnpm-missing`, then the
+  ordered `ERR_PNPM_*`/errno patterns (`build-blocked`, `not-found`,
+  `no-matching-version`, `disk-full`, `permission`, `integrity`, the Git HTTP
+  401/403/404 `unknown` exclusion, and `network`), falling back to `unknown`.
+  `PluginInstallFailureKind` carries the oracle's wire tokens.
+- 4 new tests (10 in the crate) cover the spec table, home expansion, the
+  end-before-output precedence, and every classifier pattern plus the Git HTTP
+  exclusion; fmt and clippy pass.
+
+## Round update (W9.3ax - STT recognition server)
+
+- `crates/dsh-speech-to-text::server` ports
+  `speech-to-text-sensevoice/src/process-server.ts`: an ephemeral loopback
+  listener whose every route passes a constant-time `Bearer` check, then
+  accepts only `POST /transcribe?language=…`. A missing or malformed
+  `content-length`, one below 46 bytes, or one above `maxAudioBytes` answers
+  `413 {"error":"Invalid speech audio size","code":"invalid-input"}` without
+  reading the recording.
+- Inference runs through the `Transcriber` closure on a blocking worker thread;
+  a `SpeechInputError` maps to `400` with `code: "invalid-input"`, any other
+  failure to `500`, and success serializes the camelCase
+  `{text,audioSeconds,inferenceSeconds}` transcript. `RecognitionServer` exposes
+  the dynamic port and aborts on `shutdown` or drop.
+- 5 tests over real HTTP cover one authenticated transcription and its language
+  argument, a rejected token before inference, unknown route and method, the
+  size bounds, and both failure mappings; 42 crate tests pass, fmt and clippy
+  are green. The Host-side worker process/queue and sherpa ONNX inference remain.
+
+## Round update (W9.3ay - upstream skill archives)
+
+- New `crates/dsh-upstream-skills` ports
+  `packages/connector/upstream-skills/src/archive.ts`. `read_archive` reads a
+  gzip tarball whose entries share one top-level directory, trims trailing
+  slashes, rejects empty/`.`/`..`/backslash segments anywhere, refuses entries
+  outside the first top-level directory, keeps regular files under the selected
+  directory plus the license (minus excludes), refuses kept links and duplicate
+  kept paths, bounds the kept bytes, and requires the license. `digest_files`
+  hashes each kept file's path, byte length, and content in path order;
+  `write_files` writes repository paths; `archive_url` joins a prefix and the
+  `/tar.gz/<commit>` path.
+- `flate2` and `tar` are new crate dependencies. Entry paths are read as
+  lossy UTF-8; the test writer bypasses tar-rs path validation so unsafe
+  fixtures reach the reader.
+- 11 tests build real gzip tarballs and cover kept files/excludes, every unsafe
+  path segment, outside-root entries, kept and ignored links, duplicates, the
+  exact/over size bound, a missing license, malformed bytes, digest ordering and
+  change, on-disk writes, and URL trimming. fmt and clippy are green. The
+  download/fetch orchestration and skill-provider registration remain.
+
+## Round update (W9.3ay follow-up - archive fetch and download)
+
+- `dsh-upstream-skills::fetch_archive` downloads one pinned archive with
+  caller cancellation, requires a successful status, retains at most
+  `clamp(maxBytes*16, 8 MiB, 64 MiB)` compressed bytes, and feeds the result to
+  `read_archive`. `download_skill_set` tries prefixes in order, applies a
+  per-prefix timeout, verifies the kept files' digest, reports each failed
+  prefix to the warning callback, stops at the first match, returns
+  `Cancelled` without warning when the caller withdraws, and otherwise reports
+  the repository/commit in `AllSources`.
+- 5 new tests (16 in the crate) serve good, wrong-content, stalled, text, and
+  missing routes over a real loopback HTTP server; they cover digest fallback,
+  all-source failure, timeout fallback, cancellation without a request, a 404,
+  and a malformed body. `cargo test --offline` and clippy pass.
+- A concurrent `cargo install cargo-edit cargo-watch cargo-audit cargo-outdated
+  bacon` held the registry/build path during this round, so verification ran
+  with `--offline` after the new dependencies were fetched.
+
+## Round update (W6.4a - file-drag naming and request validation)
+
+- `crates/dsh-desktop::native::file_drag` ports
+  `packages/util/file-drag/src/index.ts` and the request validation in
+  `apps/desktop/src/file-drag.ts`. `resolve_drag_file_name` replaces the
+  Windows-unsafe characters, trims leading/trailing dots and spaces, keeps an
+  explicit or compatible suffix, replaces a conflicting known suffix from the
+  MIME type, sanitizes an explicit suffix, prefixes Windows reserved device
+  names, truncates the base to 255 UTF-8 bytes after reserving at most 32 bytes
+  for the suffix, and never splits a character.
+- `request_of` validates byte and resource sources (`kind`, `mediaType`,
+  optional `name`/`outputExtension`, a byte array, an `address`, an optional
+  lowercase 64-hex `sha256`, and an optional safe non-negative `size`) with the
+  oracle's `Invalid file drag request` refusal.
+- 5 tests mirror `names.spec.ts` (including the 500-character and Unicode
+  truncation cases) and add byte/resource parsing and malformed-request
+  refusals. 141 `dsh-desktop` tests pass; fmt and clippy are green. The native
+  `startDrag` and temporary-export lifecycle remain.
+- Verification used `CARGO_TARGET_DIR=/tmp/kilo/dsh-target --offline` because a
+  concurrent `cargo install` held the shared package cache/target path.
+
+## Round update (W6.4a follow-up - temporary drag exports)
+
+- `crates/dsh-desktop::native::file_drag_files` ports
+  `apps/desktop/src/file-drag-files.ts`. `DragFiles` copies bytes into a
+  private `dsh-file-drag-<uuid>` directory with a sanitized name and `0600`
+  mode on Unix, bounds the aggregate staged bytes at 64 MiB, registers borrowed
+  source paths without ownership, returns a path only while ready, schedules a
+  read grace on the first retained `take`, removes unused preparations
+  immediately, and on `dispose` stops further work, waits for in-flight writes,
+  and removes every export. The refusal texts are the oracle's
+  `File drag temporary storage unavailable` and `File transfer closed`.
+- The retention duration and byte bound are constructor parameters for tests;
+  production uses 60 s and 64 MiB. 4 tests cover sanitized export preparation
+  and grace removal, unused release, borrowed files surviving retention, the
+  aggregate bound, disposal, and the closed refusals. With W6.4a's naming tests,
+  145 `dsh-desktop` tests pass; fmt and clippy are green in an isolated
+  `CARGO_TARGET_DIR`.
+
+## Round update (W6.4a follow-up - borrowed resource verification)
+
+- `dsh-desktop::native::file_drag::verified_resource` ports `verifiedVersion`
+  from `apps/desktop/src/file-drag.ts`: it reads local metadata, refuses a
+  non-file or wrong size as `Stale`, streams the file into SHA-256 with
+  caller cancellation, samples identity again, and verifies only when the
+  identity is unchanged and the digest matches. Identity covers file type,
+  size, modified/created times, and on Unix device, inode, and ctime.
+- `same_version` and `identity_of` are crate-private so a permission change is
+  testable as a ctime change on Unix. 4 new tests (13 in file-drag total) cover
+  a verified resource, size/digest staleness, a missing file, cancellation, and
+  the identity-change check. 149 `dsh-desktop` tests pass; fmt and clippy are
+  green.
+- The isolated target moved from `/tmp` to `$HOME/.cache/kilo/dsh-target`
+  after rust-lld hit a bus error on the nearly full tmpfs, so verification no
+  longer competes for `/tmp` space.
+
+## Round update (W9.3az - STT worker transport)
+
+- `dsh-speech-to-text::transport` ports the streaming half of
+  `recognizer.ts`. `read_ready` consumes one newline-terminated readiness frame
+  from any `AsyncBufRead`, bounds it by UTF-8 bytes including the newline,
+  accepts an exact-bound frame, and classifies an oversized frame, malformed
+  frame, pre-newline EOF, read failure, or caller cancellation. `read_transcript`
+  drains one HTTP response into a body retained only up to the transcript
+  bound and delegates to `parse_transcript_body` for the marked input refusal,
+  empty, oversized, malformed, and transcript shapes.
+- 4 new tests (46 in the crate) cover the exact readiness bound, oversized,
+  malformed, extra-member, EOF, and cancelled readiness, plus a real loopback
+  transcript response, a 400 `invalid-input`, an oversized body, malformed JSON,
+  and an empty body. fmt and clippy are green.
+- The Host-side worker process/queue and sherpa ONNX inference remain.
+
+## Round update (W9.3ba - upstream entry skills)
+
+- `dsh-upstream-skills::entry` ports `readEntry` from
+  `upstream-skills/src/index.ts`: `read_entry` matches LF or CRLF YAML
+  frontmatter, parses it with `serde_yaml_ng`, requires a kebab-case `name`
+  (the oracle's `isSkillName` grammar) and a non-empty string `description`,
+  and returns the trimmed markdown body. Failures use the oracle's
+  `<provider>: <path> needs YAML frontmatter with a skill name and a
+  description` message. `is_skill_name` is public for provider validation.
+- 4 new tests (20 in the crate) cover valid LF/CRLF frontmatter, quoted values,
+  missing/malformed/incomplete frontmatter, non-string and invalid names, empty
+  descriptions, and the name grammar. fmt and clippy are green.
+
+## Round update (W9.3bb - STT serial queue)
+
+- `dsh-speech-to-text::queue` ports the admission and ordering rules of
+  `SenseVoiceWorker.enqueue`: `SerialQueue` admits up to `max_pending`
+  (default 4) jobs, runs them one at a time in admission order, refuses with
+  `Speech transcription queue is full`, and returns `Speech transcription was
+  cancelled` without running a job when the caller or provider lifetime is
+  already withdrawn or withdraws while it waits. The last settled job schedules
+  one idle cleanup after `idle_timeout` (default 5 minutes, `None` disables); a
+  new admission cancels that timer. `dispose` closes admission, waits for
+  admitted jobs, and runs cleanup once.
+- The queue is built on a fair `tokio::sync::Mutex` gate rather than a chained
+  promise tail; the observable order, bounds, cancellation, and idle behavior
+  match the oracle. 5 tests cover FIFO order, the pending bound, a cancelled
+  waiter that never runs, repeated idle cleanup, and disposal waiting plus
+  post-dispose refusal. 51 crate tests pass; fmt and clippy are green.
+- The Host-side worker process, HTTP execution, and sherpa ONNX inference
+  remain.
+
+## Round update (W9.3bc - STT inference client)
+
+- `dsh-speech-to-text::client` ports `SenseVoiceWorker.execute`: `transcribe_http`
+  posts the recording to `{worker}/transcribe?language=…` with `audio/wav` and
+  `Authorization: Bearer <worker token>`, applies one deadline to both the send
+  and the body read, fuses caller cancellation at both phases, and reads the
+  transcript through the bounded reader. Failures are `Cancelled`,
+  `SPEECH_INFERENCE_TIMEOUT after {ms}ms`, a transport message, or the worker's
+  marked refusal/malformed body. Defaults match the config: 120 s inference and
+  128 KiB.
+- 4 tests over a real loopback server assert the path, language query, bearer,
+  content type, and body; classify a 400 `invalid-input` and a 500 worker
+  failure; time out a stalled worker; and cancel before sending.
+- 55 crate tests pass; fmt and clippy are green. The previously flaky
+  `prefers_the_first_successful_response` now uses a 500 ms probe deadline so
+  parallel test load cannot starve its 30 ms fake response.
+- The Host-side worker process/state and sherpa ONNX inference remain.
+
+## Round update (W9.3bd - upstream registration layout)
+
+- `dsh-upstream-skills::provider` ports the construction half of
+  `UpstreamSkillProvider`: `pin_name` builds `skills-` plus the first 16 digest
+  characters; `resolve_location` uses a configured `skillsDir` only when it is a
+  directory (with the oracle's exact missing-directory diagnostic naming the
+  repository directory), otherwise a profile's pin parent, otherwise the shared
+  cache under `<cache>/<name>/<pin>`, and reports the pin parent only for a
+  profile. `prepare_registration` reads the entry, chooses the directory, and
+  builds the bundled candidate and definition (rank 600, model/user invocation,
+  locator path, directory resource base).
+- The shared cache root and profile pin parent are explicit inputs, so the
+  crate does not depend on the Host's home-path resolution. 5 tests cover pin
+  naming, configured/missing/profile/shared-cache locations, the candidate
+  fields, and a bad entry. 25 crate tests pass; fmt and clippy are green.
+- Download, staging/rename publish, pin pruning, and registration with a skill
+  provider remain.
+
+## Round update (W9.3bd follow-up - publish and prune)
+
+- `dsh-upstream-skills::provider` adds `installed`, `publish`, and `prune_pins`.
+  `publish` writes the verified files to a hidden sibling staging directory and
+  renames it into the pin path; when another process already published the
+  destination, that directory is kept and staging is removed. Cancellation
+  before the rename leaves no destination and no staging directory.
+  `prune_pins` deletes every sibling `skills-*` pin except the current one,
+  keeps unrelated entries, continues past a per-pin removal failure, and
+  reports each failure to the warning callback.
+- 4 new tests (29 in the crate) cover the successful staging rename, keeping a
+  first-published destination, cancelled publish cleanup, and pruning. fmt and
+  clippy are green.
+- Download orchestration and registration with a skill provider remain.
+
+## Round update (W9.3bd follow-up - registration install)
+
+- `dsh-upstream-skills::provider::UpstreamRegistration` ties the pieces
+  together: it reads the entry, builds the candidate/definition, reports
+  `installed`, exposes them only while the pin directory exists, and
+  `install` serializes downloads, short-circuits an installed pin, refuses a
+  configured `skillsDir` that disappeared, downloads with digest verification,
+  publishes via the staging rename, and prunes the other profile pins. Errors
+  are `Cancelled`, `MissingSkillsDir`, `Download`, `Publish`, or `Prune`, with
+  download and prune warnings passed separately.
+- 4 new tests (33 in the crate) serve a real archive and cover download →
+  publish → prune with the directory/tarball digest, the already-installed
+  short circuit, a removed configured `skillsDir`, pre-send cancellation, and
+  every prefix failing. fmt and clippy are green.
+- Background `start`, registration disposal, and the skill-provider adapter
+  remain.

@@ -24,6 +24,7 @@ mod market;
 mod media;
 mod mux;
 mod onboarding;
+mod read_aloud;
 mod rpc;
 mod search_deepseek;
 mod server;
@@ -93,6 +94,7 @@ pub use onboarding::{
     join_provider_directory, missing_credential, onboarding_readiness, provider_usable,
     welcome_notice_acknowledgement, welcome_notice_pending,
 };
+pub use read_aloud::{READ_ALOUD_METHODS, ReadAloudApi, SessionReplies};
 pub use rpc::{
     CREDENTIAL_METHODS, CallOutcome, Dispatcher, EVENT_RESULT_ENDPOINT, EVENT_STREAM_ENDPOINT,
     GATEWAY_METHODS, MethodSpec, RpcFailure, SESSION_METHODS, SETTINGS_METHODS, SettingsView,

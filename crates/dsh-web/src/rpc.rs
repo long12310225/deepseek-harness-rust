@@ -318,6 +318,7 @@ pub fn find_method(endpoint: &str) -> Option<&'static MethodSpec> {
         .chain(SETTINGS_METHODS)
         .chain(CREDENTIAL_METHODS)
         .chain(crate::market::MARKET_METHODS)
+        .chain(crate::read_aloud::READ_ALOUD_METHODS)
         .chain(WORKSPACE_METHODS)
         .chain(GATEWAY_METHODS)
         .find(|spec| spec.endpoint == endpoint)
@@ -613,6 +614,7 @@ pub fn decode_prompt(
 }
 
 use crate::market::MarketApi;
+use crate::read_aloud::ReadAloudApi;
 /// Settings the host serves: one optional provider plus the composed-empty view.
 ///
 /// The view, its namespace projection, and its write classification live in
@@ -726,6 +728,7 @@ pub struct Dispatcher {
     settings: SettingsView,
     credentials: CredentialsApi,
     market: MarketApi,
+    read_aloud: ReadAloudApi,
     workspace_bytes: Option<Arc<dyn WorkspaceBytes>>,
 }
 
@@ -736,6 +739,7 @@ impl std::fmt::Debug for Dispatcher {
             .field("settings", &self.settings)
             .field("credentials", &self.credentials)
             .field("market", &self.market)
+            .field("read_aloud", &self.read_aloud)
             .field("workspace_bytes", &self.workspace_bytes.is_some())
             .finish_non_exhaustive()
     }
@@ -750,6 +754,7 @@ impl Dispatcher {
             settings,
             credentials: CredentialsApi::unavailable(),
             market: MarketApi::unavailable(),
+            read_aloud: ReadAloudApi::unavailable(),
             workspace_bytes: None,
         }
     }
@@ -765,6 +770,13 @@ impl Dispatcher {
     #[must_use]
     pub fn with_market(mut self, market: MarketApi) -> Self {
         self.market = market;
+        self
+    }
+
+    /// Mount the `readAloud` namespace over one controller.
+    #[must_use]
+    pub fn with_read_aloud(mut self, read_aloud: ReadAloudApi) -> Self {
+        self.read_aloud = read_aloud;
         self
     }
 
@@ -797,6 +809,12 @@ impl Dispatcher {
     #[must_use]
     pub fn market(&self) -> &MarketApi {
         &self.market
+    }
+
+    /// The read-aloud namespace this host serves.
+    #[must_use]
+    pub fn read_aloud(&self) -> &ReadAloudApi {
+        &self.read_aloud
     }
 
     /// Dispatch one unary endpoint.
@@ -970,6 +988,9 @@ impl Dispatcher {
             }
             "pluginMarket/listIndexes" | "pluginMarket/search" | "pluginMarket/setIndexes" => {
                 return self.market.call(endpoint, &args).await;
+            }
+            "readAloud/configure" | "readAloud/plan" => {
+                return self.read_aloud.call(endpoint, &args).await;
             }
             "credentials/describe" => self.credentials.describe(&args),
             "credentials/set" => self.credentials.set(&args),
