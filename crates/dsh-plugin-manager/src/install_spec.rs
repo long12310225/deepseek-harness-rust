@@ -295,3 +295,105 @@ fn scp_to_path(location: &str) -> String {
     }
     format!("{}/{}", &location[..colon], &location[colon + 1..])
 }
+
+static LOCAL_SPEC: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?s)^(file|link):(.*)$").expect("local spec"));
+static NON_REGISTRY: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)^(?:([a-z][a-z0-9+.-]*):|([^@/:\s]+@[^:/\s]+:))").expect("non-registry")
+});
+static HTTP_USER_INFO: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)^((?:git\+)?https?://)[^/]*@").expect("http user info"));
+
+/// Registry protocols that keep their recorded value behind the dependency name.
+const REGISTRY_PROTOCOLS: [&str; 4] = ["npm", "jsr", "workspace", "catalog"];
+
+/// The spec `pnpm add` accepts for a dependency the profile manifest records.
+///
+/// A git address, URL, or other non-registry protocol is the recorded value
+/// without the user information of an http(s) URL, whose query string is kept;
+/// a `file:` or `link:` path, which pnpm records relative to the profile or
+/// with `~` for the home directory, becomes absolute. A registry range, tag, or
+/// alias follows the dependency name after `@`, as does a non-registry value
+/// installed under a name other than the package's own.
+#[must_use]
+pub fn dependency_spec(
+    name: &str,
+    recorded: &str,
+    profile_dir: &Path,
+    package_name: Option<&str>,
+) -> String {
+    let spec = match LOCAL_SPEC.captures(recorded) {
+        Some(local) => {
+            let protocol = local.get(1).map_or("", |part| part.as_str());
+            let path = expand_home(local.get(2).map_or("", |part| part.as_str()));
+            let resolved = resolve_path(profile_dir, &path);
+            format!("{protocol}:{}", resolved.display())
+        }
+        None => match NON_REGISTRY.captures(recorded) {
+            Some(captures) if !is_registry_protocol(&captures) => {
+                HTTP_USER_INFO.replace(recorded, "$1").into_owned()
+            }
+            _ => format!("{name}@{recorded}"),
+        },
+    };
+    match package_name {
+        Some(package_name) if package_name != name => format!("{name}@{spec}"),
+        _ => spec,
+    }
+}
+
+fn is_registry_protocol(captures: &regex::Captures<'_>) -> bool {
+    let Some(scheme) = captures.get(1) else {
+        // The scp-like git address is never a registry value.
+        return false;
+    };
+    REGISTRY_PROTOCOLS
+        .iter()
+        .any(|protocol| scheme.as_str().eq_ignore_ascii_case(protocol))
+}
+
+fn expand_home(path: &str) -> String {
+    let rest = if path == "~" {
+        Some("")
+    } else {
+        path.strip_prefix("~/").or_else(|| path.strip_prefix("~\\"))
+    };
+    let Some(rest) = rest else {
+        return path.to_owned();
+    };
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(|home| home.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "~".to_owned());
+    if rest.is_empty() {
+        home
+    } else {
+        format!("{home}{}{rest}", std::path::MAIN_SEPARATOR)
+    }
+}
+
+fn resolve_path(profile_dir: &Path, path: &str) -> std::path::PathBuf {
+    let candidate = Path::new(path);
+    let joined = if candidate.is_absolute() {
+        candidate.to_path_buf()
+    } else {
+        profile_dir.join(candidate)
+    };
+    normalize_path(&joined)
+}
+
+fn normalize_path(path: &Path) -> std::path::PathBuf {
+    use std::path::Component;
+    let mut output = std::path::PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::Prefix(_) | Component::RootDir => output.push(component.as_os_str()),
+            Component::CurDir => {}
+            Component::ParentDir => {
+                output.pop();
+            }
+            Component::Normal(part) => output.push(part),
+        }
+    }
+    output
+}

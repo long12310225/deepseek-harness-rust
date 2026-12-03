@@ -13,8 +13,10 @@ async-trait.workspace = true
 axum.workspace = true
 dom_query = { version = "0.27", default-features = false }
 dsh-credentials = { path = "../dsh-credentials", version = "0.1.0" }
+dsh-plugin-detail = { path = "../dsh-plugin-detail", version = "0.1.0" }
 dsh-plugin-market = { path = "../dsh-plugin-market", version = "0.1.0" }
 dsh-model-catalog = { path = "../dsh-model-catalog", version = "0.1.0" }
+dsh-read-aloud = { path = "../dsh-read-aloud", version = "0.1.0" }
 dsh-session = { path = "../dsh-session", version = "0.1.0" }
 dsh-session-query = { path = "../dsh-session-query", version = "0.1.0" }
 dsh-settings = { path = "../dsh-settings", version = "0.1.0" }
@@ -30,7 +32,9 @@ sha2.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
+url.workspace = true
 
 [dev-dependencies]
+dsh-text-to-speech = { path = "../dsh-text-to-speech", version = "0.1.0" }
 tempfile.workspace = true
 tokio-tungstenite.workspace = true

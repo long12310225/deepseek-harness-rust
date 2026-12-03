@@ -12,6 +12,7 @@ mod detail;
 mod http;
 mod listing;
 mod query;
+mod repository_cache;
 mod search;
 mod service;
 mod source;
@@ -28,6 +29,7 @@ pub use listing::{
     MarketListingEntry, MarketListingVersion, listing_of,
 };
 pub use query::{MarketQuery, MarketSort, SortDirection};
+pub use repository_cache::{GitRepositoryCache, GitRepositoryCacheOptions};
 pub use search::{MarketPage, MarketSearch, search_terms};
 pub use service::{
     Clock, DetailContext, MAX_LIMIT, MarketConfig, MarketError, MarketFetcher, MarketIndexSummary,

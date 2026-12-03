@@ -12,6 +12,7 @@ mod controller;
 mod frames;
 mod message;
 mod segments;
+mod service;
 mod speech_text;
 
 pub use controller::{
@@ -24,6 +25,7 @@ pub use controller::{
 pub use frames::PcmFramer;
 pub use message::{ReplyError, ReplyLog, StoredEvent, StoredReply, find_reply, reply_at};
 pub use segments::{SegmentRule, TextRange, segment_speech, speech_estimate_ms};
+pub use service::{FrameStream, ReadAloudError, ReadAloudService, ReplyProvider};
 pub use speech_text::{INLINE_MATH_LIMIT, speech_text};
 
 #[cfg(test)]

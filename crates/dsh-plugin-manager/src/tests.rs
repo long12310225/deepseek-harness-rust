@@ -175,3 +175,164 @@ fn reads_nothing_from_a_spec_that_is_not_pinned_git() {
         assert_eq!(pinned_git_origin(&spec), None, "{spec}");
     }
 }
+
+#[test]
+fn builds_the_spec_pnpm_adds_for_a_recorded_dependency() {
+    let profile = std::path::Path::new("/profiles/p1");
+    assert_eq!(
+        dependency_spec("dsh-x", "^1.2", profile, None),
+        "dsh-x@^1.2"
+    );
+    assert_eq!(
+        dependency_spec("dsh-x", "latest", profile, Some("dsh-x")),
+        "dsh-x@latest"
+    );
+    assert_eq!(
+        dependency_spec("alias", "1.0.0", profile, Some("real-package")),
+        "alias@alias@1.0.0"
+    );
+    assert_eq!(
+        dependency_spec("dsh-x", "npm:other@1", profile, None),
+        "dsh-x@npm:other@1"
+    );
+    assert_eq!(
+        dependency_spec("dsh-x", "file:../dsh-x", profile, None),
+        "file:/profiles/dsh-x"
+    );
+    assert_eq!(
+        dependency_spec("dsh-x", "link:/plugins/dsh-x", profile, None),
+        "link:/plugins/dsh-x"
+    );
+    assert_eq!(
+        dependency_spec(
+            "dsh-x",
+            "https://user:token@example.test/x.git?ref=main",
+            profile,
+            None,
+        ),
+        "https://example.test/x.git?ref=main"
+    );
+    assert_eq!(
+        dependency_spec("dsh-x", "git+ssh://git@github.test/a/b.git", profile, None),
+        "git+ssh://git@github.test/a/b.git"
+    );
+    assert_eq!(
+        dependency_spec("dsh-x", "git@github.test:a/b.git", profile, None),
+        "git@github.test:a/b.git"
+    );
+    assert_eq!(
+        dependency_spec("alias", "file:/plugins/x", profile, Some("real-package")),
+        "alias@file:/plugins/x"
+    );
+}
+
+#[test]
+fn expands_a_home_relative_local_dependency() {
+    let Some(home) = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE")) else {
+        return;
+    };
+    let profile = std::path::Path::new("/profiles/p1");
+    let expected = format!(
+        "link:{}{}plugins",
+        home.to_string_lossy(),
+        std::path::MAIN_SEPARATOR
+    );
+    assert_eq!(
+        dependency_spec("dsh-x", "link:~/plugins", profile, None),
+        expected
+    );
+}
+
+#[test]
+fn names_the_end_of_a_failed_run_before_its_output() {
+    let facts = InstallFailureFacts::new("ENOSPC").timed_out(true);
+    assert_eq!(
+        classify_install_failure(&facts),
+        PluginInstallFailureKind::Timeout
+    );
+    let missing = InstallFailureFacts::new("").cause_code("ENOENT");
+    assert_eq!(
+        classify_install_failure(&missing),
+        PluginInstallFailureKind::PnpmMissing
+    );
+    assert_eq!(
+        classify_install_failure(&InstallFailureFacts::new("exited with 1")),
+        PluginInstallFailureKind::Unknown
+    );
+}
+
+#[test]
+fn classifies_the_most_specific_install_failure_code() {
+    let cases = [
+        (
+            "ERR_PNPM_IGNORED_BUILDS  Ignored build scripts: node-pty",
+            PluginInstallFailureKind::BuildBlocked,
+        ),
+        (
+            "[ERR_PNPM_GIT_DEP_PREPARE_NOT_ALLOWED] Failed to prepare git-hosted package",
+            PluginInstallFailureKind::BuildBlocked,
+        ),
+        (
+            "npm error code E404\nnpm error 404 Not Found - GET https://registry/x",
+            PluginInstallFailureKind::NotFound,
+        ),
+        (
+            "ERR_PNPM_NO_MATCHING_VERSION  No matching version found for x@9",
+            PluginInstallFailureKind::NoMatchingVersion,
+        ),
+        (
+            "npm error code ETARGET",
+            PluginInstallFailureKind::NoMatchingVersion,
+        ),
+        (
+            "ENOSPC: no space left on device, write",
+            PluginInstallFailureKind::DiskFull,
+        ),
+        (
+            "EACCES: permission denied, mkdir",
+            PluginInstallFailureKind::Permission,
+        ),
+        (
+            "ERR_PNPM_TARBALL_INTEGRITY  Got sha512-...",
+            PluginInstallFailureKind::Integrity,
+        ),
+        (
+            "ERR_PNPM_META_FETCH_FAIL  getaddrinfo ENOTFOUND registry",
+            PluginInstallFailureKind::Network,
+        ),
+        ("ECONNRESET", PluginInstallFailureKind::Network),
+        (
+            "ERR_PNPM_FETCH_502  GET https://registry/x: Bad Gateway",
+            PluginInstallFailureKind::Network,
+        ),
+        (
+            "fatal: unable to access https://github.com/a/b/: Could not resolve host",
+            PluginInstallFailureKind::Network,
+        ),
+        (
+            "ERR_PNPM_NO_OFFLINE_META  Failed to resolve x@1 in package mirror",
+            PluginInstallFailureKind::Unknown,
+        ),
+        (
+            "npm error code FETCH_ERROR\nnpm error errno FETCH_ERROR",
+            PluginInstallFailureKind::Network,
+        ),
+    ];
+    for (log, kind) in cases {
+        assert_eq!(
+            classify_install_failure(&InstallFailureFacts::new(log)),
+            kind,
+            "{log}"
+        );
+    }
+    for status in [401, 403, 404] {
+        let log = format!(
+            "fatal: unable to access 'https://github.com/acme/private.git/': The requested URL returned error: {status}"
+        );
+        assert_eq!(
+            classify_install_failure(&InstallFailureFacts::new(&log)),
+            PluginInstallFailureKind::Unknown,
+            "{status}"
+        );
+    }
+}

@@ -7,7 +7,7 @@
 
 use crate::segments::{SegmentRule, TextRange, segment_speech};
 use crate::speech_text::speech_text;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 /// Audio sent to the client in one frame, in milliseconds.
@@ -154,6 +154,12 @@ pub struct RemoteError {
     pub details: Value,
 }
 
+impl std::fmt::Display for RemoteError {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.message)
+    }
+}
+
 impl RemoteError {
     /// Build one error.
     #[must_use]
@@ -167,14 +173,14 @@ impl RemoteError {
 }
 
 /// The saved voice preference.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VoiceSelection {
     /// One of the provider's voices.
     pub voice: String,
 }
 
 /// One audition of a voice.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SampleRequest {
     /// Voice to hear.
     pub voice: String,
@@ -183,7 +189,8 @@ pub struct SampleRequest {
 }
 
 /// One finalized assistant message.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ReadingTarget {
     /// Session identity.
     pub session_id: String,
@@ -208,7 +215,8 @@ pub struct ReadingPlan {
 }
 
 /// One segment of a plan.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SegmentRequest {
     /// Session identity.
     pub session_id: String,

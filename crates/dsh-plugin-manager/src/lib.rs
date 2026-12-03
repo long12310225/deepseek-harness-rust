@@ -5,10 +5,14 @@
 
 #![forbid(unsafe_code)]
 
+mod install_failure;
 mod install_spec;
 
+pub use install_failure::{
+    InstallFailureFacts, PluginInstallFailureKind, classify_install_failure,
+};
 pub use install_spec::{
-    InstallSpecError, ParsedInstallSpec, parse_install_spec, pinned_git_origin,
+    InstallSpecError, ParsedInstallSpec, dependency_spec, parse_install_spec, pinned_git_origin,
 };
 
 #[cfg(test)]

@@ -2002,6 +2002,49 @@ async fn reads_entry_details_from_public_npm_cdns() {
 }
 
 #[tokio::test]
+async fn reads_detail_images_by_document_id() {
+    let fetcher = MapFetch::new(&[
+        ("https://cdn.jsdelivr.net/npm/pkg@1.0.0/README.md", "# Npm"),
+        ("https://cdn.jsdelivr.net/npm/pkg@1.0.0/img/a.png", "png"),
+    ]);
+    let repository = RepositoryFileOptions {
+        gitlab_hosts: Vec::new(),
+        fetcher,
+        timeout_ms: 1_000,
+        cache: Arc::new(PublicCache),
+    };
+    let market = detail_market(npm_index(), repository);
+    let detail = market
+        .read_entry_detail(INDEX_URL, "pkg", "1.0.0", "en", false, &[])
+        .await
+        .expect("detail");
+    let PluginDetail::Found { document, .. } = detail else {
+        panic!("expected a document");
+    };
+    let image = market
+        .detail_image(&document, "img/a.png")
+        .await
+        .expect("image")
+        .expect("found");
+    assert_eq!(image.bytes, b"png");
+    assert_eq!(image.media_type, "image/png");
+    assert!(
+        market
+            .detail_image(&document, "../secret.png")
+            .await
+            .expect("traversal")
+            .is_none()
+    );
+    assert!(
+        market
+            .detail_image("missing-document", "img/a.png")
+            .await
+            .expect("unknown")
+            .is_none()
+    );
+}
+
+#[tokio::test]
 async fn refuses_unknown_entries_languages_and_unmounted_details() {
     let market = market(
         FakeFetcher::with(INDEX_URL, npm_index()),

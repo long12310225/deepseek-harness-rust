@@ -118,6 +118,19 @@ pub trait SessionSource: Send + Sync {
     /// Read one complete Session log.
     fn artifact(&self, session_id: &str) -> Result<SessionArtifact, SessionFailure>;
 
+    /// Flush live events into the stored log before a reader opens it.
+    ///
+    /// A source backed only by durable logs has nothing to flush, so the
+    /// default does nothing. A source that serves a live Agent Session
+    /// overrides this to commit its newest events first.
+    ///
+    /// # Errors
+    ///
+    /// The source's persistence failure.
+    fn flush(&self, _session_id: &str) -> Result<(), SessionFailure> {
+        Ok(())
+    }
+
     /// Persist one accepted prompt and return the appended event.
     ///
     /// # Errors

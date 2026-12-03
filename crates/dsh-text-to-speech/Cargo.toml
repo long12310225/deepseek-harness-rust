@@ -1,0 +1,19 @@
+[package]
+name = "dsh-text-to-speech"
+description = "Named speech synthesis providers with disposable registration and explicit routing."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+futures.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+
+[dev-dependencies]
+tokio.workspace = true

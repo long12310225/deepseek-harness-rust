@@ -43,6 +43,7 @@ use axum::{
     response::{IntoResponse, Response},
     routing::{any, get, post},
 };
+use dsh_plugin_detail::{DetailImageOutcome, DetailImageResponse, detail_image_response};
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::net::SocketAddr;
@@ -63,6 +64,9 @@ pub enum WebAuth {
     LaunchToken(String),
 }
 
+/// The route serving images beside a detail document.
+pub const DETAIL_FILE_PATH: &str = "/api/plugin-market/detail-file";
+
 /// Server configuration.
 #[derive(Clone)]
 pub struct WebServerConfig {
@@ -80,6 +84,8 @@ pub struct WebServerConfig {
     pub settings: SettingsView,
     /// Market namespace the `pluginMarket` methods serve.
     pub market: MarketApi,
+    /// Read-aloud namespace the `readAloud` methods serve.
+    pub read_aloud: crate::read_aloud::ReadAloudApi,
     /// Credential namespace the `credentials` namespace serves.
     pub credentials: crate::credentials::CredentialsApi,
     /// Raw-byte upload service behind `POST /api/session/uploadFileBinary`.
@@ -108,6 +114,7 @@ impl std::fmt::Debug for WebServerConfig {
             .field("release", &self.release)
             .field("settings", &self.settings)
             .field("market", &self.market)
+            .field("read_aloud", &self.read_aloud)
             .field("credentials", &self.credentials)
             .field("uploads", &self.uploads.is_some())
             .field("workspace_bytes", &self.workspace_bytes.is_some())
@@ -130,6 +137,7 @@ impl WebServerConfig {
             release: env!("CARGO_PKG_VERSION").to_owned(),
             settings: SettingsView::unavailable(),
             market: MarketApi::unavailable(),
+            read_aloud: crate::read_aloud::ReadAloudApi::unavailable(),
             credentials: crate::credentials::CredentialsApi::unavailable(),
             uploads: None,
             workspace_bytes: None,
@@ -164,6 +172,13 @@ impl WebServerConfig {
     #[must_use]
     pub fn with_market(mut self, market: MarketApi) -> Self {
         self.market = market;
+        self
+    }
+
+    /// Serve the `readAloud` namespace over one controller.
+    #[must_use]
+    pub fn with_read_aloud(mut self, read_aloud: crate::read_aloud::ReadAloudApi) -> Self {
+        self.read_aloud = read_aloud;
         self
     }
 
@@ -326,6 +341,7 @@ pub async fn start_server(config: WebServerConfig) -> Result<WebServerHandle, St
     let client_modules = resolve_client_modules(&config)?;
     let dispatcher = Dispatcher::new(sessions, config.settings.clone())
         .with_market(config.market.clone())
+        .with_read_aloud(config.read_aloud.clone())
         .with_credentials(config.credentials.clone());
     let dispatcher = match &config.workspace_bytes {
         Some(source) => dispatcher.with_workspace_bytes(Arc::clone(source)),
@@ -353,6 +369,7 @@ pub async fn start_server(config: WebServerConfig) -> Result<WebServerHandle, St
             any(upload).layer(DefaultBodyLimit::disable()),
         )
         .route(crate::media::MEDIA_FILE_PATH, any(media_file))
+        .route(DETAIL_FILE_PATH, any(detail_file))
         .route("/api/{namespace}/{method}", post(rpc))
         .fallback(client_asset)
         .with_state(state);
@@ -535,6 +552,80 @@ async fn media_file(
         uri.query().unwrap_or_default(),
         state.media_max_bytes,
     ))
+}
+
+/// The detail-document image route.
+async fn detail_file(
+    AxumState(state): AxumState<Arc<ServerState>>,
+    headers: HeaderMap,
+    method: axum::http::Method,
+    uri: Uri,
+) -> Response {
+    let name = method.as_str();
+    if let Err(response) = admit_index(
+        &state,
+        &headers,
+        name,
+        uri.path(),
+        uri.query().unwrap_or_default(),
+    ) {
+        return write_auth_response(response);
+    }
+    if name != "GET" && name != "HEAD" {
+        return (
+            StatusCode::METHOD_NOT_ALLOWED,
+            [(header::ALLOW, "GET, HEAD")],
+        )
+            .into_response();
+    }
+    let query = uri.query().unwrap_or_default();
+    let cache = state.dispatcher.market().detail_cache_control();
+    let answer = match (
+        detail_query_param(query, "document"),
+        detail_query_param(query, "path"),
+    ) {
+        (Some(document), Some(path)) => match state
+            .dispatcher
+            .market()
+            .detail_image(&document, &path)
+            .await
+        {
+            Ok(Some(image)) => detail_image_response(DetailImageOutcome::Image(&image), &cache),
+            Ok(None) => detail_image_response(DetailImageOutcome::Missing, &cache),
+            Err(error) => detail_image_response(DetailImageOutcome::Failure(error.reason), &cache),
+        },
+        _ => detail_image_response(
+            DetailImageOutcome::Failure(dsh_plugin_detail::DetailFailureReason::Invalid),
+            &cache,
+        ),
+    };
+    write_detail_response(answer, name == "HEAD")
+}
+
+fn detail_query_param(query: &str, key: &str) -> Option<String> {
+    url::form_urlencoded::parse(query.as_bytes())
+        .find(|(name, _)| name == key)
+        .map(|(_, value)| value.into_owned())
+}
+
+fn write_detail_response(answer: DetailImageResponse, head: bool) -> Response {
+    let mut builder = Response::builder()
+        .status(StatusCode::from_u16(answer.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR))
+        .header(header::CONTENT_TYPE, answer.content_type)
+        .header(header::CACHE_CONTROL, answer.cache_control)
+        .header("x-content-type-options", answer.x_content_type_options)
+        .header("content-security-policy", answer.content_security_policy);
+    if head {
+        builder = builder.header(header::CONTENT_LENGTH, answer.body.len());
+    }
+    let body = if head {
+        axum::body::Body::empty()
+    } else {
+        axum::body::Body::from(answer.body)
+    };
+    builder
+        .body(body)
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
 
 fn write_media_response(answer: MediaResponse) -> Response {
@@ -874,6 +965,11 @@ enum StreamState {
     },
     /// The forwarded-event generation.
     Events,
+    /// A read-aloud stream driven by its own task.
+    ReadAloud {
+        /// Cancels the producing task when the stream or socket ends.
+        cancellation: CancellationToken,
+    },
     /// Never ends on its own.
     Forever,
 }
@@ -973,6 +1069,11 @@ async fn handle_socket(mut socket: WebSocket, state: Arc<ServerState>) {
             }
         }
     }
+    for stream in streams.values() {
+        if let StreamState::ReadAloud { cancellation } = stream {
+            cancellation.cancel();
+        }
+    }
     if let Some(client_id) = event_client {
         state.remote_events.close(&client_id);
     }
@@ -1020,6 +1121,26 @@ fn apply_frame(
                     "streamId": stream_id,
                     "error": failure.to_wire(),
                 }));
+                return Ok(true);
+            }
+            if endpoint.starts_with("readAloud/") {
+                match state.dispatcher.read_aloud().open(
+                    &endpoint,
+                    payload.as_ref(),
+                    &stream_id,
+                    frame_sender,
+                ) {
+                    Ok(cancellation) => {
+                        streams.insert(stream_id, StreamState::ReadAloud { cancellation });
+                    }
+                    Err(failure) => {
+                        let _ = frame_sender.send(json!({
+                            "type": "error",
+                            "streamId": stream_id,
+                            "error": failure.to_wire(),
+                        }));
+                    }
+                }
                 return Ok(true);
             }
             if endpoint == EVENT_STREAM_ENDPOINT {
@@ -1080,7 +1201,9 @@ fn apply_frame(
         }
         ClientFrame::Item { .. } => Ok(true),
         ClientFrame::End { stream_id } | ClientFrame::Cancel { stream_id } => {
-            streams.remove(&stream_id);
+            if let Some(StreamState::ReadAloud { cancellation }) = streams.remove(&stream_id) {
+                cancellation.cancel();
+            }
             Ok(true)
         }
     }
@@ -1174,6 +1297,32 @@ mod tests {
             .await
             .expect("server");
         (dir, server)
+    }
+
+    #[tokio::test]
+    async fn detail_file_route_refuses_missing_parameters_and_head_writes_no_body() {
+        let (_dir, server) = fixture_server(WebAuth::Anonymous).await;
+        let client = reqwest::Client::new();
+        let missing = client
+            .get(format!(
+                "{}/api/plugin-market/detail-file?document=doc",
+                server.url()
+            ))
+            .send()
+            .await
+            .expect("detail");
+        assert_eq!(missing.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(missing.text().await.expect("body"), "invalid");
+        let head = client
+            .head(format!(
+                "{}/api/plugin-market/detail-file?document=doc&path=img/a.png",
+                server.url()
+            ))
+            .send()
+            .await
+            .expect("head");
+        assert_eq!(head.status(), StatusCode::BAD_REQUEST);
+        assert_eq!(head.text().await.expect("body"), "");
     }
 
     #[tokio::test]

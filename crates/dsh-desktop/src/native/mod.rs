@@ -9,6 +9,8 @@
 pub mod boot;
 pub mod clipboard;
 pub mod directory_picker;
+pub mod file_drag;
+pub mod file_drag_files;
 pub mod files;
 pub mod menu;
 pub mod notification;
