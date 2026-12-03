@@ -1,0 +1,29 @@
+[package]
+name = "dsh-plugin-market"
+description = "Plugin market filtering, text matching, ordering, paging, and listing annotations."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+dsh-plugin-bridge = { path = "../dsh-plugin-bridge", version = "0.1.0" }
+dsh-plugin-detail = { path = "../dsh-plugin-detail", version = "0.1.0" }
+dsh-plugin-manager = { path = "../dsh-plugin-manager", version = "0.1.0" }
+dsh-plugin-market-index = { path = "../dsh-plugin-market-index", version = "0.1.0" }
+indexmap.workspace = true
+semver.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+sha2.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

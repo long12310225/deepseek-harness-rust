@@ -59,13 +59,15 @@ rather than changing the system Node. Record the exact version in
 Vendor source at the pinned commit, then build once and commit `dist/` for
 Tauri. Treat any source change as a vendored patch, never a rewrite.
 
-## D-011 - MSRV raised to 1.88 for Tauri security updates
+## D-011 - MSRV raised to 1.89 for Tauri and SQLite security updates
 
 The plan started at MSRV 1.85. `cargo deny` reports RUSTSEC-2026-0009 (`time`
 0.3.45) and RUSTSEC-2026-0194/0195 (`quick-xml` 0.38.4 via `plist` 1.8.0).
-The patched releases (`time` 0.3.47, `plist` 1.10.5) require Rust 1.88, so the
-workspace MSRV is 1.88. Do not silence these advisories; keep the fixed
-versions.
+The patched releases (`time` 0.3.47, `plist` 1.10.5) require Rust 1.88.
+`cargo audit` then reported RUSTSEC-2026-0459 (SQLite CVE-2026-119375 via
+`libsqlite3-sys` 0.35.0); the fixed `rusqlite` 0.43 / `libsqlite3-sys` 0.40
+requires Rust 1.89, so the workspace MSRV is 1.89. Do not silence these
+advisories; keep the fixed versions.
 
 ## D-012 - Session migration oracle from published packages
 

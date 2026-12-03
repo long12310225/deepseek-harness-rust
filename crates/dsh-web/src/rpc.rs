@@ -317,6 +317,7 @@ pub fn find_method(endpoint: &str) -> Option<&'static MethodSpec> {
         .iter()
         .chain(SETTINGS_METHODS)
         .chain(CREDENTIAL_METHODS)
+        .chain(crate::market::MARKET_METHODS)
         .chain(WORKSPACE_METHODS)
         .chain(GATEWAY_METHODS)
         .find(|spec| spec.endpoint == endpoint)
@@ -611,6 +612,7 @@ pub fn decode_prompt(
     })
 }
 
+use crate::market::MarketApi;
 /// Settings the host serves: one optional provider plus the composed-empty view.
 ///
 /// The view, its namespace projection, and its write classification live in
@@ -723,6 +725,7 @@ pub struct Dispatcher {
     sessions: Arc<dyn SessionSource>,
     settings: SettingsView,
     credentials: CredentialsApi,
+    market: MarketApi,
     workspace_bytes: Option<Arc<dyn WorkspaceBytes>>,
 }
 
@@ -732,6 +735,7 @@ impl std::fmt::Debug for Dispatcher {
             .debug_struct("Dispatcher")
             .field("settings", &self.settings)
             .field("credentials", &self.credentials)
+            .field("market", &self.market)
             .field("workspace_bytes", &self.workspace_bytes.is_some())
             .finish_non_exhaustive()
     }
@@ -745,6 +749,7 @@ impl Dispatcher {
             sessions,
             settings,
             credentials: CredentialsApi::unavailable(),
+            market: MarketApi::unavailable(),
             workspace_bytes: None,
         }
     }
@@ -753,6 +758,13 @@ impl Dispatcher {
     #[must_use]
     pub fn with_credentials(mut self, credentials: CredentialsApi) -> Self {
         self.credentials = credentials;
+        self
+    }
+
+    /// Mount the `pluginMarket` namespace over one market service.
+    #[must_use]
+    pub fn with_market(mut self, market: MarketApi) -> Self {
+        self.market = market;
         self
     }
 
@@ -781,20 +793,30 @@ impl Dispatcher {
         &self.credentials
     }
 
-    /// Dispatch one unary endpoint.
+    /// The market namespace this host serves.
     #[must_use]
-    pub fn call(&self, endpoint: &str, payload: Option<&Value>) -> CallOutcome {
-        match self.try_call(endpoint, payload) {
+    pub fn market(&self) -> &MarketApi {
+        &self.market
+    }
+
+    /// Dispatch one unary endpoint.
+    pub async fn call(&self, endpoint: &str, payload: Option<&Value>) -> CallOutcome {
+        match self.try_call(endpoint, payload).await {
             Ok(outcome) => outcome,
             Err(failure) => CallOutcome::Failure(failure),
         }
     }
 
-    fn try_call(&self, endpoint: &str, payload: Option<&Value>) -> Result<CallOutcome, RpcFailure> {
+    async fn try_call(
+        &self,
+        endpoint: &str,
+        payload: Option<&Value>,
+    ) -> Result<CallOutcome, RpcFailure> {
         if endpoint == workspace_bytes::READ_BYTES_ENDPOINT {
             return self.call_read_bytes(endpoint, payload);
         }
         self.try_call_value(endpoint, payload)
+            .await
             .map(CallOutcome::Value)
     }
 
@@ -831,7 +853,11 @@ impl Dispatcher {
         Ok(CallOutcome::Binary { value, attachments })
     }
 
-    fn try_call_value(&self, endpoint: &str, payload: Option<&Value>) -> Result<Value, RpcFailure> {
+    async fn try_call_value(
+        &self,
+        endpoint: &str,
+        payload: Option<&Value>,
+    ) -> Result<Value, RpcFailure> {
         let spec = find_method(endpoint).ok_or_else(|| {
             RpcFailure::gateway(
                 "gateway/invocation-unavailable",
@@ -941,6 +967,9 @@ impl Dispatcher {
                 let expected = expected_revision(spec, &args)?;
                 self.settings
                     .write(&ns, &SettingsWrite::Mutate(ops), expected)
+            }
+            "pluginMarket/listIndexes" | "pluginMarket/search" | "pluginMarket/setIndexes" => {
+                return self.market.call(endpoint, &args).await;
             }
             "credentials/describe" => self.credentials.describe(&args),
             "credentials/set" => self.credentials.set(&args),
@@ -1166,9 +1195,11 @@ mod tests {
         assert!(split_endpoint("a/b/c").is_err());
     }
 
-    #[test]
-    fn unknown_endpoints_report_the_oracle_failure() {
-        let outcome = dispatcher().call("nope/nothing", Some(&json!({ "args": {} })));
+    #[tokio::test]
+    async fn unknown_endpoints_report_the_oracle_failure() {
+        let outcome = dispatcher()
+            .call("nope/nothing", Some(&json!({ "args": {} })))
+            .await;
         let CallOutcome::Failure(failure) = outcome else {
             panic!("expected a failure");
         };
@@ -1199,10 +1230,12 @@ mod tests {
         );
     }
 
-    #[test]
-    fn stream_and_unary_endpoints_refuse_the_wrong_carrier() {
+    #[tokio::test]
+    async fn stream_and_unary_endpoints_refuse_the_wrong_carrier() {
         let dispatcher = dispatcher();
-        let outcome = dispatcher.call("session/follow", Some(&empty_event_payload()));
+        let outcome = dispatcher
+            .call("session/follow", Some(&empty_event_payload()))
+            .await;
         let CallOutcome::Failure(failure) = outcome else {
             panic!("expected a failure");
         };
@@ -1239,9 +1272,11 @@ mod tests {
             .expect("empty");
     }
 
-    #[test]
-    fn settings_describe_pins_the_oracle_value() {
-        let outcome = dispatcher().call("settings/describe", Some(&json!({ "args": {} })));
+    #[tokio::test]
+    async fn settings_describe_pins_the_oracle_value() {
+        let outcome = dispatcher()
+            .call("settings/describe", Some(&json!({ "args": {} })))
+            .await;
         assert_eq!(
             outcome,
             CallOutcome::Value(json!({

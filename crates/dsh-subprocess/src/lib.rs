@@ -423,6 +423,9 @@ pub struct SubprocessSpawnSpec {
     pub env: Option<CallerEnvironment>,
     /// Managed `DSH_*` snapshot, merged last.
     pub dsh_env: Option<DshEnvironment>,
+    /// Names removed from the merged environment just before spawn, for
+    /// callers that must clear inherited repository/configuration selectors.
+    pub unset_env: Vec<String>,
     /// Stdout capture budget.
     pub stdout: CaptureConfig,
     /// Stderr capture budget.
@@ -449,6 +452,7 @@ impl SubprocessSpawnSpec {
             stdin: None,
             env: None,
             dsh_env: None,
+            unset_env: Vec::new(),
             stdout: CaptureConfig::new(64_000, 64 * 1024 * 1024, None),
             stderr: CaptureConfig::new(64_000, 64 * 1024 * 1024, None),
             grace_ms: 3_000,
@@ -948,7 +952,20 @@ pub fn spawn(spec: SubprocessSpawnSpec) -> Result<SubprocessHandle, SubprocessEr
     #[cfg(unix)]
     command.process_group(0);
     command.env_clear();
-    for (key, value) in merged_environment(spec.env.as_ref(), spec.dsh_env.as_ref()) {
+    let mut environment = merged_environment(spec.env.as_ref(), spec.dsh_env.as_ref());
+    for key in &spec.unset_env {
+        // A caller that deliberately supplies the name keeps it; the unset
+        // list clears only inherited selectors, matching the oracle's
+        // `{ ...GIT_ENV, ...env }` spread order.
+        let caller_supplies = spec
+            .env
+            .as_ref()
+            .is_some_and(|environment| environment.contains_key(key));
+        if !caller_supplies {
+            environment.remove(key);
+        }
+    }
+    for (key, value) in environment {
         command.env(key, value);
     }
 

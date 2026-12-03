@@ -33,6 +33,10 @@ pub trait Tool: Send + Sync {
     fn defer_loading(&self) -> bool {
         false
     }
+    /// Tool-call timeout budget in milliseconds, when the tool declares one.
+    fn timeout_ms(&self) -> Option<u64> {
+        None
+    }
     /// Execute one accepted call.
     async fn execute(
         &self,

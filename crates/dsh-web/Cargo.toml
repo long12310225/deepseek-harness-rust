@@ -13,6 +13,7 @@ async-trait.workspace = true
 axum.workspace = true
 dom_query = { version = "0.27", default-features = false }
 dsh-credentials = { path = "../dsh-credentials", version = "0.1.0" }
+dsh-plugin-market = { path = "../dsh-plugin-market", version = "0.1.0" }
 dsh-model-catalog = { path = "../dsh-model-catalog", version = "0.1.0" }
 dsh-session = { path = "../dsh-session", version = "0.1.0" }
 dsh-session-query = { path = "../dsh-session-query", version = "0.1.0" }

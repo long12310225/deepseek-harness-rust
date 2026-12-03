@@ -10,6 +10,7 @@
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
+import { assertBundlePlatform } from "./platform.js";
 import { PROFILE_PATCH_FILENAME, ProfileError } from "./profile.js";
 /** Root manifest filename inside a profile directory. */
 export const PROFILE_MANIFEST_FILENAME = "package.json";
@@ -206,6 +207,7 @@ export function declaresBundle(manifest) {
         return false;
     if (!isRecord(bundle))
         throw new ProfileError("dsh.bundle must be an object");
+    assertBundlePlatform(bundle["platforms"]);
     const patch = bundle["patch"];
     if (typeof patch === "string")
         return true;

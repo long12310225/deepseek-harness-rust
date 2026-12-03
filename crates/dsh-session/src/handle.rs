@@ -48,6 +48,15 @@ impl SessionHandle {
             .append(event_type, data, surface_op, source_event_seqs)
     }
 
+    /// Append one ignorable event, the shape a plugin record uses.
+    pub fn append_ignorable(
+        &self,
+        event_type: impl Into<String>,
+        data: Value,
+    ) -> Result<SessionEvent, SessionFormatError> {
+        self.lock().append_ignorable(event_type, data)
+    }
+
     /// Append a user message with an `append` surface operation.
     pub fn append_user_message(
         &self,

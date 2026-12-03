@@ -220,6 +220,9 @@ pub fn run() {
                 let _ = tauri::async_runtime::block_on(supervisor.controller().close());
             }
             save_window_state(app);
+            // Background tasks held by the host must not keep the terminal
+            // process alive after the shell has closed.
+            std::process::exit(0);
         }
     });
 }
@@ -376,6 +379,12 @@ fn create_window(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     let app_for_events = app.clone();
     window.on_window_event(move |event| match event {
         WindowEvent::CloseRequested { api, .. } => {
+            // Windows keeps the tray as the way back; Linux has no tray in
+            // this shell, so hiding would leave no visible way to quit.
+            if shell().platform == Platform::Linux {
+                app_for_events.exit(0);
+                return;
+            }
             // Closing hides: the page and the host keep running, and the next
             // show resumes the same document.
             api.prevent_close();

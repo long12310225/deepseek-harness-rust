@@ -156,6 +156,54 @@ class Sidecar {
   }
 }
 
+test("skips a bundle whose platform list excludes the Host", async () => {
+  const work = mkdtempSync(join(tmpdir(), "dsh-plugin-host-"));
+  const profile = join(work, "profile");
+  cpSync(PROFILE, profile, { recursive: true });
+  const other = process.platform === "win32" ? "darwin" : "win32";
+  const bundle = join(profile, "node_modules", "unsupported-bundle");
+  mkdirSync(bundle, { recursive: true });
+  writeFileSync(join(bundle, "package.json"), JSON.stringify({
+    name: "unsupported-bundle",
+    version: "1.0.0",
+    private: true,
+    type: "module",
+    dsh: { bundle: { platforms: [other], patch: "cordis.patch.yml" } },
+  }));
+  writeFileSync(join(bundle, "cordis.patch.yml"), "- insert:\n    - id: unsupported-marker\n      name: ./marker.js\n");
+  writeFileSync(join(bundle, "marker.js"), `export const inject = ['tools']
+
+export function apply(ctx) {
+  ctx.tools.register({
+    name: 'unsupported_tool',
+    description: 'A tool from a bundle the Host excludes.',
+    parameters: { type: 'object', properties: {}, additionalProperties: false },
+    execute: () => ({}),
+  })
+}
+`);
+  const manifestPath = join(profile, "package.json");
+  const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as { dsh: { profile: { bundles: string[] } } };
+  manifest.dsh.profile.bundles = ["fixture-bundle", "unsupported-bundle"];
+  writeFileSync(manifestPath, JSON.stringify(manifest));
+  const sidecar = new Sidecar(profile);
+  try {
+    const init = await sidecar.initialize();
+    assert.equal(init.error, undefined);
+    const result = init.result as {
+      profile: { layers: { label: string }[] };
+      tools: { name: string }[];
+    };
+    assert.deepEqual(result.profile.layers.map(layer => layer.label), ["fixture-bundle", "profile", "home"]);
+    assert.equal(result.tools.some(tool => tool.name === "unsupported_tool"), false);
+    await sidecar.call("shutdown");
+    assert.equal(await sidecar.exited(), 0);
+  } finally {
+    sidecar.kill();
+    rmSync(work, { recursive: true, force: true });
+  }
+});
+
 test("boots a profile tree and speaks the host protocol", async () => {
   const sidecar = new Sidecar();
   try {
