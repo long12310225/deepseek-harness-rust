@@ -1710,5 +1710,297 @@ Still unwired, with the reason:
   publish → prune with the directory/tarball digest, the already-installed
   short circuit, a removed configured `skillsDir`, pre-send cancellation, and
   every prefix failing. fmt and clippy are green.
-- Background `start`, registration disposal, and the skill-provider adapter
-  remain.
+- Background `start` and registration `dispose` are ported and covered by three
+  install tests (a background download joined by `install`, an idempotent second
+  `start`, and disposal cancelling a stalled download). The skill-provider
+  adapter is now ported as W9.3be below.
+
+## Round update (W9.3be - skill provider registry and upstream adapter)
+
+- `dsh-skill` now ports the provider registry from
+  `packages/skill/skill/src/index.ts` (global layer only, D-035):
+  `SkillProvider`/`SkillProviderControl`, `register_provider` with the
+  reserved `runtime` name and duplicate refusal, rank → registration-order →
+  local-order precedence, first-wins duplicate names, runtime registrations
+  (rank 250, first-wins duplicates), provider-candidate/loaded-definition/
+  runtime-registration validation with the oracle's messages, invocation-neutral
+  summaries plus model/user helpers, a completed-catalog cache bounded at 128
+  entries and keyed by cwd+revision with the oracle's two-attempt retry, provider
+  failure containment (the catalog is marked incomplete and not cached), exact
+  registration invalidation, stale-definition identity invalidation, and
+  cancellation before discovery/loading. Provider and runtime registrations are
+  explicit effects (`dispose`, no drop-time removal, matching the oracle's
+  disposer function).
+- `SkillRegistry::discover(root)` keeps the CLI's single-root `SKILL.md`
+  discovery as a `FilesystemSkills` provider (project rank 100, directory
+  resource base). `SkillTool` reads through the async registry, filters
+  model-invocable summaries, and keeps its previous output shapes and
+  `SKILL_NOT_FOUND` mapping.
+- `dsh-upstream-skills::skill_provider` binds the registration to a provider:
+  `register_upstream` starts the load-time download, `list`/`get` expose the
+  entry only while the pin directory exists, background settlement calls
+  `control.invalidate` through a new `start_with` (external cancellation token
+  bridged to the download), `install` joins the download then invalidates, and
+  `dispose` withdraws the provider and cancels the running download.
+- Tests: 11 `dsh-skill` tests (provider precedence/disposal, runtime defaults and
+  duplicates, candidate/definition validation, cache/incomplete/failure
+  containment, live-vs-stale control invalidation, in-flight retry and bounded
+  fallback, stale-definition invalidation, cancellation, filesystem+tool, cache
+  limit/name grammar) and 4 adapter tests over real archives and directories
+  (configured directory list/load/withdraw, download→publish→list, settlement
+  invalidation, duplicate provider names). All 40 `dsh-upstream-skills` tests,
+  fmt, clippy, and `cargo check -p dsh-cli` pass.
+- Remaining skill work: scope layers (D-035), the oracle filesystem provider's
+  multi-root discovery/watchers, the `tool-skill` prompt section and richer call
+  rendering, and composing the upstream service in the host once the profile
+  plugin loader supplies its registrations.
+
+## Round update (W9.3bf - LSP startup composition and prompt section)
+
+- `dsh-lsp::provider` now carries the host configuration table:
+  `LocalLspConfig` deserializes the oracle's camelCase server fields with every
+  default (empty args/env, null initialization/configuration, 16 MB message,
+  1 MB stderr, 4 MB document, 5 s shutdown, 2 s kill grace), and
+  `LocalLspServers` parses `{servers:{…}}`, refuses an empty table or empty ids,
+  and validates the oracle's bounds. `resolve_executable` now checks the
+  executable bit for explicit paths and reports `is not an executable file` for
+  a plain file or a directory; PATH candidates that are not executable are
+  skipped.
+- `LocalLspServers::build` validates every entry and resolves every executable
+  before returning any provider; `compose_local_servers` registers the built
+  providers in an `LspRegistry`, releases the routes installed so far on a
+  conflict, and returns a `LocalLspComposition` with async `dispose` (routes
+  release on drop).
+- `dsh-cli` adds `DSH_LSP_CONFIG` (a JSON file, matching the MCP/compaction env
+  seams because the profile plugin loader is not composed yet), mounts the `lsp`
+  tool over the composed registry, appends `LSP_PROMPT_TEXT` to the system
+  prompt when LSP is mounted, and disposes providers with the surface.
+- Tests: 5 new `dsh-lsp` tests (defaults/malformed JSON, empty table/ids/bounds,
+  non-executable file and directory, conflict rollback + disposal,
+  every-executable-before-publish) and 1 CLI composition test; 54 `dsh-lsp` and
+  63 `dsh-cli` tests, fmt and clippy pass.
+- Remaining LSP work: composing the table from the profile plugin loader
+  (W6.3/W7.4) instead of the env seam, and the named section order/retirement
+  metadata once the port has a section registry.
+
+## Round update (W9.3bg - document tool core)
+
+- New `crates/dsh-tool-document` ports
+  `packages/document/tool-document/src/{formats,error,content}.ts`.
+- `formats`: the document-family table and extension mapping, per-family
+  conversion outputs, the output/recalculation format lists, the declared
+  parameter tables, `check_parameter_names` with the oracle's
+  `X applies only to …` owner text, `input_family`, and the render/conversion
+  checks (distinct one-based pages, sheet/range rules, 24–600 integer dpi,
+  poppler-only-PDF, CSV-only sheet) producing `INVALID_ARGS` with
+  `invalid arguments: …`.
+- `error`: all 13 `OFFICE_TOOL_ERROR_CODES`, the `OfficeKitErrorCode` →
+  tool-code mapping (unknown wire codes answer `None`), and a typed
+  `OfficeToolError` displaying `CODE: message`.
+- `content`: canonical render/file values plus `render_images_content` and
+  `render_file_content`, including singular/plural counts, the substituted-fonts
+  line, page/sheet labels, attachment JSON, and optional original dimensions.
+- 10 tests cover the extension/family tables, every render and conversion
+  refusal text, the parameter-owner messages, both content projections, and the
+  code mapping; fmt and clippy are green.
+- Remaining document work: the Office kit (output store, shared foreground/
+  background queue, LibreOffice/Poppler engine seams, provider cache) and the
+  three tool registrations plus skill activation, tracked as W9.3bh/W9.3bi.
+
+## Round update (W9.3bh - Office kit output store and bounded reads)
+
+- New `crates/dsh-office-kit` ports
+  `packages/document/office-kit/src/{errors,output,outputs}.ts` for the
+  host-independent output path.
+- `OutputStore`: owner directories are `session-` plus the first 24 hex digits
+  of SHA-256(owner); each save gets a UUID-v4 private directory with a
+  `basename(name)` file, created 0700/0600. Saves serialize, evict the oldest
+  entries until the byte budget fits, refuse a file above the budget, apply a
+  retention timer, and remove the private directory after a failed write (with
+  one retry after a concurrent empty-directory removal). `release` deletes one
+  owner's files and its empty directory; `dispose` refuses later saves, waits
+  for in-progress releases, and deletes every remaining entry. Deletions that
+  fail stay in the budget and are warned and retried by later eviction/release/
+  disposal.
+- The startup sweep considers only real directories named `session-` + 24
+  lowercase hex and UUID-v4 names below them, removes those older than the
+  retention, and removes an owner directory left empty. Links and non-generated
+  names are untouched.
+- `read_output`/`read_pdf`/`read_png` reject non-regular or changing files,
+  enforce the byte limit while reading, validate the PDF header/`%%EOF` and PNG
+  signature, and translate cancellation to the `cancelled` code.
+- 12 tests: owner-only modes/name, byte-budget eviction, retention expiry,
+  release/dispose/late-save refusal, failed-write cleanup, failed-deletion
+  budget retention and retry, sweep expiry/fresh/unrelated entries, link
+  refusal, buffered growth/shrink/cancel, and PDF/PNG/oversize/non-file reads.
+  fmt and clippy are green.
+- Remaining Office kit work: the shared foreground/background queue (W9.3bi),
+  Poppler/LibreOffice engine seams and provider cache (W9.3bj), then the tool
+  registrations and skill activation (W9.3bk).
+
+## Round update (W9.3bi - Office kit shared conversion queue)
+
+- `dsh-office-kit::queue` ports `packages/document/office-kit/src/queue.ts`:
+  source-identity admission and completed-result aliasing; content-digest
+  sharing across different source keys; independent output copies per reader;
+  foreground/background priority with eviction of a queued background job for a
+  foreground request; reader, source-byte, queued-job, and cache bounds;
+  authoritative source re-read/version and reserved-capacity checks; retained
+  results with oldest-entry eviction and alias cleanup; last-reader
+  cancellation; and disposal that fails readers, clears caches, and joins
+  running conversions.
+- `types.rs` now owns `OfficeConversionFormat`, `OfficeRecalculationFormat`,
+  `DocumentRenderer`, `OfficeKitPriority`, generation/key newtypes,
+  `OfficeKitSource`/`SourceRead`, `OfficeOperation`/`OfficeOperationOutput`,
+  `OfficeConverter`, `QueueRequest`/`QueueResult`, and `QueueConfig` with the
+  oracle defaults and the `maxSourceBytes >= maxInputBytes` validation.
+  `dsh-tool-document` re-exports the three format enums from office-kit.
+- 12 queue tests cover digest sharing + output copying, input/reader/background
+  limits, queued-background eviction, cache reuse and eviction, operation
+  separation, version and reserved-capacity rejection, last-reader cancellation,
+  and disposal refusal; 24 `dsh-office-kit` and 10 `dsh-tool-document` tests,
+  fmt and clippy are green.
+- Remaining document work: Poppler/LibreOffice engine seams and the provider
+  cache (W9.3bj), then the three tool registrations and skill activation
+  (W9.3bk).
+
+## Round update (W9.3bj - Poppler PDF renderer)
+
+- `dsh-office-kit::poppler` ports
+  `packages/document/office-kit/src/poppler.ts`: executable resolution for
+  `pdfinfo`/`pdftoppm` (absolute or PATH, executable-bit checked), last
+  `Pages:` line parsing, page selection with `maxImages` and out-of-range
+  refusal, contiguous page runs, a per-call deadline and caller cancellation,
+  PNG stream splitting with the IHDR width/height, and the count/pixel/
+  dimension/byte limits. Exit code 1 is `invalid-document`; other exits are
+  `failed`; truncated or non-PNG stdout is `invalid-output`.
+- The PDF is written to a private Host `NamedTempFile` (0600, deleted when the
+  render ends) and its path is passed to both tools; stdout is bounded, and a
+  bounded stdout returns `output-too-large` with the oracle's message.
+- 9 tests use fake `pdfinfo`/`pdftoppm` executables: all pages/default DPI,
+  sorted selected pages with runs, last-`Pages:` wins, page/count refusals,
+  dimension and byte limits, exit-1 and truncated-output classification,
+  timeout and cancellation, and absolute-executable lookup. 24 unit + 9
+  integration tests, fmt and clippy are green.
+- Remaining document work: the provider cache and LibreOffice engine
+  (W9.3bl), then the tool registrations and skill activation (W9.3bk).
+
+## Round update (W9.3bl - Office kit provider composition)
+
+- `dsh-office-kit::provider` ports the provider half of
+  `packages/document/office-kit/src/index.ts` without the native
+  `@deepseek-ai/libreoffice-kit` binding. It provides the full config defaults
+  and validation (absolute output/font paths, source≥input bytes, nonempty
+  duplicate-free renderer orders, poppler excluded from the office order,
+  positive bounds), renderer selection (requested backend availability,
+  poppler-only-PDF, first available configured candidate, last candidate
+  unchecked), queue and output-store composition, PDF preview, image render,
+  conversion, recalculation, output saving, per-owner release, provider
+  generation, and idempotent disposal.
+- `DocumentEngine` is the LibreOffice Kit seam (render/convert/recalculate/
+  render_images/availability/dispose). `UnavailableEngine` reports the oracle's
+  install hint, so a deployment without the native binding fails LibreOffice
+  work with `unavailable` while Poppler remains usable. Engine calls run in a
+  private scratch directory with a 0600 input; outputs are read through the
+  bounded PDF/PNG readers, image paths must canonicalize inside the output
+  directory, and the declared/actual byte and dimension limits are enforced.
+- 6 tests cover config validation, engine PDF/image paths, saved conversions and
+  recalculations, requested/configured renderer resolution with Poppler and
+  fallback, engine unavailability, path escape, byte limits, and disposal.
+  24 unit + 9 Poppler + 6 provider tests, fmt and clippy are green.
+- Remaining document work: the three tool registrations and skill activation
+  (W9.3bk). The interactive editor and the remote workspace preview need host
+  services that are not ported, and the native LibreOffice adapter still needs
+  the Kit binding.
+
+## Round update (W9.3bk - document tools)
+
+- `dsh-tool-document::tools` ports the three model-facing tools from
+  `packages/document/tool-document/src/index.ts`: `document_render`,
+  `document_convert`, and `document_recalculate` with the oracle parameter,
+  output, and image schemas; parameter-owner/selection/format checks; local-FS
+  source authorization (canonicalization, regular-file requirement, one-byte
+  pre-read, `len:mtime` version, before/after version checks, bounded read);
+  and the `OfficeKit` render/convert/recalculate calls.
+- Render images are exposed through `DocumentImageMode`: `Omit` fails with
+  `MODEL_DOES_NOT_SUPPORT_IMAGES` (the port has no attachment service and the
+  DeepSeek adapter rejects image blocks); `Files` writes each PNG at 0600 under
+  the configured directory with a SHA-256 attachment id and includes its path in
+  the attachment block. The canonical render/file output values match the oracle
+  schemas, and content uses the ported `render_*_content` projections.
+- Failures use the OfficeKit-code mapping and the oracle hints (`busy`,
+  unavailable, poppler-only, render output-too-large); `cancelled` maps to
+  `CANCELLED` and unclassified I/O to `OFFICE_CONVERSION_FAILED`.
+- 6 tests cover render attachment output and schema validation, image omission,
+  convert/recalculate saved files, argument/input failures, engine
+  unavailability, and schema-subset conformance. 10 unit + 6 integration tests,
+  fmt and clippy are green.
+- Remaining document work: mounting the tools in `dsh-cli` and the activation
+  rule (W9.3bm); the native Kit adapter, attachment service, remote-workspace
+  check, and model-modality resolution are not ported.
+
+## Round update (W9.3bm - document tool CLI mount and activation)
+
+- `dsh-cli` mounts the three document tools when `DSH_OFFICE_TOOLS` is on,
+  using `DSH_OFFICE_OUTPUT_DIR` (default `$TMP/dsh-office-kit`, must be
+  absolute) and `DSH_OFFICE_IMAGES` (`omit` by default, `allow` to write PNGs
+  under `<output>/attachments`). `OfficeKit` is built over `UnavailableEngine`
+  with the default renderer orders and Poppler executables from PATH; the
+  surface holds the kit and disposes the queue, output store, and engine.
+- The tools are registered statically today. The oracle adds them after a
+  successful Office skill load or a recorded request-header declaration; the
+  port has no per-agent dynamic tool set, so `DocumentToolConfig::activation_skills`
+  is retained for a later activation unit.
+- A CLI test verifies the tools are absent by default, present when selected,
+  and that a relative output directory is refused.
+- 64 `dsh-cli` tests, 10 unit + 6 integration `dsh-tool-document` tests, 24 unit
+  + 9 Poppler + 6 provider `dsh-office-kit` tests, fmt and clippy are green.
+- The document subsystem is now ported except the explicitly deferred native
+  LibreOffice Kit binding, attachment service, interactive editor, remote
+  workspace preview, subagent-root output ownership, and model-modality
+  resolution.
+
+## Round update (W9.3bn - connector CLI account runtime)
+
+- New `crates/dsh-cli-account` ports the host-independent parts of
+  `packages/connector/cli-account/src/{runtime,types,text,context}.ts`.
+- The runtime runs one operation at a time, starts `check` operations from
+  `refresh`, reports account/operation/result snapshots, accepts observers with
+  a disposer and contains listener panics, cancels only the named operation in a
+  declared cancellable phase, interrupts the active operation on disposal,
+  clears the offered link on each stage/cancel, and refuses new work after
+  disposal. A failed operation reports only the last command identifier and its
+  exit code; exceptions and native output never reach the warning.
+- Authorization links must be HTTPS on a configured host or subdomain, without
+  user info; untrusted, malformed, or late links are ignored. The control
+  records the attempted command before the executor runs, so a lookup/spawn
+  failure reports a null exit code.
+- `account_text` renders dictionary keys in every language with `{word}`
+  substitution, and `cli_path_context_text` writes the POSIX/PowerShell guidance
+  with JSON or PowerShell-literal quoting.
+- 13 tests cover check/connect flows, publish/observe/disposer, trusted links,
+  cancellable and ignored cancellation, one-at-a-time/refresh, failed-command
+  records without leaks, no-command failures, disposal, failure details, text,
+  and both shell dialects. fmt and clippy are green.
+- Remaining connector-host work: the concrete process executor with streaming
+  line observation, output caps, timeouts, and process ownership (W9.3bo), plus
+  the real locale tables and skill providers.
+
+## Round update (W9.3bo - connector CLI process executor)
+
+- `dsh-cli-account::executor` ports the concrete
+  `packages/connector/cli-account/src/executor.ts` runner: it spawns the
+  managed executable in the user's home directory with null stdin and piped
+  stdout/stderr, streams lines (including lone `\r` redraws and `\r\n` across
+  chunks) to `onLine`, keeps a 1 MiB stdout head with overflow refusal and a
+  4 KiB stderr tail cut at a character boundary, applies the 5 s command or
+  10 min user-facing deadline, maps caller/executor cancellation, signal exits,
+  nonzero exits, spawn failures, and timeouts, and drains pipes for at most 2 s
+  after exit. `dispose` cancels owned commands and waits for their pending
+  count to settle.
+- 8 Unix integration tests cover output/exit, streaming/redraw lines, stderr
+  tail truncation, stdout overflow, timeout, cancellation, disposal refusal,
+  signal exit, and command-line diagnostics. 13 unit + 8 integration tests,
+  fmt and clippy are green.
+- Remaining connector-host work: the real Feishu/WeCom locale dictionaries and
+  skill providers (W9.3bp), then forge.

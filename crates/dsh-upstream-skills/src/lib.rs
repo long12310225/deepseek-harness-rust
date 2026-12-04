@@ -10,6 +10,7 @@
 
 mod entry;
 mod provider;
+mod skill_provider;
 
 pub use entry::{EntryError, EntrySkill, is_skill_name, read_entry};
 pub use provider::{
@@ -18,6 +19,7 @@ pub use provider::{
     UpstreamLocation, UpstreamRegistration, UpstreamSkillCandidate, UpstreamSkillDefinition,
     entry_skill, installed, pin_name, prepare_registration, prune_pins, publish, resolve_location,
 };
+pub use skill_provider::{UpstreamSkillHandle, UpstreamSkillProvider, register_upstream};
 
 use std::collections::BTreeMap;
 use std::io::Read;

@@ -28,6 +28,9 @@ dsh-permissions = { path = "../dsh-permissions", version = "0.1.0" }
 dsh-plan = { path = "../dsh-plan", version = "0.1.0" }
 dsh-llm = { path = "../dsh-llm", version = "0.1.0" }
 dsh-llm-deepseek = { path = "../dsh-llm-deepseek", version = "0.1.0" }
+dsh-office-kit = { path = "../dsh-office-kit", version = "0.1.0" }
+dsh-tool-document = { path = "../dsh-tool-document", version = "0.1.0" }
+dsh-lsp = { path = "../dsh-lsp", version = "0.1.0" }
 dsh-llm-openai = { path = "../dsh-llm-openai", version = "0.1.0" }
 dsh-sandbox = { path = "../dsh-sandbox", version = "0.1.0" }
 dsh-session = { path = "../dsh-session", version = "0.1.0" }
@@ -36,6 +39,7 @@ dsh-skill = { path = "../dsh-skill", version = "0.1.0" }
 dsh-subagent = { path = "../dsh-subagent", version = "0.1.0" }
 dsh-system-prompt = { path = "../dsh-system-prompt", version = "0.1.0" }
 dsh-team = { path = "../dsh-team", version = "0.1.0" }
+dsh-tool-lsp = { path = "../dsh-tool-lsp", version = "0.1.0" }
 dsh-tools = { path = "../dsh-tools", version = "0.1.0" }
 dsh-types = { path = "../dsh-types", version = "0.1.0" }
 dsh-web = { path = "../dsh-web", version = "0.1.0" }
@@ -46,3 +50,4 @@ uuid.workspace = true
 
 [dev-dependencies]
 dsh-llm-replay = { path = "../dsh-llm-replay", version = "0.1.0" }
+tempfile.workspace = true
