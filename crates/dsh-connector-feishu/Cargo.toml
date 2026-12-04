@@ -9,10 +9,14 @@ authors.workspace = true
 repository.workspace = true
 
 [dependencies]
+async-trait.workspace = true
+dsh-skill = { path = "../dsh-skill", version = "0.1.0" }
+dsh-upstream-skills = { path = "../dsh-upstream-skills", version = "0.1.0" }
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
 tokio-util.workspace = true
 
 [dev-dependencies]
+tempfile.workspace = true
 tokio.workspace = true

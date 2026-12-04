@@ -20,6 +20,7 @@ dsh-read-aloud = { path = "../dsh-read-aloud", version = "0.1.0" }
 dsh-session = { path = "../dsh-session", version = "0.1.0" }
 dsh-session-query = { path = "../dsh-session-query", version = "0.1.0" }
 dsh-settings = { path = "../dsh-settings", version = "0.1.0" }
+dsh-text-to-speech = { path = "../dsh-text-to-speech", version = "0.1.0" }
 dsh-tools = { path = "../dsh-tools", version = "0.1.0" }
 dsh-types = { path = "../dsh-types", version = "0.1.0" }
 encoding_rs = "0.8"
@@ -35,6 +36,5 @@ tokio-util.workspace = true
 url.workspace = true
 
 [dev-dependencies]
-dsh-text-to-speech = { path = "../dsh-text-to-speech", version = "0.1.0" }
 tempfile.workspace = true
 tokio-tungstenite.workspace = true

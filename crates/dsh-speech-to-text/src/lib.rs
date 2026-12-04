@@ -20,6 +20,7 @@ mod selection;
 mod server;
 mod transport;
 mod wave;
+mod worker;
 
 pub use client::{
     DEFAULT_INFERENCE_TIMEOUT, DEFAULT_MAX_RESPONSE_BYTES, InferenceError, InferenceSettings,
@@ -52,6 +53,7 @@ pub use server::{
 };
 pub use transport::{ReadinessError, read_ready, read_transcript};
 pub use wave::{WaveError, validate_wave};
+pub use worker::{WorkerCommand, WorkerProcess, WorkerStartError, start_worker};
 
 #[cfg(test)]
 mod tests;

@@ -1,0 +1,25 @@
+[package]
+name = "dsh-forge-github"
+description = "GitHub remote and pull-request URL parsing and formatting."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+base64 = "0.22"
+dsh-forge = { path = "../dsh-forge", version = "0.1.0" }
+dsh-subprocess = { path = "../dsh-subprocess", version = "0.1.0" }
+regex.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+url.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio.workspace = true

@@ -182,6 +182,13 @@ impl SessionSource for LiveSessions {
         Ok(self.existing(session_id)?.snapshot())
     }
 
+    fn flush(&self, session_id: &str) -> Result<(), SessionFailure> {
+        // The live log is already in memory, but an unknown Session still
+        // fails here exactly as the oracle's pre-read flush does.
+        self.existing(session_id)?;
+        Ok(())
+    }
+
     fn prompt(
         &self,
         request: &PromptRequest,

@@ -10,11 +10,12 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use dsh_read_aloud::{
-    FrameStream, ReadAloudError, ReadAloudService, ReadingTarget, ReplyProvider, SampleRequest,
-    SegmentRequest,
+    Config, FrameStream, ReadAloudError, ReadAloudService, ReadingTarget, RemoteError,
+    ReplyProvider, SampleRequest, SegmentRequest,
 };
 use dsh_read_aloud::{ReplyError, ReplyLog, StoredEvent, StoredReply, find_reply, reply_at};
 use dsh_session::SessionEvent;
+use dsh_text_to_speech::TextToSpeech;
 use futures::StreamExt;
 use serde_json::{Map, Value, json};
 use tokio::sync::mpsc;
@@ -191,6 +192,21 @@ impl ReadAloudApi {
         Self {
             service: Some(service),
         }
+    }
+
+    /// Compose the controller from the host's registry and Session source.
+    ///
+    /// # Errors
+    ///
+    /// The pacing configuration is out of range.
+    pub fn with_source(
+        speech: Arc<TextToSpeech>,
+        source: Arc<dyn SessionSource>,
+        config: Config,
+    ) -> Result<Self, RemoteError> {
+        let replies = Arc::new(SessionReplies::new(source));
+        let service = Arc::new(ReadAloudService::new(speech, replies, config)?);
+        Ok(Self::new(service))
     }
 
     /// Whether a controller is mounted.

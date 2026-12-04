@@ -886,3 +886,601 @@ process executor.
   interpret.
 - **Deferred.** The Feishu/WeCom locale dictionaries and skill providers are
   W9.3bp.
+
+## D-036 - Connector entries are packaged in the binary
+
+The oracle passes an absolute `SKILL.md` path to the skill registry. The Rust
+connectors embed the same entry text with `include_str!` and register it through
+`UpstreamRegistration::from_entry` / `register_upstream_entry`, because the
+packaged files are not extracted to disk on every run. The candidate and
+definition use the provider label (and, for WeCom, a synthetic
+`skills/wecom/SKILL.md` locator) with no filesystem path; the body is complete,
+and neither connector needs relative resources because the guides are either in
+the installed CLI or the downloaded pin directory.
+
+The Plugins-page locale dictionaries remain in the browser client bundles. The
+Rust connector crates expose copy keys through a `Text` callback, so duplicating
+the eight-language tables in the host would create a second, unused source of
+truth.
+
+## D-037 - Forge watch settlement starts with the brief branch
+
+`dsh-forge::watch` ports only the brief-level half of `settle` until the
+snapshot type and provider bridge exist. The timing, failure, announced-change,
+join, and refresh behavior is the same; a snapshot poll will add its update
+alongside the brief update without changing this state machine. Time is passed
+as epoch milliseconds rather than read from the clock, and arithmetic saturates
+instead of overflowing.
+
+## D-038 - Forge service starts with a minimal provider bridge
+
+The oracle's `ForgeProvider` names every snapshot, review, viewer, and action
+method. The port's trait currently carries only the methods the registry,
+description, URL mapping, readiness, and head lookup need. Adding a provider
+method later extends the trait without changing admission or dispatch rules.
+
+The registry is keyed by the `Forge` family enum, while hosts are compared
+case-insensitively as the oracle does. `ForgeRegistration` disposes on drop as
+well as on an explicit call, because Rust has no callable effect handle; a
+replacement keeps the same handle, and a later dispose removes whichever
+provider the family currently serves.
+
+## D-039 - Forge fetch parts return batch indices
+
+`parts_of` returns index lists into the caller's batch instead of owning watch
+handles, so the polling loop can read and settle its own watch state without
+cloning it into a helper. Host grouping preserves first appearance by scanning
+the accumulated host list (batches are small) rather than sorting, matching the
+oracle's `Map.groupBy` order. A provider with no bound yields one part; an empty
+batch yields no parts.
+
+## D-040 - Snapshot delivery uses a cadence subset
+
+`ChangeRequestSnapshot` currently carries only the fields cadence and the first
+delivery need. The oracle's snapshot also carries reviews, checks, merge rules,
+and issue links; those fields will be added with the provider methods that read
+them, and the wire type will grow without changing the settlement functions,
+which read only `brief()`. The reference field is serialized as `ref` to match
+the oracle's wire name while remaining a Rust keyword-safe identifier.
+
+## D-041 - Watch registry time is an argument
+
+`WatchRegistry` takes epoch milliseconds as an argument rather than reading the
+clock, so the polling loop owns time and the tests replay the oracle's fake
+timers. The registry also owns poll bookkeeping: `begin_poll` marks a watch in
+flight and clears its due time, and the `settle_*` methods clear it, apply the
+cadence, store the latest snapshot, and deliver updates. Listener panics are
+caught and ignored, standing in for the oracle's logged warning without a
+logger dependency.
+
+## D-042 - Polling is one pass, not a service loop
+
+`poll_once` performs the same selection and per-part reads as the oracle's
+`poll`/`fetch` but returns after the current due lanes settle; it does not own a
+timer, the in-flight lane set, or registration generations. A later service
+loop will call it on a schedule, track lanes, and discard results from a
+replaced registration. Time is supplied by a mutable clock closure so the
+selection time and each part's settle time are distinct when a caller needs
+them, while tests can hold time fixed.
+
+## D-043 - Provider changes wake watches through the due time
+
+The oracle sets every watch of a changed family due at `Date.now()`. The
+registry API has no clock in `register`/`replace`/`dispose`, so `wake_forge`
+sets the due time to 0, which every real epoch millisecond exceeds and which the
+polling pass treats as due now. This keeps mutation paths clock-free and
+deterministic. `pollDue` is one pass, not the oracle's per-lane concurrent
+fetch; the future run loop will add timer pacing and lane tracking on top of
+the same selected batches.
+
+## D-044 - The forge loop is one runner with generation checks
+
+The oracle runs one fetch task per lane and tracks in-flight lanes. The port's
+`run` is a single loop that performs one pass at a time; this keeps ordering and
+shutdown simple and cannot poll a lane twice concurrently. Provider changes are
+detected with a per-family generation counter: `poll_once` captures the
+generation before a part's read, abandons the part (clearing `reading` without
+settling) when it changed, and the registration wake leaves the watches due.
+The loop is woken by `Notify::notify_one`, whose stored permit closes the race
+between a change and the next sleep.
+
+## D-045 - Forge actions use a capability flag plus default refusals
+
+The oracle checks whether an optional provider method exists (`provider.rerunChecks?.bind`).
+Rust trait methods always exist, so `ForgeProvider::supports(ForgeAction)` names
+the optional capabilities, and the trait's default method returns the oracle's
+refusal when called without support. Required actions (`markReady`, `merge`)
+use defaults too, which keeps existing test providers compiling while a real
+provider overrides them. `ForgeService` refreshes a watched request after an
+action, even when the host returned a failure, matching `act`'s post-call
+refresh.
+
+## D-046 - Reviewer candidate listing keeps the coded failure
+
+The oracle returns either candidates or a `ForgeFailure` for
+`reviewerCandidates`, unlike the action methods that return `undefined` or an
+action failure. The port mirrors that with `ReviewerCandidates::{Listed,
+Failure}` and still throws `ForgeError` when no provider serves the family.
+Automatic merge is represented as one struct with optional method/head fields
+instead of a tagged union; the provider adapter that consumes it validates the
+enabled case.
+
+## D-047 - Forge reads return a coded value or failure
+
+Reads such as `fetchChecks` and `diff` return either a value or a `ForgeFailure`
+in the oracle, distinct from an action's `undefined`/failure and from a missing
+provider's throw. `ReadResult<T>` carries that shape, while a missing provider
+still returns `ForgeError`. `fetch_checks` uses the fetch deadline; `diff` has
+no deadline of its own and instead nudges a watched poll when the host reports
+the head as stale.
+
+## D-048 - Missing commit reads are not a failure
+
+The oracle returns `undefined` from `commits` when the provider has no commit
+reader, distinguishing that from a coded failure. The port's `reads_commits`
+capability flag makes `ForgeService::commits` return `Ok(None)`, while a
+provider that reads commits returns a `ReadResult` value or failure.
+
+## D-049 - Viewer reads share the coded-read result
+
+`ForgeService::list_for_viewer` and `count_for_viewer` return
+`ReadResult<T>`: a listed value or a `ForgeFailure` with `unsupported` for a
+provider that offers no viewer lists, an unlisted host, or an unoffered list.
+A missing family still returns `ForgeError`, matching the oracle's throw.
+`viewer_sources` sorts by family name for deterministic output; registration
+order is not observable to callers in the port.
+
+## D-050 - Viewed marks follow the read/action split
+
+`viewedFiles` returns a value, a coded failure, or nothing when the provider
+keeps no marks; the port uses `Option<ReadResult<ForgeViewedFiles>>`.
+`setViewed` is an action and returns `Option<ForgeActionFailure>`, refusing a
+provider without the capability before any call. The oracle announces a saved
+mark through `forge/review-changed`; the port records that as a later
+host-event unit because it has no event bus or announcement channel yet.
+
+## D-051 - Description reads keep label and image metadata
+
+`ChangeRequestDescription` preserves the oracle's label truncation flag, the
+private-to-loadable image address map with its expiry, and the creation time,
+because clients render those fields and the provider adapters will populate
+them from host-specific payloads. The service only checks the capability and
+forwards the coded result; it does not resolve images itself.
+
+## D-052 - Activity items flatten their kind
+
+The oracle's activity item is an intersection of shared `at`/`actor` fields with
+a discriminated union. The port models the shared fields on
+`ChangeRequestActivityItem` and flattens a `ChangeRequestActivityKind` enum
+tagged by `kind`, with kebab-case variants and camelCase fields, so the wire
+shape matches without duplicating `at`/`actor` in every variant.
+
+## D-053 - Review writes keep the flattened kind and a struct result
+
+`ForgeReviewWrite` carries `headSha` with a flattened, tagged
+`ForgeReviewWriteKind`, so the wire shape matches the oracle's intersection
+type. `ForgeReviewWriteResult` is a struct with `ok` plus optional code/message,
+serializing to `{ok:true}` or `{ok:false,code,message}`. The service refreshes a
+watch after a taken write or a non-unsupported failure, nudges instead on
+`stale`, and does not refresh an unsupported provider, matching `writeReview`.
+
+## D-054 - Comment and comparison follow action/read shapes
+
+`addComment` is an action: it refreshes a watched change request after the
+attempt and refuses a provider without the capability with the oracle's text.
+`compare` and `mergeBase` are reads and return `ReadResult<String>`; a provider
+that reads no commits gets the oracle's `unavailable` refusal for comparison,
+and a provider without merge-base support gets its `unsupported` refusal.
+
+## D-055 - Review submission refreshes unconditionally
+
+The oracle calls `refresh(ref)` after every `submitReview`, whether the host
+took the publication or returned a failure, and only announces a taken one.
+The port does the same refresh and defers the announcement with the other
+forge events. `ForgeReviewResult` serializes `{ok,url}` on success and
+`{ok:false,code,message}` on failure via skipped optional fields.
+
+## D-056 - Forge events are a local synchronous channel
+
+The oracle announces through the Cordis event bus (`ctx.parallel`). The port
+owns a small synchronous `ForgeEvents` channel on the service: listeners receive
+the typed event, a panic is caught and ignored like the oracle's logged warning,
+and the unsubscribe handle removes the listener. Provider adapters and the web
+client can bridge this channel to the host's event transport without the forge
+crate depending on a specific bus.
+
+## D-057 - GitHub URL parsing is its own crate
+
+The GitHub adapter's request-building and parsing layer lives in
+`dsh-forge-github`, separate from the provider-neutral `dsh-forge` service, so
+the service does not depend on GitHub URL rules and other hosts can supply
+their own. Rust's regex crate has no negative lookahead, so the scp-like match
+is accepted and then rejected when the path begins with `//`, which reproduces
+the oracle's `(?!\/\/)` rule.
+
+## D-058 - The gh runner owns the child lifetime
+
+`run_gh` spawns the child with `kill_on_drop` inside a tracked task and races
+that task against the deadline and caller cancellation; aborting the task drops
+the child and kills it. Output is read concurrently from both pipes with a
+shared per-stream bound, and a stream that exceeds the bound fails the whole
+invocation. The parent environment comes from `dsh-subprocess`'s scrub so the
+same sensitive-name rules apply as elsewhere in the port.
+
+## D-059 - GitHub config validates without a schema crate
+
+The oracle validates through `schemastery`. The port's `GitHubConfig::validate`
+applies the same bounds and messages directly, including JavaScript's
+safe-integer ceiling and the `host[:port]` grammar, so a future settings layer
+can construct the plain struct without depending on a schema library.
+
+## D-060 - GitHub command selection accepts parsed arguments
+
+The oracle rule participates in `forge-session`'s shell compiler. That compiler
+is not ported yet, so `commands.rs` exposes the selection functions over
+already parsed operands and option values plus the caller's environment. This
+keeps the GitHub-specific rules testable now and lets the future compiler pass
+its output directly. Empty `GH_HOST` is treated as an invalid host, matching the
+oracle's `HOST` test.
+
+## D-061 - Comparison retries only on the unknown-flag failure
+
+`read_comparison` reproduces the oracle's narrow retry: the option-less read
+happens only when the first failure message starts with
+`unknown flag: --allow-escape-sequences`, so a real GitHub refusal is not sent
+twice. The reader is a trait so the provider can inject its output-limited `gh`
+call and tests can inspect the exact argument vectors.
+
+## D-062 - Commit listing parses JSON without a schema crate
+
+The oracle validates pages with Zod. The port's `page_of` walks the
+`serde_json::Value` directly and returns `None` for any missing or wrongly typed
+field, distinguishing only the documented `repository`/`pullRequest` null cases
+as "not found". The pagination state machine, head/count pinning, and cursor
+reuse match the oracle.
+
+## D-063 - Viewed reads share the GraphQL reader and page rules
+
+`read_viewed` reads through `commits::GraphqlReader`, parses the JSON directly
+instead of with Zod, and keeps the oracle's page/limit/head/cursor rules. The
+files are a `BTreeMap<String, ForgeViewedState>`; unlike a JavaScript object it
+has no prototype chain, so paths such as `__proto__` need no special handling.
+The mark/unmark mutation documents are ported now even though the write path
+waits for the pull-request node lookup.
+
+## D-064 - Mutations are classified exactly as the oracle does
+
+`send_mutation` treats a non-null payload as applied even beside field errors;
+otherwise all GraphQL errors must carry a refusal type for `failed`, and any
+other error type or unconfirmed exit is `unknown`. A nonzero exit is `failed`
+only when its stderr carries the HTTP refusal-status pattern, and an
+unavailable `gh` is `failed` because nothing ran. The mutation is never
+retried. `write_viewed` reads the pull-request node and head first, so a moved
+head is refused before the mutation is sent.
+
+## D-065 - Review writes never retry
+
+`submit_github_review` sends the mutation once. A failure before the write is
+`failed`; after the write it is `unknown` unless GitHub reports a known HTTP
+refusal. The receipt must be an https URL on the repository host, otherwise the
+outcome is `unknown`. Cancellation follows the oracle: before the write it
+propagates as an error, during it the result is `unknown`.
+
+## D-066 - Review thread writes follow the oracle's pending-review rules
+
+A reply with `pending: false` fails while the user has a pending review because
+GitHub would attach it there. A pending reply starts an empty review first and
+keeps it if the reply then fails, matching the oracle. Submit and discard act
+only on the pending review id the check reported. The check's target lookup
+must name the same pull request; otherwise the write fails before any mutation.
+
+## D-067 - Description expiry is formatted without a date crate
+
+The oracle uses `new Date(seconds * 1000).toISOString()`. The port converts
+epoch seconds with the civil-from-days algorithm and formats the UTC
+`YYYY-MM-DDTHH:MM:SS.000Z` string directly, so the crate does not add a
+date-time dependency. JWT payloads decode with base64url without padding; a
+token that is not JSON or carries no numeric `exp` yields no expiry while its
+image mapping remains.
+
+## D-068 - Activity mapping follows GitHub's timeline union
+
+The port parses the timeline entries directly from JSON. An unknown or
+malformed entry fails the whole read as `unexpected`, as the oracle's
+discriminated-union schema does, while a known pending review maps to no item.
+Issue comments take their author from `author`, commits from
+`commit.author.user`, and the remaining events from `actor`.
+
+## D-069 - Viewer rows map from the search fields directly
+
+The port parses each search row from JSON and skips a row that is not a
+`PullRequest` or whose owner/name cannot be addressed, matching the oracle's
+`safeParse` loop. `ChecksRollup::None` now represents GitHub's missing rollup;
+the app treats it like any other non-pending state for cadence.
+
+## D-070 - Overview operations use the shared node and writer seams
+
+Review requests, branch updates, and auto-merge read the pull-request node and
+head before writing, so a moved head refuses before any mutation. The enable
+path re-reads the head after a `failed` answer because GitHub's refusal carries
+no moved-head status; only a `stale` re-read replaces the failure. Reviewer
+candidates list suggestions only for an empty query and otherwise search
+assignable accounts, matching the oracle.
+
+## D-071 - Head lookup failures are errors, commit reads are optional
+
+`mapHeadResponse` throws in the oracle, so the port returns `HeadLookupError`
+for a malformed response or an invisible repository. The head/base commit read
+returns `Option`, matching `mapPullRequestCommitsResponse`, because the caller
+treats a missing pair as "no comparison available" rather than an error.
+
+## D-072 - Review thread reads stop at the byte bound
+
+The port measures each page as the UTF-8 length of its reserialized JSON, the
+same accounting as `Buffer.byteLength(JSON.stringify(body))`. A comment page or
+following thread page that would pass `maxOutputBytes` returns the threads read
+so far as truncated; the first page is not byte-checked separately because the
+oracle's reader already bounds it upstream. Current placement uses the root
+comment's commit, while `original` uses the root's original commit.
+
+## D-073 - Brief mapping keeps the cadence subset
+
+`ChangeRequestBrief` is the port's cadence fact set. `map_brief_response`
+validates the oracle brief fields (URL, title, state, draft, mergeability,
+review decision) and keeps the three cadence facts; the richer URL/title/draft
+facts are not yet carried because no ported consumer reads them. Snapshot
+selection is generated for all future snapshot fields even before the full
+snapshot mapper exists.
+
+## D-074 - Snapshot checks use a first-page merge helper
+
+The check types and snapshot fields are now present. `map_check_page_response`
+merges one continuation page by identity and keeps first-appearance order; the
+future snapshot mapper will seed that merge with the first rollup page. The
+snapshot's summary fallback (any incomplete list uses GitHub's rollup) is not
+yet wired because the full snapshot mapper is still pending.
+
+## D-075 - Snapshot mapping reads the first page
+
+The snapshot mapper currently publishes the first page of review threads and
+checks and reports their continuation flags; the asynchronous continuation
+reader (`SnapshotPages`) is the next unit. Reviewers merge requested accounts
+with latest/opinionated reviews as the oracle does, and merge methods put the
+viewer's default first. An unknown auto-merge method omits the auto-merge
+object rather than inventing a method.
+
+## D-076 - Check continuation merges by name in the port
+
+GitHub's snapshot merge keys runs by workflow identity; the continuation helper
+has already lost those internal keys, so it merges a later check by name in
+first-appearance order. The first-page mapper still dedupes by the full run
+identity, so repeated polls stay stable; a future refactor can carry the keys
+through continuation. A page without a next cursor while still truncated fails
+the target.
+
+## D-077 - Thread continuation counts rather than materializes
+
+The snapshot mapper only needs the unresolved count and truncation state from
+later thread pages, so `ThreadPages` returns counts instead of full thread
+nodes. This keeps the continuation helper small and avoids re-running the full
+thread mapping, at the cost of not carrying later threads into a snapshot (the
+snapshot type does not expose them). The provider glue can chain the check and
+thread continuation helpers or merge their page reads.
+
+## D-078 - Provider glue shares one GraphQL transport
+
+`GitHubGraphql` implements both the reader and writer seams over the same
+`GhRunner`, so provider reads and mutations use one output/error classifier.
+`GitHubProvider` currently overrides the methods needed by the ported service
+surface; the remaining review/viewer/overview/description/activity/viewed
+methods keep their trait defaults until their service dispatch is wired. Diff
+reads the base commit when the caller has no latest snapshot base.
+
+## D-079 - Provider overrides reuse the ported units
+
+Each provider override is a thin admission/transport layer over an already
+tested unit (`submit_github_review`, `write_github_review`, `read_viewed`,
+`read_viewer_list`, `request_github_reviews`, `read_comparison`, and so on).
+The shared `act` helper maps a `gh` refusal to the oracle's action codes; a
+successful add-comment must show a saved comment id or the outcome is
+`unknown`. Snapshot continuation is not yet chained into `fetch`, so the
+provider currently publishes the first thread/check page with its truncation
+flags.
+
+## D-080 - Fetch completes both snapshot continuations
+
+`map_snapshot_response_with_pages` applies thread continuation first, then
+check continuation to the same result map, so a single provider fetch publishes
+complete unresolved/check counts and truncation flags. `ProviderPages` maps the
+GraphQL thread page into the count-only `ThreadCountPage` and the check page
+through the existing check mapper.
+
+## D-081 - Provider batches preserve reference order
+
+`batches` groups by host first appearance and chunks each host group, matching
+the oracle's status-query grouping without a map's hash order. All queries are
+built before the first request, so an invalid address fails the call before any
+network use, as the oracle does. A refused batch is published as a coded failure
+for each of its references only.
+
+## D-082 - GitLab URL rules are a separate crate
+
+`dsh-forge-gitlab` mirrors the GitHub adapter's separation: URL/validation and
+configuration live apart from the provider-neutral service. The crate currently
+reuses the `dsh-forge` reference types with `Forge::GitLab`; the GitLab CLI and
+API adapters will build on this layer.
+
+## D-083 - The GitLab runner keeps final newlines
+
+Unlike the GitHub runner, `run_glab` keeps the final newline because a raw-file
+read prints content. Its environment additionally removes the names that
+redirect `glab` to another host, repository, remote, or credentials, and it runs
+in the OS temporary directory so no checkout's remotes choose a host.
+
+## D-084 - GitLab API transport is one-shot for writes
+
+`GitLabApi::write` sends a write once. A 401 or credentials diagnostic is
+`unauthenticated`, another 4xx is `failed`, and a 5xx, missing status, timeout,
+or output-limit run is `unknown` because GitLab may have applied it. A mutation
+is `failed` when its payload or GraphQL errors list messages, and `unknown` when
+the answer confirms nothing.
+
+## D-085 - GitLab commits read the pages holding the oldest entries
+
+GitLab lists merge-request commits newest first with an `X-Total` count, so the
+port starts at the page holding position `total - limit` and reverses the
+selected entries. A missing `X-Total` falls back to the first page length, and
+an empty listing is `unavailable` rather than an empty list.
+
+## D-086 - GitLab descriptions rewrite uploads in place
+
+GitLab writes uploads in Markdown as `/uploads/<uuid>/<file>`; the port rewrites
+the link target or HTML `src` to `https://<host>/-/project/<project number>/…`
+using the numeric tail of the project's global id. The description body is
+otherwise returned as stored, and `images` stays empty because GitLab's
+addresses need no session token.
+
+## D-087 - GitLab position parsing validates hunk counts
+
+The port parses hunks itself and rejects a hunk whose `+`/`-`/context lines do
+not match its declared counts, which is what the oracle's `parsePatch` throws
+on. A `-0,0`/`+0,0` empty side is normalized to start at line 1 so the line
+code matches GitLab's zero-based empty side.
+
+## D-088 - GitLab closing issues come from their page URLs
+
+`closing_issues_of` parses each REST issue's `web_url` with the shared issue-URL
+parser, so the repository identity (including nested groups and other hosts)
+comes from the page rather than the merge request. Entries whose URL is not an
+issue/work-item page are dropped, and the limit applies after that filtering.
+
+## D-089 - GitLab review requests append and re-request
+
+`request_gitlab_reviews` reads the current reviewers and `allowsMultipleReviewers`
+first, refuses a team reviewer and a second reviewer when GitLab permits only
+one, appends new usernames with `APPEND`, and asks existing reviewers again with
+`mergeRequestReviewerRereview`. A branch update accepts only `rebase`, and
+automatic merge maps GitLab's `merge-head is not at the anticipated SHA` to
+`stale`.
+
+## D-090 - GitLab viewer lists skip unusable rows without changing totals
+
+A row whose project path GitLab cannot address or whose merge request has no
+head commit is left out of `items` but remains counted in `total`, matching the
+oracle. A response that does not parse as the list shape fails the whole read as
+`unavailable`; an answer without `currentUser` is `unauthenticated`.
+
+## D-091 - GitLab command selection takes parsed arguments
+
+As with GitHub, the forge-session shell compiler is not ported, so
+`commands.rs` exposes selection over parsed operands and option values. A
+repository value that is not a full project URL falls back to the `glab mr
+view` lookup, matching the compiler's binding; compiler-only rejections (such
+as a full issue URL where a project belongs) are out of this layer's scope.
+
+## D-092 - GitLab collapsed files are not text-diffed yet
+
+The oracle compares a collapsed or too-large file's text at both commits to
+build its diff. This port returns `unknown`-free `unavailable` with
+`GitLab omitted the diff for <path>` instead, because generating the unified
+diff needs a text-diff dependency. Every other version/compare behavior,
+including path ordering and headers, is ported.
+
+## D-093 - GitLab activity parses its own ISO times
+
+Activity ordering needs comparable times across `Z` and offset forms, so the
+port parses ISO 8601 with the civil-day arithmetic instead of relying on string
+order or a date-time crate. A time without an offset is treated as UTC, and a
+`Z`/offset suffix adjusts to UTC.
+
+## D-094 - GitLab checks carry the pipeline rerun id
+
+The oracle's check carries a provider check id (`gid://gitlab/Ci::Pipeline/<n>`)
+for a rerun. This port's `ChangeRequestCheck` rerun is a database id, so
+`pipeline_id` extracts the numeric id from that global id and `check_of` stores
+it. A malformed or out-of-range global id yields no rerun.
+
+## D-095 - GitLab status query is data-shape only
+
+`status_query` produces the same aliased document as the oracle, but the
+snapshot mapper that consumes its answer is not ported yet. `needs_merge_check`
+reads `mergeStatusEnum` from a raw node, so a caller can decide to recheck
+conflicts before the mapper lands.
+
+## D-096 - GitLab snapshots keep the oracle's merge facts
+
+`snapshot_of` maps the GitLab-specific merge status, fast-forward setting,
+squash flags, auto-merge strategies and permissions into the shared snapshot
+shape. Auto-merge is represented only while enabled because
+`ChangeRequestAutoMerge` does not carry the oracle's `canEnable`/`canDisable`
+flags; those remain a host/UI concern. `dsh-forge` snapshots gained
+`reviewDecision` for both providers.
+
+## D-097 - GitLab provider starts with the read/action surface
+
+`GitLabProvider` wires the ported modules into `ForgeProvider`. Snapshot fetch
+uses the first jobs page and marks it truncated rather than reading later pages,
+and a too-large multi-status answer fails its references instead of being split.
+Review submission/thread writes keep the trait defaults until `writes.ts` and
+`review.ts` are ported.
+
+## D-098 - Check reads complete jobs, polls do not
+
+`fetch` (the poll path) uses `POLL_JOBS` and the first jobs page, while
+`fetch_checks` uses `JOB_PAGE` and walks every later page under the same head and
+byte bound. This matches the oracle's `allJobs` split and keeps a poll cheap.
+
+## D-099 - GitLab review ids are validated strings
+
+The shared forge contract uses string ids. `note_of` accepts a positive
+published or `draft-` comment id up to 18 digits, and `discussion_of` accepts
+only a 40-hex discussion id, so a draft thread id or an id the provider never
+issued cannot be written to.
+
+## D-100 - GitLab review writes keep the oracle's rollback rules
+
+A refused review writes draft notes first, so a later refusal rolls back only
+the drafts this attempt created; an approval is not rolled back and a retry does
+not repeat it. A refused publication re-reads the drafts: if all remain it rolls
+them back, and if one is gone it reports `unknown` because comments may be
+public. Positions come from the ported `text_position` over the version's file
+map supplied by the `VersionFiles` seam.
+
+## D-101 - GitLab review reads work without version files
+
+`GitLabProvider::read_review` supplies a `VersionFilePatch` that returns no
+patch, so an outdated thread's hunk is `null`; `write_review`/`submit_review`
+supply no version file map, so a write that needs a text position is refused.
+The discussion/thread mapping, permissions, drafts, approvals, and current
+positions are complete. A later diff-version file reader fills both seams.
+
+## D-102 - GitLab version files use GitLab's own diffs
+
+`version_files` keeps GitLab's per-file `diff` as-is and indexes each file by
+both old and new path. A collapsed or too-large file therefore has an empty
+diff and cannot be positioned; the oracle would compare its texts, which remains
+the documented gap. The provider's review read/write hooks share this reader.
+
+## D-103 - GitLab fallback patches use similar
+
+The oracle's `textPatch` uses the JavaScript `diff` package. The port uses
+`similar::TextDiff::unified_diff` with a three-line context and the same
+`---`/`+++` names. Version and comparison patches fall back to text comparison
+for a collapsed/too-large file, and the `VersionFiles` map used by comment
+positions uses the same fallback, so a position inside a collapsed file is
+placed from its text comparison.
+
+## D-104 - GitLab reruns read checks through the provider
+
+The port's `rerun_gitlab_checks` takes the head and check list instead of a read
+callback; `GitLabProvider` calls `fetch_checks` first and maps a read failure to
+the corresponding action code. Each failed pipeline is retried with one REST
+`POST …/pipelines/<id>/retry`; a pipeline with any pending job is skipped, and
+the first refusal returns immediately.
+
+## D-105 - GitLab too-large status answers are halved iteratively
+
+The recursive async split is implemented as an explicit pending stack in
+`fetch`: a chunk whose every result is `too-large` is split into two and pushed
+back, so no async recursion is required. The order of insertion is not
+observable to the service, which keys results by change request.

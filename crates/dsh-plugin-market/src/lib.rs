@@ -39,7 +39,7 @@ pub use source::{
     MarketIndexSource, MarketRemoteError, index_sources, normalize_index_list, normalize_index_url,
 };
 pub use tool::{
-    DEFAULT_LIMIT, MAX_TEXT, MarketToolAction, MarketToolArgs, MarketToolError,
+    DEFAULT_LIMIT, MAX_TEXT, MarketTool, MarketToolAction, MarketToolArgs, MarketToolError,
     PLUGIN_MARKET_ERROR_CODES, english, execute, iso_timestamp,
 };
 

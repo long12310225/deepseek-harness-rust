@@ -9,6 +9,9 @@ authors.workspace = true
 repository.workspace = true
 
 [dependencies]
+dsh-skill = { path = "../dsh-skill", version = "0.1.0" }
+dsh-upstream-skills = { path = "../dsh-upstream-skills", version = "0.1.0" }
+reqwest.workspace = true
 serde.workspace = true
 thiserror.workspace = true
 tokio-util.workspace = true
