@@ -2004,3 +2004,1009 @@ Still unwired, with the reason:
   fmt and clippy are green.
 - Remaining connector-host work: the real Feishu/WeCom locale dictionaries and
   skill providers (W9.3bp), then forge.
+
+## Round update (W9.3bp - connector skill providers)
+
+- `dsh-connector-feishu::skills` ports the packaged `feishu` entry provider:
+  the embedded `skills/feishu/SKILL.md` is parsed once, listed only while the
+  caller's CLI-installed predicate is true, invalidated by `relist` after an
+  install attempt, and withdrawn by `dispose`. Both invocation surfaces are
+  enabled and the bundled rank is 600.
+- `dsh-connector-wecom::skills` pins `WecomTeam/wecom-cli` at
+  `4c74ff28838d8fba267eaab5179d9d56f9ca61ae` with the oracle's byte count and
+  SHA-256, embeds the entry, and registers the whole set through the upstream
+  skill-provider adapter, which starts the guide download unless the pin is in
+  place.
+- `dsh-upstream-skills` gained `parse_entry` (text instead of a file),
+  `UpstreamRegistration::from_entry`, `provider_name`, and
+  `register_upstream_entry` with an `UpstreamEntryRequest`, so a provider can
+  ship its entry inside the binary.
+- The Plugins-page locale tables stay browser-owned in the connector client
+  bundles (their own source comments say the browser resolves the active
+  language), so no Rust copy table is added.
+- 3 new tests cover the Feishu installed/uninstalled transition, relist,
+  definition, and disposal; the WeCom pin constants, embedded entry, installed
+  listing/definition, and disposal. Affected crates pass tests, fmt, and clippy.
+- Remaining connector/forge work is now the forge subsystem.
+
+## Round update (W9.3bq - forge brief watch settlement)
+
+- `crates/dsh-forge::watch` ports the brief branch of `ForgeService.settle`.
+  `settle_brief` resets the failure count, applies the cadence (merged stops,
+  closed idles, pending checks use the active interval, the first unknown
+  mergeability gets one active poll), holds an announced change at the active
+  interval until checks settle or its deadline passes, records the join
+  midpoint, and lets a refresh requested after the fetch override the due time
+  without a join point. `settle_failure` increments the backoff count, clears
+  the join point, and reports the failure. `WatchState::new` seeds timing and
+  the known mergeability.
+- 5 new tests (9 in the crate) cover active/idle/closed/merged settlement, the
+  unknown-mergeability pair, the announced-change hold and terminal clear,
+  failure backoff and reset, and refresh overrides. fmt and clippy are green.
+- The provider bridge, batched polling loop, snapshot updates, listener
+  delivery, and the client UI remain.
+
+## Round update (W9.3br - forge provider registry)
+
+- `crates/dsh-forge::service` ports the provider-admission and dispatch half of
+  `ForgeService`: `ForgeConfig` validates the four timer bounds and the backoff
+  cap; `ForgeProvider` exposes the family, hosts, label, change-request noun,
+  optional batch bounds, remote/URL mappings, canonical URL, readiness, and
+  head lookup; registration refuses a duplicate family, a non-positive batch
+  size, or a host another family already serves, comparing hosts without case.
+  A handle can replace the provider in one step, refuses replacement after
+  withdrawal or across families, and removes the provider on dispose/drop.
+- `ForgeService` exposes `describe`, `repository_from_remote`,
+  `change_request_from_url`, `change_request_url`, `readiness`, and
+  `find_by_head`; the missing-provider text is
+  `forge: no provider is registered for "<forge>"`.
+- 5 new tests (14 in the crate) cover config bounds, duplicate/host/batch
+  refusals, description and URL mapping, replace/withdraw behavior, and
+  readiness/head dispatch with a fake provider. fmt and clippy are green.
+- Batched polling, snapshot updates, listener delivery, the remaining provider
+  methods, and the client UI remain.
+
+## Round update (W9.3bs - forge fetch lanes and batching)
+
+- `crates/dsh-forge::fetch` ports `levelOf`, `laneOf`, `partsOf`, and `waitOf`:
+  a watch reads the snapshot while a snapshot listener remains and the brief
+  otherwise; lanes are `snapshot:<forge>` / `brief:<forge>`; the next due time
+  and join midpoint come from the settled time and chosen delay; and
+  `parts_of` groups a batch by host without case in first-appearance order,
+  then chunks each group by the provider's bound. A brief fetch uses
+  `briefBatchSize` only through a provider that declares brief reads, otherwise
+  the snapshot bound, and no bound reads the whole batch.
+- `ForgeProvider` gained `fetches_briefs` (default false).
+- 3 new tests (17 in the crate) cover the oracle's `parts.spec.ts` order,
+  size, empty-batch, and whole-batch cases, the brief-bound selection rules,
+  level/lane names, and wait/join timing. fmt and clippy are green.
+- The in-flight batched polling loop, snapshot updates, deadline handling, and
+  listener delivery remain.
+
+## Round update (W9.3bt - forge snapshot model and deliveries)
+
+- `crates/dsh-forge::types` adds the snapshot subset cadence and the first
+  update need: reference, URL, title, state, draft, author, head/base branches
+  and head SHA, additions/deletions, mergeability, checks rollup, unresolved
+  threads, and update time, with `brief()`. Review, check, merge-rule, and issue
+  collections remain for the provider methods that read them.
+- `watch::settle_snapshot` runs the same status timing and returns both the
+  snapshot-level `ChangeRequestUpdate` and the brief update; `settle_failure_at`
+  delivers a snapshot-level failure to both watcher kinds and a brief-level
+  failure only to brief watchers. `settle_brief`/`settle_failure` now share the
+  same internal status/failure paths.
+- 2 new tests (19 in the crate) cover both deliveries from a snapshot, the
+  brief projection, and the two failure levels with backoff. fmt and clippy are
+  green.
+- The in-flight batched polling loop, per-call deadlines, listener delivery, the
+  remaining provider methods, and the client UI remain.
+
+## Round update (W9.3bu - forge watch registry)
+
+- `crates/dsh-forge::registry` ports the watch lifecycle of `ForgeService`:
+  snapshot and brief listeners keyed by the canonical change-request key, the
+  first snapshot watcher polling at once, later watchers polling at once only
+  when `maxAgeMs` makes the latest result stale and no snapshot poll is in
+  flight, known-state brief timing, refresh with the max-age guards,
+  `expectChange` holding the active interval for `idleIntervalMs`, the first
+  `stale` read at a head nudging a poll, the latest snapshot, due/join/level
+  queries, begin/settle poll bookkeeping, delivery of both update kinds,
+  containment of panicking listeners, and removal of a watch when its last
+  listener unsubscribes.
+- 5 new tests (24 in the crate) cover first/later watcher timing, age-based
+  nudges, watch closure, known-state brief timing, refresh/expect/stale rules,
+  both failure levels, and panic containment. fmt and clippy are green.
+- The in-flight batched polling loop, per-call deadlines, the remaining
+  provider methods, and the client UI remain.
+
+## Round update (W9.3bv - forge batched polling pass)
+
+- `crates/dsh-forge::poll::poll_once` ports `ForgeService.poll` + `fetch`: it
+  selects due lanes, splits each by host and provider bound, starts one claim
+  per part, reads the provider once per part with its own `fetchTimeoutMs`
+  deadline, settles that part before the next call, maps a missing result to
+  `provider returned no result for <key>`, a missing provider to the oracle's
+  text, a rejection/timeout to `unavailable`, and a cancelled operation to
+  `cancelled`. Brief lanes read through `fetchBriefs` when supported.
+- `ForgeProvider` gained `fetch` and a default-refusing `fetch_briefs`.
+  `WatchRegistry` gained `due_batches`, and its settle methods now capture a
+  refresh that landed while the poll was in flight.
+- 4 new tests (28 in the crate) replay the oracle's host-part order, timeout
+  isolation per part, brief batching, missing-provider failure, and
+  cancellation. fmt and clippy are green.
+- A timer-driven service loop, in-flight lane tracking, registration
+  replacement/discard, the remaining provider methods, and the client UI remain.
+
+## Round update (W9.3bw - forge service watch facade)
+
+- `ForgeService` now owns a `WatchRegistry` built from the resolved intervals.
+  It delegates `watch`, `watchBrief`, `refresh`, `expectChange`, `staleRead`,
+  and `latest`, exposes `nextDue` for a future timer, snapshots the current
+  providers, and runs one polling pass with `pollDue`. Registration,
+  replacement, and withdrawal wake every watch of the family by making it due
+  now, so an unregistered family settles into the oracle's
+  `no provider is registered for "<forge>"` failure.
+- 2 new tests (30 in the crate) cover registering after a watch and polling to
+  a snapshot, the next idle due time, replacement waking the watch, and
+  withdrawal producing the missing-provider failure. fmt and clippy are green.
+- The timer-driven run loop, in-flight lane tracking, discarding results from a
+  replaced registration, the remaining provider methods, and the client UI
+  remain.
+
+## Round update (W9.3bx - forge timed run loop)
+
+- `ForgeService::run` ports the timer-driven loop: it sleeps until the next due
+  watch or a `Notify` from a watch/refresh/expect/stale/provider change, then
+  performs one polling pass and repeats until cancellation. Watch entry points
+  and provider mutations notify the loop; `next_due` supplies the sleep bound.
+- Polling now takes a per-family generation closure. A provider registration,
+  replacement, or withdrawal bumps that family's generation and wakes its
+  watches; a call whose generation changed while it was in flight abandons its
+  watches without settling, so the woken watch polls against the new provider.
+  Polling time is an epoch-millisecond value, which also makes the run future
+  `Send`.
+- One new test (31 in the crate) drives the real timer: a registered provider,
+  a watch, a received snapshot, the recorded provider call, and cancellation
+  stopping the loop. fmt and clippy are green.
+- Remaining: direct tests for discarded replaced-registration results, the
+  provider action/read methods, and the client UI.
+
+## Round update (W9.3bx follow-up - replaced-call discard test)
+
+- Added a direct test for the generation guard: a stalled first provider is
+  replaced while its part is in flight; the polling pass settles nothing, the
+  watcher receives nothing, and the replace-woken watch's next pass reads the
+  replacement and delivers its snapshot. The stub provider reaches 32 crate
+  tests; fmt and clippy remain green.
+
+## Round update (W9.3by - forge action dispatch)
+
+- Added the action wire types (`MergeMethod`, `BranchUpdateMethod`,
+  `MergeRequest`, `ForgeRerunRequest`, `ActionFailureCode`,
+  `ForgeActionFailure`) and a `ForgeAction` capability enum. `ForgeProvider`
+  gained `markReady`, `merge`, and `rerunChecks` bridge methods with defaults
+  that fail like a provider without the capability, plus `supports`; `ForgeService`
+  dispatches them, maps provider failures to `ForgeError`, refreshes a watched
+  change request after every attempted action, and returns
+  `This provider reruns no checks` for a missing rerun capability.
+- One new test (33 in the crate) covers a returned mark-ready failure, a
+  successful merge, a supported rerun, an unsupported rerun, and the refreshed
+  watch. fmt and clippy are green.
+- Request reviews, branch update, automatic merge, the review/commit/viewer
+  reads, provider adapters, and the client UI remain.
+
+## Round update (W9.3bz - forge review, branch, and auto-merge actions)
+
+- Added `BranchUpdateRequest`, `AutoMergeRequest`, `ReviewerKind`/`ReviewerRef`/
+  `ForgeReviewersRequest`/`ForgeReviewerCandidate`, and `ReviewerCandidates`
+  (listed accounts or a coded failure). `ForgeProvider` gained request-reviews,
+  candidate-listing, branch-update, and automatic-merge bridges with default
+  refusals; `ForgeService` dispatches them behind the `ForgeAction` capability
+  flags, refreshes a watched request after each attempted action, returns the
+  oracle's `This provider requests no reviews` / `updates no branches` /
+  `sets no automatic merge`, and reports an unsupported candidate listing as a
+  `ReviewerCandidates::Failure` with code `unsupported`.
+- 2 new tests (35 in the crate) cover the supported path (including the query
+  reaching the candidate read) and every unsupported refusal. fmt and clippy are
+  green.
+- Review/commit/viewer reads, the provider adapters, and the client UI remain.
+
+## Round update (W9.3ca - forge check and diff reads)
+
+- Added `ReadResult<T>` (value or coded failure), the snapshot's optional
+  `baseSha`, and provider `fetchChecks`/`diff`/`fileUrl` bridges with default
+  unsupported refusals. `ForgeService::fetch_checks` applies the fetch deadline
+  and reports `FORGE_FETCH_TIMEOUT after Nms`; `diff` passes the latest
+  status's base commit only when it names the requested head, returns a coded
+  failure, and nudges the first `stale` read through the watch registry;
+  `file_url` delegates to the provider.
+- 2 new tests (37 in the crate) cover a completed check read, the base commit
+  reaching the diff, the file URL, a timed-out check read, and the stale-read
+  nudge. fmt and clippy are green.
+- Review/commit/viewer reads, the provider adapters, and the client UI remain.
+
+## Round update (W9.3cb - forge commit reads)
+
+- Added `ForgeCommit`/`ForgeCommitList` and provider `readsCommits`/`commits`
+  bridges. `ForgeService::commits` returns `None` when the provider does not
+  read commits and otherwise wraps the list or coded failure in `ReadResult`.
+- One new test (38 in the crate) covers the supported list and the absent read.
+  fmt and clippy are green.
+- Review/viewer/activity reads, the provider adapters, and the client UI remain.
+
+## Round update (W9.3cc - forge viewer lists)
+
+- Added viewer filters, capability/source, query, list, and change-request
+  summary types (author, review decision, viewer review/request), plus provider
+  `viewer`/`list_for_viewer`/`count_for_viewer` bridges. `ForgeService`
+  exposes `viewer_sources` for providers that declare viewer reads and
+  dispatches list/count reads, returning the oracle's coded refusals for a
+  missing provider capability, an unlisted host, or an unoffered list.
+- 2 new tests (40 in the crate) cover the source, a listed summary with review
+  state, counts, and the unsupported host/list/provider texts. fmt and clippy
+  are green.
+- Description/activity/review-thread reads, viewed marks, the provider
+  adapters, and the client UI remain.
+
+## Round update (W9.3cd - forge viewed marks)
+
+- Added `ForgeViewedState`/`ForgeViewedFiles`/`ForgeViewedRequest` and provider
+  `keepsViewedMarks`/`viewedFiles`/`setViewed` bridges. `ForgeService::viewed_files`
+  returns `None` when the provider keeps no marks, otherwise the coded read, and
+  nudges a watched poll on `stale`. `set_viewed` refuses a provider without the
+  capability with the oracle's message, forwards the request, and nudges on
+  `stale`. The `forge/review-changed` announcement is not yet carried because
+  this host has no event bus for it.
+- 2 new tests (42 in the crate) cover the read, the successful set, the stale
+  nudge, and the missing-capability refusals. fmt and clippy are green.
+- Description/activity/review-thread reads, the review-changed announcement,
+  the provider adapters, and the client UI remain.
+
+## Round update (W9.3ce - forge description reads)
+
+- Added `ChangeRequestLabel` and `ChangeRequestDescription` (body, labels,
+  truncation, image rewrites/expiry, creation time) and provider
+  `readsDescription`/`readDescription` bridges. `ForgeService::read_description`
+  returns the value or the oracle's `This provider does not read descriptions`
+  refusal.
+- One new test (43 in the crate) covers the description payload and the
+  unsupported provider. fmt and clippy are green.
+- Activity/review-thread reads, the review-changed announcement, the provider
+  adapters, and the client UI remain.
+
+## Round update (W9.3cf - forge activity reads)
+
+- Added the flattened activity union (`ChangeRequestActivityKind`) covering
+  comments, reviews, commits, state changes, automatic-merge changes, review
+  requests, renames, and host-worded records, plus the actor/timestamp wrapper
+  and `ChangeRequestActivity`. Provider `readsActivity`/`readActivity`
+  bridges and `ForgeService::read_activity` return the value or the oracle's
+  unsupported refusal.
+- One new test (44 in the crate) covers the activity payload and asserts the
+  flattened wire shape (`kind`/`body`/`actor`). fmt and clippy are green.
+- Review-thread reads/writes, the review-changed announcement, the provider
+  adapters, and the client UI remain.
+
+## Round update (W9.3cg - forge review threads)
+
+- Added the review data model: diff sides, anchors, inline comments, review
+  comments/threads/pending reviews/data, review events, the seven review-write
+  kinds with the flattened wire shape, and write results. `ForgeProvider` gained
+  `readsReviews`/`writesReviews`/`readReview`/`writeReview`; `ForgeService`
+  dispatches reads with the oracle's unsupported text and a stale nudge, and
+  writes with the unsupported result, the stale nudge, and a refresh after a
+  taken or non-unsupported write. A taken write's `forge/review-changed`
+  announcement is still deferred with the missing event bus.
+- 2 new tests (46 in the crate) cover reads, a taken write with its wire shape,
+  the stale write nudge, and the unsupported read/write refusals. fmt and clippy
+  are green.
+- Add-comment and announcement events, the provider adapters, and the client UI
+  remain.
+
+## Round update (W9.3ch - forge comments and commit comparison)
+
+- Added `ForgeAction::AddComment`, the provider `addComment` bridge with the
+  oracle's `This provider adds no comments` refusal and post-comment watch
+  refresh, and `compare`/`mergeBase` bridges. `ForgeService::compare` returns
+  the patch or the `unavailable` / `do not read commits` refusal, and
+  `merge_base` returns the base or the `unsupported` / `do not name merge bases`
+  refusal, both as `ReadResult`.
+- One new test (47 in the crate) covers the supported paths and all three
+  refusals. fmt and clippy are green.
+- Remaining forge work is submit-review request/result types, the provider
+  adapters, and the client UI.
+
+## Round update (W9.3ci - forge review submission)
+
+- Added `ForgeReviewRequest` (flattened single-comment or completed-review
+  kinds), `ForgeReviewResult` (taken URL or coded failure), provider
+  `submitsReviews`/`submitReview`, and `ForgeService::submit_review`. A missing
+  capability returns the oracle's `This provider does not support review
+  submission`; every attempted submission refreshes a watched request; a taken
+  publication's `forge/review-changed` announcement remains deferred.
+- One new test (48 in the crate) covers the taken URL, the flattened wire shape,
+  and the unsupported result. fmt and clippy are green.
+- Remaining forge work is the event-bus announcements
+  (`providers-changed`/`review-changed`), the provider adapters, and the client
+  UI.
+
+## Round update (W9.3cj - forge announcements)
+
+- New `crates/dsh-forge::events` carries `ForgeEvent::ProvidersChanged` and
+  `ReviewChanged`, with `ForgeReviewChange` for write/submit/viewed changes and
+  the write-kind tokens. Listeners subscribe through `subscribe_events`, a
+  dropped/returned unsubscribe withdraws them, and a panicking listener is
+  contained.
+- `ForgeService` announces a provider change on register/replace/withdraw, and
+  a taken review write, submission, or viewed mark. Events serialize with the
+  oracle's kebab-case kinds and camelCase fields.
+- One new test (49 in the crate) covers provider registration, write/submit/
+  viewed announcements, the wire shape, panic containment, and unsubscribe.
+  fmt and clippy are green.
+- Remaining forge work is the provider adapters and the client UI.
+
+## Round update (W9.3ck - GitHub URL layer)
+
+- New `crates/dsh-forge-github` starts the GitHub provider with its URL layer:
+  owner/name segment and commit validation, `checkedRepository` with the exact
+  oracle diagnostics, remote parsing for http(s), ssh, git, and scp-like
+  remotes (HTTP ports stay in the host identity, transport ports do not, a
+  `.git` suffix and trailing slashes are removed), pull-request URL parsing
+  with the safe-integer bound, per-segment `encodeURIComponent` path encoding,
+  and a `GitHubUrls` served-host dispatcher for remote/PR mapping and canonical
+  or file URLs.
+- 6 tests mirror `urls.spec.ts` and cover the additional dispatch, validation,
+  and path-encoding behavior. fmt and clippy are green.
+- The GitHub GraphQL/`gh` read/write body, the GitLab adapter, and the client UI
+  remain.
+
+## Round update (W9.3cl - GitHub CLI runner)
+
+- `crates/dsh-forge-github::gh` ports `gh.ts`: `run_gh` runs the configured
+  executable with the scrubbed parent environment plus the non-interactive
+  GitHub settings, optional stdin, a per-invocation deadline, and a per-stream
+  byte bound. It trims one final newline, captures the exit code, and kills the
+  child on timeout, output limit, or cancellation. Errors carry the oracle's
+  `gh could not start`, `gh <arg> timed out after Nms`, and
+  `gh <arg> output exceeds maxOutputBytes` texts.
+- 6 tests use real shell fixtures for exit/output capture, stdin and the
+  non-interactive environment, timeout, output limit, an unavailable
+  executable, and cancellation. fmt and clippy are green.
+- The GraphQL/command request bodies, remaining GitHub reads/writes, the GitLab
+  adapter, and the client UI remain.
+
+## Round update (W9.3cm - GitHub provider config)
+
+- `crates/dsh-forge-github::config` ports the provider schema and `apply`
+  validation: every default, the `host[:port]` grammar, an empty executable
+  refusal, the timer bound, positive-safe-integer bounds, the 100-item viewer
+  search-page cap, and an invalid-host refusal.
+- 4 new tests (15 in the crate) cover the defaults, valid enterprise hosts,
+  each refusal, and the malformed-host table. fmt and clippy are green.
+- The GraphQL/command request bodies, remaining GitHub reads/writes, the GitLab
+  adapter, and the client UI remain.
+
+## Round update (W9.3cn - GitHub command rule)
+
+- `crates/dsh-forge-github::commands` ports the selection half of
+  `commands.ts`: the full `gh` rule metadata, pull-request selection from a
+  number with `--repo`/`-R`, `GH_HOST`, a full URL, or a trailing `/files`
+  URL, the `gh api` REST-path selection including the `{owner}/{repo}` current
+  repository placeholders, host validation, safe-integer bounds, and the
+  `gh pr view … --json url --jq .url` lookup vector.
+- 5 new tests (20 in the crate) cover the reference and API selections, the
+  lookups, the malformed inputs, and the rule metadata. fmt and clippy are
+  green.
+- The forge-session command compiler, GraphQL/command request bodies, remaining
+  GitHub reads/writes, the GitLab adapter, and the client UI remain.
+
+## Round update (W9.3co - GitHub comparison read)
+
+- `crates/dsh-forge-github::compare` ports `compare.ts`: a `GhTextReader`
+  seam, full-commit validation, the REST compare request with
+  `Accept: application/vnd.github.diff`, and the `--allow-escape-sequences`
+  read that retries without the option only when an older `gh` reports
+  `unknown flag: --allow-escape-sequences`.
+- 4 new tests (24 in the crate) cover the request shape, the retry, other
+  failure propagation, invalid commits, and the flag text. fmt and clippy are
+  green.
+- The GraphQL commit listing, remaining GitHub reads/writes, the GitLab
+  adapter, and the client UI remain.
+
+## Round update (W9.3cp - GitHub commit listing)
+
+- `crates/dsh-forge-github::commits` ports `commits.ts`: the commit-listing
+  GraphQL document, a `GraphqlReader` seam, the safe repository check, page
+  walking with `first=min(100, remaining)`, head/count pinning across pages,
+  cursor-repeat detection, the limit/truncation result, author
+  login-or-name fallback, and first-parent mapping. Missing pull requests,
+  malformed bodies, head changes, and non-advancing pagination return the
+  oracle's coded failures.
+- 6 new tests (30 in the crate) cover mapping, pagination, both pinning
+  failures, missing/malformed bodies, the limit, and invalid repositories.
+  fmt and clippy are green.
+- Remaining GitHub reads/writes, the GitLab adapter, and the client UI remain.
+
+## Round update (W9.3cq - GitHub viewed read)
+
+- `crates/dsh-forge-github::viewed` ports `readViewed`: the viewed-file query
+  and the mark/unmark mutation documents, safe repository/head checks, page
+  walking with `first=min(100, remaining)`, mark-state mapping with unknown
+  values as `unviewed`, head pinning with the moved-head failure, and the
+  null-files / not-found / malformed / non-advancing-pagination failures. Files
+  are held in a BTreeMap so a `__proto__` path is preserved.
+- 4 new tests (34 in the crate) cover the state mapping, pagination and limit,
+  the moved-head and unreadable cases, cursor repeats, and invalid head or
+  repository. fmt and clippy are green.
+- The viewed write (pull-request node lookup and mutation), remaining GitHub
+  reads/writes, the GitLab adapter, and the client UI remain.
+
+## Round update (W9.3cr - GitHub mutations and viewed write)
+
+- `crates/dsh-forge-github` adds `pull_request_node` (node id plus head
+  pinning, unauthenticated mapping) and `send_mutation` (query/variables as
+  JSON on stdin, payload detection, refusal vs unknown classification, the
+  `REFUSED` HTTP regex and GraphQL refusal types). Seams `GhRunner` and
+  `GraphqlWriter` let the provider and tests inject the transport.
+  `write_viewed` reads the node at the confirmed head and sends
+  `markFileAsViewed`/`unmarkFileAsViewed`, mapping applied/failed/unknown to the
+  action failure.
+- 4 new tests (38 in the crate) cover the mutation input and payload, the
+  refusal/unknown/HTTP/unavailable/malformed classifications, the node lookup
+  and stale/unauthenticated cases, and the viewed write including the stale and
+  unknown outcomes. fmt and clippy are green.
+- Remaining GitHub reads/writes, the GitLab adapter, and the client UI remain.
+
+## Round update (W9.3cs - GitHub review submission)
+
+- `crates/dsh-forge-github::review` ports `submitGitHubReview`: the REST
+  preflight reads the current head and state, refuses a moved head as `stale`
+  and a non-open request as `failed`, then sends either a single comment or a
+  completed review as JSON on stdin with conservative multi-line anchors. The
+  receipt URL must be https on the same host. HTTP refusal statuses and
+  `gh`-unavailable failures are `failed`; an unconfirmed write is `unknown`.
+  Cancellation before the write is an error; cancellation during it is
+  `unknown`.
+- 7 new tests (45 in the crate) cover both write shapes, stale/closed,
+  read/write HTTP refusals, unknown outcomes, unavailable `gh`, the invalid
+  receipt URL, invalid addresses, and the two cancellation phases. fmt and
+  clippy are green.
+- Remaining GitHub reads/writes, the GitLab adapter, and the client UI remain.
+
+## Round update (W9.3ct - GitHub review thread writes)
+
+- `crates/dsh-forge-github::review_writes` ports `writeGitHubReview`: the
+  preflight check reads the pull-request id, head, pending reviews, and (for
+  thread/comment writes) the target's owning pull request; a moved head is
+  `stale`, a foreign or missing target is `failed`, and no mutation is sent.
+  Every write kind is ported: a reply outside a pending review is refused while
+  one exists; a pending reply starts an empty review when needed; resolve,
+  edit/delete comment, add-pending (with or without an existing review),
+  submit/discard only the current pending review, and conservative multi-line
+  anchors. Mutations send JSON on stdin and are never retried.
+- 7 new tests (52 in the crate) cover the reply/pending paths, the empty-review
+  start, resolve/edit/delete, add-pending both ways, submit/discard, the
+  head/target/missing-review refusals, invalid addresses, and cancellation.
+  fmt and clippy are green.
+- Remaining GitHub reads/writes, the GitLab adapter, and the client UI remain.
+
+## Round update (W9.3cu - GitHub description read)
+
+- `crates/dsh-forge-github::description` ports `readDescription`: the query,
+  body/labels/raw-color/creation mapping, label truncation, and the private
+  attachment handling that pairs each Markdown `user-attachments/assets/<uuid>`
+  address with the signed address GitHub renders for it (restoring `&amp;`) and
+  reports the earliest JWT `exp` as an ISO 8601 time.
+- Added a base64url decoder dependency and a small civil-date formatter so the
+  expiry does not pull in a date-time crate.
+- 4 new tests (56 in the crate) cover body/labels/time, the signed-image
+  pairing and earliest expiry, unsigned/unreadable tokens, and the
+  missing/unexpected/invalid cases. fmt and clippy are green.
+- Remaining GitHub reads/writes, the GitLab adapter, and the client UI remain.
+
+## Round update (W9.3cv - GitHub activity read)
+
+- `crates/dsh-forge-github::activity` ports `readActivity`: the timeline query,
+  mapping for commits, comments, reviews, review requests, renames, and every
+  state event, omission of pending reviews and of the close a merge records,
+  bot detection from `__typename`/`[bot]` logins, `viewerCanComment` from the
+  repository archive state, viewer permission, and locked conversation, and the
+  not-found/unexpected failures.
+- 4 new tests (60 in the crate) cover every timeline entry, the merged-close
+  suppression, the comment-permission matrix, bot accounts, skipped pending
+  reviews, and the failure cases. fmt and clippy are green.
+- Remaining GitHub reads/writes, the GitLab adapter, and the client UI remain.
+
+## Round update (W9.3cw - GitHub viewer lists)
+
+- `crates/dsh-forge-github::viewer` ports the search-backed viewer lists:
+  qualifiers for review-requested/authored/involved, scoped search text with
+  repository validation, one-request list reads that skip non-PR and
+  unaddressable rows, the full summary mapping (author/bot, checks rollup,
+  review decision, viewer review, viewer request, draft), one-request counts,
+  and the unsearchable/malformed failures. `ChecksRollup` gained `None` for a
+  missing rollup.
+- 5 new tests (65 in the crate, 49 in `dsh-forge`) cover every qualifier and
+  scope, the row mapping and skips, absent review/check facts, counts, and the
+  failures. fmt and clippy are green.
+- Remaining GitHub reads/writes, the GitLab adapter, and the client UI remain.
+
+## Round update (W9.3cx - GitHub overview operations)
+
+- `crates/dsh-forge-github::overview` ports the overview writes and candidate
+  listing: review requests resolve users and `organization/slug` teams to node
+  ids in one aliased query and request them with `requestReviews`, then request
+  bots (normalizing `[bot]`) with `requestReviewsByLogin`; branch update pins
+  the expected head; auto-merge enables with a merge method and expected head
+  (re-reading the head after a refusal to report `stale`) or disables at any
+  head; candidate listing merges GitHub's suggestions for an empty query with
+  assignable accounts, drops the author and case-insensitive duplicates, and
+  caps at 20.
+- 8 new tests (73 in the crate) cover the request shapes and validation, branch
+  update and stale, both auto-merge directions and the moved-head re-read, the
+  candidate merge/dedupe rules, and the invisible/malformed cases. fmt and
+  clippy are green.
+- Remaining GitHub reads/writes, the GitLab adapter, and the client UI remain.
+
+## Round update (W9.3cy - GitHub head and commit reads)
+
+- `crates/dsh-forge-github::head` adds the head-branch and head/base queries and
+  their mappings: a lookup returns no pull request on the default branch and
+  otherwise the open non-fork pull requests, with malformed and invisible
+  repository failures; the commit read returns both full object names or
+  nothing.
+- 3 new tests (76 in the crate) cover branch filtering, fork exclusion, the
+  failures, and valid/invalid commit pairs. fmt and clippy are green.
+- Remaining GitHub reads/writes (threads, snapshots/briefs, checks), the
+  GitLab adapter, and the client UI remain.
+
+## Round update (W9.3cz - GitHub review thread reads)
+
+- `crates/dsh-forge-github::threads` ports `readReviewThreads`: the first,
+  following-thread, and comment queries; head pinning on every thread page;
+  pending-review discovery; viewer/review-event rules (comment only for the
+  author, none without comment permission); thread and comment pagination with
+  cursor-repeat failures; byte-bounded truncation; and mapping of current and
+  original anchors, diff hunks, thread permissions, and comment
+  author/bot/pending/edit/delete fields.
+- 5 new tests (81 in the crate) cover the full mapping, author/locked review
+  rules, comment pages, the thread limit, and the stale/not-found/malformed
+  failures. fmt and clippy are green.
+- Remaining GitHub snapshot/brief/check reads, the GitLab adapter, and the
+  client UI remain.
+
+## Round update (W9.3da - GitHub status queries and briefs)
+
+- `crates/dsh-forge-github::queries` ports `statusQuery`, `briefQuery`, and
+  `snapshotQuery`: references are validated and grouped by repository without
+  case, duplicate numbers collapse, aliases are `r<i>.p<j>`, and the snapshot
+  selection carries the repository settings, overview fields, checks, and the
+  bounded review-thread selection. Partial-error responses resolve per target
+  (path-scoped errors first, then pathless/unknown-alias errors), and briefs map
+  to the cadence facts with state, mergeability, and check rollup.
+- 5 new tests (86 in the crate) cover grouping/dedupe/validation, the snapshot
+  selection and thread bound, brief/partial-error mapping, malformed fields, and
+  mergeability values. fmt and clippy are green.
+- Full snapshot/check mapping, the GitLab adapter, and the client UI remain.
+
+## Round update (W9.3db - GitHub check pages)
+
+- `crates/dsh-forge-github::checks` ports the check continuation query and
+  mapping: check runs and status contexts map through the oracle state tables,
+  duplicate identities keep the newer run, unranked runs are keyed by node id,
+  unknown contexts are skipped, and `actions:<id>` rerun identities decode.
+  The repository check page reports unavailable/unexpected failures.
+- `dsh-forge` gained the check, reviewer, automatic-merge, and closing-issue
+  types plus the corresponding snapshot fields, so the snapshot mapper can
+  carry them.
+- 4 new tests (90 in the crate, 49 in `dsh-forge`) cover the mapping, dedupe,
+  failures, state tables, and Actions ids. fmt and clippy are green.
+- Full snapshot mapping, the GitLab adapter, and the client UI remain.
+
+## Round update (W9.3dc - GitHub snapshot mapping)
+
+- `map_snapshot_response` maps the first snapshot page per target: repository
+  merge settings and ordered merge methods, merge readiness, auto-merge,
+  branch-update offers, reviewers with requested/code-owner/verdict facts and
+  truncation, checks with the incomplete-list rollup fallback, unresolved and
+  total thread truncation, closing issues, base-commit validation, and the
+  per-target failure. The `dsh-forge` snapshot model now carries all of those
+  fields.
+- 1 full test (91 in the crate) exercises every mapped area; 49 `dsh-forge`
+  tests remain green. fmt and clippy are green.
+- Thread/check continuation pages, the GitLab adapter, and the client UI remain.
+
+## Round update (W9.3dd - GitHub check continuation)
+
+- Added `CheckPages` and `map_snapshot_response_with_checks`: after the first
+  snapshot page, each truncated check rollup is continued page by page through
+  the injected reader, checks merge by name, the rollup is recomputed, and a
+  continuation failure or non-advancing cursor fails only that target. Check
+  pages now expose their next cursor.
+- 2 new tests (93 in the crate) cover the continued page and the failure path.
+  fmt and clippy are green.
+- Thread continuation, the GitLab adapter, and the client UI remain.
+
+## Round update (W9.3de - GitHub thread continuation)
+
+- Added `ThreadPages`/`ThreadCountPage` and
+  `map_snapshot_response_with_threads`: after the first snapshot page, each
+  truncated thread connection is continued up to `maxReviewThreads`, unresolved
+  counts accumulate, the truncation flag follows the last page, and a
+  continuation failure or repeated cursor fails only that target.
+- 2 new tests (95 in the crate) cover multi-page accumulation and the
+  non-advancing cursor failure. fmt and clippy are green.
+- Provider glue, the GitLab adapter, and the client UI remain.
+
+## Round update (W9.3df - GitHub provider glue)
+
+- `crates/dsh-forge-github::provider` adds `GitHubGraphql` (GraphQL reading and
+  mutation writing over `gh`, with authentication/rate-limit/too-large/404
+  classification) and `GitHubProvider` implementing `ForgeProvider`: host
+  admission, `gh auth status` readiness with the sign-in command, URL methods,
+  batch sizes and viewer capability, head-branch lookup, snapshot and brief
+  fetches, check reads through a snapshot, diff with a commit-read base
+  fallback, commit listing, and review-thread reads.
+- 5 new tests (100 in the crate) cover readiness, URL dispatch, brief mapping,
+  head lookup, and host refusal. fmt and clippy are green.
+- Remaining provider method overrides (review/viewer/overview/description/
+  activity/viewed writes and continuation pages), the GitLab adapter, and the
+  client UI remain.
+
+## Round update (W9.3dg - GitHub provider method overrides)
+
+- `GitHubProvider` now overrides the service-facing actions and reads:
+  mark-ready, merge (REST, confirmed head, 409 stale), JSON-stdin comment with
+  saved-comment detection, failed Actions rerun, review submission and thread
+  writes, description/activity/viewed reads and viewed writes, viewer
+  lists/counts with the limit check, review requests/candidates, branch update,
+  auto-merge, comparison, and merge base. A shared `act` helper classifies
+  `gh` refusals (409 stale, 401 unauthenticated, other failed/unknown).
+- 2 new tests (102 in the crate) cover the actions and comment outcomes. fmt
+  and clippy are green.
+- Snapshot continuation wiring (thread/check pages into `fetch`), the GitLab
+  adapter, and the client UI remain.
+
+## Round update (W9.3dh - GitHub snapshot continuation wiring)
+
+- `GitHubProvider::fetch` now maps with `map_snapshot_response_with_pages`,
+  where `ProviderPages` continues review threads and check rollups over the
+  GraphQL transport. A new combined mapper chains the thread and check
+  continuation helpers so both truncation states settle in one fetch.
+- 1 combined test (103 in the crate) verifies thread and check continuation in
+  one snapshot. fmt and clippy are green.
+- The GitLab adapter and the client UI remain for the forge wave.
+
+## Round update (W9.3di - GitHub host/size batching)
+
+- `GitHubProvider::fetch` and `fetch_briefs` now group references by host in
+  first-appearance order, split each host by the configured batch size, build
+  every query before the first request, and execute the batches one after
+  another. A refused batch fails only its own references.
+- 2 new tests (105 in the crate) cover cross-host/size batching and the
+  single-batch failure isolation. fmt and clippy are green.
+- The GitLab adapter and the client UI remain.
+
+## Round update (W9.3dj - GitLab URLs and config)
+
+- New `crates/dsh-forge-gitlab` starts the GitLab adapter with its URL and
+  configuration layer: segment/project validation, percent-encoded project
+  REST paths, remote parsing for http(s)/ssh/git/scp with nested groups,
+  merge-request and issue/work-item page parsing, path encoding, repository
+  and avatar helpers, a served-host URL dispatcher, and the full provider
+  defaults/validation with the oracle's messages.
+- 6 tests cover the oracle's URL table, validation, encoding, dispatch, and
+  configuration refusals. fmt and clippy are green.
+- The GitLab API/CLI request body, remaining provider methods, and the client
+  UI remain.
+
+## Round update (W9.3dk - GitLab CLI runner and pool)
+
+- `crates/dsh-forge-gitlab::glab` ports `glab.ts`: scrubbed environment minus
+  the host/repository redirecting names, OS-temp working directory,
+  non-interactive settings, optional stdin, a deadline and per-stream bound,
+  retained final newlines, child kill on timeout/limit/cancel, and the oracle's
+  unavailable/timeout/output messages. `pool` bounds independent reads and
+  settles every task before returning the first failure.
+- 5 new tests (11 in the crate) cover output/newline capture, stdin/env,
+  timeout/output-limit/unavailable, cancellation, and pooling. fmt and clippy
+  are green.
+- The GitLab API/CLI request body and the client UI remain.
+
+## Round update (W9.3dl - GitLab API transport)
+
+- `crates/dsh-forge-gitlab::api` ports `api.ts`: `GlabRunner`/`CliGlab`,
+  REST JSON, REST page with `X-Total`, REST text, JSON-stdin GraphQL reads with
+  complexity/auth/error classification, one-shot writes with 401/4xx/5xx/no-
+  status/timeout mapping, mutation payload/error handling, and the failure/last-
+  line helpers.
+- 5 new tests (16 in the crate) cover reads/pages/text, REST failures, GraphQL
+  data/errors, write classification, and mutations. fmt and clippy are green.
+- The GitLab read/write bodies and the client UI remain.
+
+## Round update (W9.3dm - GitLab commit listing)
+
+- `crates/dsh-forge-gitlab::commits` ports `readCommits`: REST pages with
+  `X-Total`, newest-first pages reordered oldest-first, the oldest `limit`
+  selected by position, page walking from the skip position, head/author/parent
+  mapping, and the empty/malformed/not-found failures.
+- 4 new tests (20 in the crate) cover ordering, limiting, multi-page reading,
+  and failures. fmt and clippy are green.
+- The remaining GitLab read/write bodies and the client UI remain.
+
+## Round update (W9.3dn - GitLab description read)
+
+- `crates/dsh-forge-gitlab::description` ports `readDescription`: the
+  description/labels query, project-id upload rewriting to
+  `https://host/-/project/<n>/uploads/...`, nullable body, case-insensitive
+  label colors, truncation, creation time, and the not-found/malformed
+  failures.
+- 3 new tests (23 in the crate) cover uploads/labels/truncation, an empty body,
+  and the failure cases. fmt and clippy are green.
+- The remaining GitLab read/write bodies and the client UI remain.
+
+## Round update (W9.3do - GitLab diff-note positions)
+
+- `crates/dsh-forge-gitlab::position` ports `textPosition`: unified-hunk
+  parsing with declared-count validation, empty-side (`-0,0`/`+0,0`)
+  normalization, old/new numbering through hunks and unchanged tails, SHA-1
+  path line codes, and single-line or range positions.
+- 5 new tests (28 in the crate) mirror `position.spec.ts`, including added,
+  deleted, renamed, between-hunk, after-hunk, and malformed-diff cases. fmt and
+  clippy are green.
+- The remaining GitLab diff/review/write bodies and the client UI remain.
+
+## Round update (W9.3dp - GitLab status helpers)
+
+- `crates/dsh-forge-gitlab::status` ports the pure helpers of `status.ts`:
+  awaited/given review-state sets, reviewer state to requested/verdict mapping,
+  the aggregate review decision, pipeline rollup, and REST closing-issue
+  mapping (issue URLs, state, limit/truncation).
+- 4 new tests (32 in the crate) cover reviewer states, aggregate decisions,
+  rollups, and closing issues. fmt and clippy are green.
+- The remaining GitLab status/diff/review/write bodies and the client UI remain.
+
+## Round update (W9.3dq - GitLab overview actions)
+
+- `crates/dsh-forge-gitlab::overview` ports the non-rerun overview writes:
+  review requests/rereviews through GraphQL (team refusal, empty refusal,
+  single-reviewer protection, append mode), reviewer candidates without the
+  author, rebase-only branch updates after confirming the head, and automatic
+  merge on/off with GitLab's head-moved message mapped to `stale`.
+- 5 new tests (37 in the crate) cover the requests, refusals, candidates,
+  branch updates, and automatic merge. fmt and clippy are green.
+- The remaining GitLab status/diff/review/write bodies and the client UI remain.
+
+## Round update (W9.3dr - GitLab viewer lists)
+
+- `crates/dsh-forge-gitlab::viewer` ports the viewer lists: review-requested and
+  authored queries, the two-connection involved query, current-user/anonymous
+  handling, row→summary mapping with review/check/request facts, skipping rows
+  with an unaddressable path or no head, involved merging/sorting/limiting,
+  list counts, and the viewer name.
+- 4 new tests (38 in the crate) cover the list mapping, involved merge, counts,
+  name, and unsearchable/anonymous failures. fmt and clippy are green.
+- The remaining GitLab status/diff/review/write bodies and the client UI remain.
+
+## Round update (W9.3ds - GitLab command rule)
+
+- `crates/dsh-forge-gitlab::commands` ports the selection half of
+  `commands.ts`: the `glab` metadata, merge-request URL and project-URL
+  selection, the numeric + `--repo`/`-R` path with the lookup fallback, and the
+  `glab api` REST path with percent-decoding, `:fullpath`/`:id` placeholders,
+  host validation, and the `glab mr view` lookup vector.
+- 6 new tests (44 in the crate) cover the URL/project/API selections, lookups,
+  malformed inputs, and rule metadata. fmt and clippy are green.
+- The remaining GitLab status/diff/review/write bodies and the client UI remain.
+
+## Round update (W9.3dt - GitLab diff reads)
+
+- `crates/dsh-forge-gitlab::diff` ports the diff read layer: commit validation,
+  newest-version lookup pinned to the head, version/compare patch assembly from
+  GitLab's per-file diffs (path order, Git headers, file modes, renames),
+  `too-large` size/timeout handling, merge-base reads, and raw file text.
+- 5 new tests (49 in the crate) cover version pinning, assembly, truncation,
+  collapsed files, comparisons, merge bases, text reads, and commit shapes.
+  fmt and clippy are green.
+- The collapsed-file text-diff fallback, the remaining review/write bodies, and
+  the client UI remain.
+
+## Round update (W9.3du - GitLab activity read)
+
+- `crates/dsh-forge-gitlab::activity` ports `readActivity`: latest notes and
+  REST state changes, upload rewriting, diff-comment review grouping, system
+  actions (approved/requested_changes/reviewed/reviewer/title/commit/merge and
+  an `other` plain-text fallback), full-name expansion for listed commits,
+  timezone-aware ordering, paging truncation, and the viewer-comment
+  permission.
+- 3 new tests (52 in the crate) cover the note/state mapping, diff grouping,
+  commit expansion, and the failure cases. fmt and clippy are green.
+- The remaining GitLab review/write bodies, provider glue, and the client UI
+  remain.
+
+## Round update (W9.3dv - GitLab check mapping)
+
+- `crates/dsh-forge-gitlab::status` adds `JobNode`, `check_of`, `job_state`,
+  and `pipeline_id`: job names, stages, URLs, start/finish times, rerun
+  pipeline ids, allowed-failure neutral/skipped handling, and the
+  `gid://gitlab/Ci::Pipeline/<n>` parser.
+- 1 new test (53 in the crate) covers every job state, allowed failures,
+  manual jobs, the check fields, and pipeline-id shapes. fmt and clippy are
+  green.
+- The remaining GitLab status/review/write bodies and the client UI remain.
+
+## Round update (W9.3dw - GitLab status query)
+
+- `crates/dsh-forge-gitlab::status` adds the aliased multi-merge-request
+  `status_query`, the `MergeRequestStatus` fragment, the jobs continuation
+  query, `status_viewer`, `needs_merge_check`, and the people/job page and
+  checks-pass strategy constants.
+- 1 new test (54 in the crate) covers the query aliases/variables/fragment,
+  viewer parsing, and conflict-recheck states. fmt and clippy are green.
+- The snapshot mapping, remaining review/write bodies, provider glue, and the
+  client UI remain.
+
+## Round update (W9.3dx - GitLab snapshot mapping)
+
+- `crates/dsh-forge-gitlab::status` adds `StatusParts` and `snapshot_of`: state,
+  mergeability/merge-ready, merge methods, auto-merge, rebase branch updates,
+  reviewers/approvers (author excluded, deduped), review decision, checks with
+  pipeline rerun ids, rollup, unresolved threads, closing issues, and closed
+  time. `dsh-forge` snapshots now carry `reviewDecision`.
+- 1 new test (55 in the crate) maps a full node and the no-diff failure; 49
+  `dsh-forge` and 105 `dsh-forge-github` tests remain green. fmt and clippy are
+  green.
+- The GitLab review/write bodies, provider glue, and the client UI remain.
+
+## Round update (W9.3dy - GitLab provider glue)
+
+- `crates/dsh-forge-gitlab::provider` adds `GitLabProvider`: host admission,
+  `glab`/API construction, readiness through `/user`, URL/viewer capability,
+  head-branch lookup, batched status snapshots with closing issues and a
+  conflict-recheck REST read, description/activity/viewer/diff/compare/
+  merge-base/commit reads, and mark-ready/merge/review/branch/auto-merge
+  actions. Status batches are per host/size; a too-large multi-request answer
+  fails those references (recursive halving remains).
+- 4 new tests (59 in the crate) cover readiness, URLs, snapshot fetch, and head
+  lookup. fmt and clippy are green.
+- The review read/write bodies, full job continuation, provider review hooks,
+  and the client UI remain.
+
+## Round update (W9.3dz - GitLab job continuation)
+
+- `GitLabProvider::fetch_checks` now continues `headPipeline.jobs` pages with
+  `JOBS_QUERY`: it pins the diff head across pages, bounds accumulated JSON
+  bytes, rejects non-advancing cursors, and maps the completed job list into
+  the snapshot. Status polling still reads only the first page.
+- 2 new tests (61 in the crate) cover completing the job list and rejecting a
+  page read at another head. fmt and clippy are green.
+- The GitLab review read/write bodies and the client UI remain.
+
+## Round update (W9.3ea - GitLab review ids and hunks)
+
+- `crates/dsh-forge-gitlab::review` ports the id helpers and `hunkUntil`:
+  draft/published comment-id validation, 40-hex discussion ids, the
+  `draft-notes` review id, and cutting the hunk that holds a line with
+  recomputed counts.
+- 2 new tests (63 in the crate) mirror `review.spec.ts`. fmt and clippy are
+  green.
+- The review thread discussion read and the review writes remain.
+
+## Round update (W9.3eb - GitLab review writes)
+
+- `crates/dsh-forge-gitlab::writes` ports `writeGitLabReview` and
+  `submitGitLabReview`: version-head pinning, discussion/note id validation,
+  pending and published replies, resolve, edit/delete, draft additions at text
+  positions, approval at the head, draft publication, discard, rollback of
+  draft notes after a refusal, and reconciliation when a refusal may have
+  published comments. Draft notes expose unknown outcomes as `unknown`.
+- 4 new tests (67 in the crate) cover replies/unknown targets, positioned draft
+  additions, comment submission with a pending-draft refusal, and discard. fmt
+  and clippy are green.
+- The discussion read (threads mapping) and the client UI remain.
+
+## Round update (W9.3ec - GitLab review thread read)
+
+- `crates/dsh-forge-gitlab::review` now ports `readReviewThreads`: permissions
+  pages, discussion pages, draft notes, approvals, versions, thread placement
+  with current/original anchors and outdated hunks, draft replies/new draft
+  threads, review events/pending review, byte-bounded trimming, and the stale
+  head. `GitLabProvider` overrides `readReview`, `submitReview`, and
+  `writeReview`.
+- 2 new tests (69 in the crate) cover a thread read with permissions and the
+  moved-head failure. fmt and clippy are green.
+- Provider version-file positions (write positions and outdated hunks) and the
+  client UI remain.
+
+## Round update (W9.3ed - GitLab version files)
+
+- `crates/dsh-forge-gitlab::diff::version_files` reads a diff version's per-file
+  diffs, and the provider builds `VersionFiles`/`VersionFilePatch` readers over
+  it. `readReview`, `submitReview`, and `writeReview` now position comments and
+  build outdated-thread hunks from the version's files instead of returning
+  none.
+- 2 new tests (71 in the crate) cover the version-file read and provider
+  positioning of a pending comment. fmt and clippy are green.
+- The text-diff fallback for a collapsed file and the client UI remain.
+
+## Round update (W9.3ee - GitLab text-diff fallback)
+
+- `crates/dsh-forge-gitlab::diff` now generates a unified patch with the
+  `similar` crate and compares a collapsed/too-large file's text at the
+  version's base and head, treating a missing file as empty and a NUL byte as
+  binary. Version and commit comparisons use the fallback.
+- Updated the collapsed-file test (6 diff tests, 71 total in the crate); fmt and
+  clippy are green.
+- Provider version-file maps (used only for positions/outdated hunks) still
+  keep empty collapsed diffs; the client UI remains.
+
+## Round update (W9.3ee follow-up - collapsed positions)
+
+- `version_files` now reads the version's base/head and fills a collapsed or
+  too-large file's diff from a text comparison, so provider comment positions
+  and outdated-thread hunks work for those files too. Added a collapsed
+  version-file test; 72 tests now pass in the crate.
+
+## Round update (W9.3ef - GitLab rerun checks)
+
+- `overview::rerun_gitlab_checks` retries each head-pipeline failure once when no
+  job of that pipeline is pending; a moved head is `stale`, no failed job and a
+  still-running pipeline have the oracle's messages, and the first refusal stops
+  the retries. `GitLabProvider` now supports and dispatches `RerunChecks`.
+- 1 new test (73 in the crate) covers the retry, pending-pipeline refusal, and
+  moved head. fmt and clippy are green.
+- The GitLab client UI remains.
+
+## Round update (W9.3eg - GitLab comment and batch split)
+
+- `GitLabProvider::add_comment` posts `{body}` to `.../notes`; a saved note id
+  is success and an accepted answer without one is `unknown`; `AddComment` is
+  supported. `fetch` now halves a multi-reference status answer that comes back
+  `too-large` and retries each half until single references remain.
+- 2 new tests (75 in the crate) cover comment outcomes and the halving. fmt and
+  clippy are green.
+- The GitLab client UI remains.
+
+## Round update (W9.3aw flush and W9.3eh registration)
+
+- `SessionDirectory::flush` reindexes the log directory so a Session written by
+  a live writer after `open` is visible to `list`; `LiveSessions::flush` verifies
+  that the requested live Session exists before the reply read, matching the
+  oracle's pre-read flush failure for an unknown Session. The in-memory
+  `MemorySessions` keeps the default no-op. 1 new test covers the directory
+  flush; 128 `dsh-web` library tests pass.
+- `GitHubProvider::register`/`GitLabProvider::register` add a provider to a
+  `ForgeService` through `dyn ForgeProvider` and return its disposable
+  registration. 2 tests cover register/describe/dispose for both families.
+- fmt and clippy are green for the touched crates.
+
+## Round update (W9.3ei - read-aloud host composition)
+
+- `ReadAloudApi::with_source(registry, source, config)` now composes the
+  `TextToSpeech` registry, the Session-backed reply source, and the controller
+  into a mounted namespace, so a host needs no manual `ReadAloudService` wiring.
+  The read-aloud integration fixture mounts through this helper; `dsh-web` now
+  depends on `dsh-text-to-speech` directly.
+- 128 library and 8 read-aloud integration tests remain green; fmt and clippy
+  are green. The product host still has to call the helper with its live source.
+
+## Round update (W9.3ej/W9.3ek - market tool and STT worker process)
+
+- `dsh-plugin-market::MarketTool` implements the host `Tool` trait over a
+  mounted `PluginMarket` with the oracle name, description, parameter schema,
+  `list_indexes` output, pre-call cancellation, and coded failures. 2 tests.
+- `dsh-speech-to-text::worker` now owns the managed recognizer process:
+  token/non-interactive spawn, bounded readiness under the prepare deadline and
+  caller cancellation, bounded stderr retention, URL/token/exit probes, and a
+  grace-then-kill stop. 4 tests use real `/bin/sh` workers.
+- 59 speech-to-text and 51 plugin-market library tests pass; fmt and clippy are
+  green. The sherpa ONNX inference worker itself remains.
+
+## Round update (W9.3el - Feishu managed CLI)
+
+- `dsh-connector-feishu::cli` ports the managed `lark-cli` location and install
+  boundary: platform executable naming, executable-file checks, installer runs
+  through an `InstallRunner` seam, the oracle's exit/stderr failure when no
+  executable appears, the missing-installer refusal, and command-labelled JSON
+  parsing. 5 new tests; 18 connector tests pass. The host still supplies the
+  Node installer runner and package paths.

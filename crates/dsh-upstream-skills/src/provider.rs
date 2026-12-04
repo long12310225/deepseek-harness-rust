@@ -429,9 +429,21 @@ impl UpstreamRegistration {
         location: UpstreamLocation,
     ) -> Result<Self, RegistrationError> {
         let entry = crate::entry::read_entry(provider, entry_path)?;
+        Ok(Self::from_entry(provider, entry_path, entry, set, location))
+    }
+
+    /// Build a registration from an entry already loaded from packaged text.
+    #[must_use]
+    pub fn from_entry(
+        provider: &str,
+        entry_path: &Path,
+        entry: crate::entry::EntrySkill,
+        set: UpstreamSkillSet,
+        location: UpstreamLocation,
+    ) -> Self {
         let (candidate, definition) =
             entry_skill(provider, entry_path, &entry, &location.directory);
-        Ok(Self {
+        Self {
             provider: provider.to_owned(),
             location,
             set,
@@ -440,19 +452,19 @@ impl UpstreamRegistration {
             install_gate: tokio::sync::Mutex::new(()),
             start_download: tokio::sync::Mutex::new(None),
             disposed: AtomicBool::new(false),
-        })
+        }
+    }
+
+    /// The provider name.
+    #[must_use]
+    pub fn provider_name(&self) -> &str {
+        &self.provider
     }
 
     /// The pin directory.
     #[must_use]
     pub fn directory(&self) -> &Path {
         &self.location.directory
-    }
-
-    /// The provider name a skill registration uses.
-    #[must_use]
-    pub fn provider_name(&self) -> &str {
-        &self.provider
     }
 
     /// Whether the pinned files are in place.

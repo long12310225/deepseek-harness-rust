@@ -546,6 +546,11 @@ impl SessionSource for SessionDirectory {
         self.read_artifact(session_id)
     }
 
+    fn flush(&self, _session_id: &str) -> Result<(), SessionFailure> {
+        // An external writer may have appended to any log since the last scan.
+        self.refresh()
+    }
+
     fn prompt(&self, request: &PromptRequest) -> Result<Option<SessionEvent>, SessionFailure> {
         let artifact = self.read_artifact(&request.session_id)?;
         let mut store = SessionStore::from_artifact(artifact);
@@ -799,5 +804,33 @@ mod tests {
             1
         );
         assert_eq!(directory.artifact("s-1").expect("artifact").events.len(), 2);
+    }
+
+    #[test]
+    fn directory_flush_indexes_a_log_written_after_open() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let directory = SessionDirectory::open(dir.path()).expect("open");
+        assert!(directory.list().expect("list").is_empty());
+        let mut store = SessionStore::from_artifact(artifact("s-2"));
+        append_prompt(
+            &mut store,
+            &PromptRequest {
+                request_id: "r-2".to_owned(),
+                session_id: "s-2".to_owned(),
+                mode: "queue".to_owned(),
+                content: vec![json!({"type": "text", "text": "live"})],
+                client_time_zone: None,
+            },
+        )
+        .expect("append");
+        std::fs::write(
+            dir.path().join("s-2.jsonl"),
+            store.artifact().write_jsonl_v4().expect("write"),
+        )
+        .expect("fs");
+        directory.flush("s-2").expect("flush");
+        let rows = directory.list().expect("list");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].session_id, "s-2");
     }
 }

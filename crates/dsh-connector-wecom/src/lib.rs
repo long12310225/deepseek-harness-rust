@@ -11,6 +11,7 @@ mod account;
 mod directory;
 mod perform;
 mod presentation;
+mod skills;
 
 pub use account::{AccountError, AccountState, authorization_link, parse_auth_show};
 pub use directory::{DirectoryError, executable_file_name, resolve_cli_executable};
@@ -20,6 +21,7 @@ pub use presentation::{
     Confirm, Operation, OperationFailure, OperationKind, OperationOutcome, OperationResult, Phase,
     TextKey, Variant, View, copy, operations, present_account,
 };
+pub use skills::{PROVIDER, WECOM_ENTRY, register_wecom_skills, wecom_entry, wecom_skill_set};
 
 #[cfg(test)]
 mod tests;

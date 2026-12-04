@@ -1,0 +1,26 @@
+[package]
+name = "dsh-forge-gitlab"
+description = "GitLab remote and merge-request URL parsing and provider configuration."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+dsh-forge = { path = "../dsh-forge", version = "0.1.0" }
+dsh-subprocess = { path = "../dsh-subprocess", version = "0.1.0" }
+futures.workspace = true
+regex.workspace = true
+serde_json.workspace = true
+sha1 = "0.10"
+similar = "2"
+tokio.workspace = true
+tokio-util.workspace = true
+thiserror.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio.workspace = true

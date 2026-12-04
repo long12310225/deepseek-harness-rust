@@ -155,6 +155,51 @@ pub fn register_upstream(
     client: reqwest::Client,
     config: StartConfig,
 ) -> Result<UpstreamSkillHandle, SkillError> {
+    register_handle(registry, registration, client, config)
+}
+
+/// Register an upstream entry supplied as packaged text rather than a file.
+///
+/// # Errors
+///
+/// A provider with the same name is already registered, or the name is
+/// reserved.
+pub fn register_upstream_entry(
+    registry: &SkillRegistry,
+    request: UpstreamEntryRequest,
+    client: reqwest::Client,
+    config: StartConfig,
+) -> Result<UpstreamSkillHandle, SkillError> {
+    let registration = Arc::new(UpstreamRegistration::from_entry(
+        request.provider,
+        request.entry_path,
+        request.entry,
+        request.set,
+        request.location,
+    ));
+    register_handle(registry, registration, client, config)
+}
+
+/// A packaged entry and its pinned set for [`register_upstream_entry`].
+pub struct UpstreamEntryRequest<'a> {
+    /// Provider name.
+    pub provider: &'a str,
+    /// Path used by the candidate's locator and diagnostics.
+    pub entry_path: &'a Path,
+    /// Entry skill parsed from packaged text.
+    pub entry: crate::entry::EntrySkill,
+    /// Pinned file set.
+    pub set: crate::UpstreamSkillSet,
+    /// Chosen pin directory.
+    pub location: crate::UpstreamLocation,
+}
+
+fn register_handle(
+    registry: &SkillRegistry,
+    registration: Arc<UpstreamRegistration>,
+    client: reqwest::Client,
+    config: StartConfig,
+) -> Result<UpstreamSkillHandle, SkillError> {
     let provider_registration = registry.register_provider({
         let registration = Arc::clone(&registration);
         let client = client.clone();

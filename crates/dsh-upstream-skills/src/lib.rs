@@ -12,14 +12,17 @@ mod entry;
 mod provider;
 mod skill_provider;
 
-pub use entry::{EntryError, EntrySkill, is_skill_name, read_entry};
+pub use entry::{EntryError, EntrySkill, is_skill_name, parse_entry, read_entry};
 pub use provider::{
     BUNDLED_SKILL_RANK, InstallConfig, InstallError, InvocationPolicy, LocationError,
     LocationRequest, PIN_PREFIX, PublishError, RegistrationError, ResourceBase, StartConfig,
     UpstreamLocation, UpstreamRegistration, UpstreamSkillCandidate, UpstreamSkillDefinition,
     entry_skill, installed, pin_name, prepare_registration, prune_pins, publish, resolve_location,
 };
-pub use skill_provider::{UpstreamSkillHandle, UpstreamSkillProvider, register_upstream};
+pub use skill_provider::{
+    UpstreamEntryRequest, UpstreamSkillHandle, UpstreamSkillProvider, register_upstream,
+    register_upstream_entry,
+};
 
 use std::collections::BTreeMap;
 use std::io::Read;

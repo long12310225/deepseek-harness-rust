@@ -4,7 +4,7 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use dsh_read_aloud::{Config, ReadAloudService};
+use dsh_read_aloud::Config;
 use dsh_session::{SessionArtifact, SessionEvent};
 use dsh_text_to_speech::{
     ProviderLocation, SpeechSynthesisError, SynthesisAudioFormat, SynthesisInput,
@@ -12,8 +12,8 @@ use dsh_text_to_speech::{
 };
 use dsh_types::{SessionId, SessionSeq};
 use dsh_web::{
-    MemorySessions, PromptRequest, READ_ALOUD_METHODS, ReadAloudApi, SessionFailure,
-    SessionReplies, SessionSource, SessionSummary, WebAuth, WebServerConfig, start_server,
+    MemorySessions, PromptRequest, READ_ALOUD_METHODS, ReadAloudApi, SessionFailure, SessionSource,
+    SessionSummary, WebAuth, WebServerConfig, start_server,
 };
 use futures::{SinkExt, StreamExt};
 use serde_json::{Map, Value, json};
@@ -90,15 +90,7 @@ fn api(sessions: Arc<dyn SessionSource>) -> ReadAloudApi {
         voice: None,
     });
     registry.register(FakeTts::new()).expect("register");
-    let service = Arc::new(
-        ReadAloudService::new(
-            registry,
-            Arc::new(SessionReplies::new(sessions)),
-            Config::default(),
-        )
-        .expect("service"),
-    );
-    ReadAloudApi::new(service)
+    ReadAloudApi::with_source(registry, sessions, Config::default()).expect("service")
 }
 
 fn args(value: Value) -> Map<String, Value> {
