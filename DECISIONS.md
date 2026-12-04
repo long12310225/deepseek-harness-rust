@@ -541,3 +541,348 @@ checked before waiting for the gate and again inside `download_skill_set` and
 the directory, letting `install` reproduce the oracle's "skillsDir is no longer
 a directory" refusal without re-resolving the path. Prune failures are warned
 per pin; only reading the pin directory fails the install.
+
+## D-035 - Skill registry port is global-layer only
+
+`crates/dsh-skill` ports the provider registry of
+`packages/skill/skill/src/index.ts` with one global layer.
+
+- **Scope layers are deferred.** The oracle files a registration into the
+  calling context's scope layer and merges the viewing scope's chain over the
+  global layer; the port has no `dsh-scope` yet, so every registration and read
+  uses the global layer. Rank, registration order, local order, duplicate
+  first-wins, caching, and invalidation are unchanged within that layer. A later
+  scope unit can add layers without changing the provider contract or the
+  upstream adapter.
+- **Locators are a closed enum.** The oracle's `locator` is `unknown` and
+  `metadata` arbitrary. The port uses
+  `SkillLocator::{Opaque(String), Runtime(Box<SkillDefinition>)}` so a runtime
+  candidate can be loaded without downcasting; provider candidates use an opaque
+  string and ignore it when they return their own definition, as the upstream
+  provider does. Metadata is `serde_json::Value`.
+- **Registrations dispose explicitly.** `SkillProviderRegistration` and
+  `RuntimeSkillRegistration` have `dispose`; dropping a handle does not remove
+  the contribution, matching the oracle's disposer-function contract. This lets
+  `SkillRegistry::discover` compose the filesystem provider for the registry's
+  lifetime without retaining a handle.
+- **Cancellation is a code.** A lookup uses `CancellationToken` and reports
+  `CANCELLED`; the oracle rethrows the `AbortSignal` reason, which has no Rust
+  equivalent here.
+- **Upstream adapter.** `dsh-upstream-skills` now depends on `dsh-skill`.
+  `register_upstream` starts the oracle's load-time download, `start_with`
+  bridges the registration's control token to the download and invalidates the
+  catalog when it settles, and `UpstreamSkillHandle::dispose` withdraws the
+  provider and cancels the download. The handle's `install` joins the download
+  and invalidates after success; cancelling a caller waiting behind an existing
+  background download still does not abort that download, a pre-existing
+  deviation of `UpstreamRegistration::install` recorded with that unit.
+
+## D-036 - LSP startup composition uses a JSON table seam
+
+`dsh-lsp` ports the `lsp-stdio` configuration table and provider registration;
+the host supplies the table through `DSH_LSP_CONFIG`.
+
+- **Seam.** The oracle's Cordis profile gives `lsp-stdio` a `servers` table at
+  load. The port has no profile plugin loader yet, so `dsh-cli` reads the same
+  JSON document from `DSH_LSP_CONFIG`, like `DSH_MCP_CONFIG` and
+  `DSH_COMPACTION_CONFIG`. A future profile loader can hand the document to
+  `LocalLspServers` without changing the composition path.
+- **Defaults and validation.** `LocalLspConfig` deserializes camelCase with a
+  container-level default, so a missing field takes the oracle default. The
+  `servers` member itself is required; a malformed document is
+  `LSP_INVALID_CONFIG` with `lsp-stdio: invalid config: …`, an empty table,
+  empty id, or out-of-range bound keeps the oracle's `lsp-stdio:` diagnostic.
+- **All-or-nothing setup.** Every entry is validated and every executable
+  resolved before any route is published. A registry conflict releases the
+  routes installed so far. The oracle does this through one Cordis effect; the
+  port's `LocalLspComposition` holds the registrations and disposes every
+  provider on `dispose`.
+- **Executables.** Explicit paths now require a regular file with a Unix execute
+  bit and otherwise report `is not an executable file`; PATH candidates that are
+  not executable are skipped. Windows keeps the existence check because it has
+  no executable mode bit.
+- **Prompt text.** `dsh-cli` appends `LSP_PROMPT_TEXT` when the tool is mounted.
+  The oracle registers a named system-prompt section with an order and
+  retirement text; the port's string builder has no section registry yet, so the
+  text is appended after the delegation/Team guidance and before MCP
+  instructions.
+
+## D-037 - Document tool core uses typed formats and JSON content blocks
+
+`crates/dsh-tool-document` ports the pure `tool-document` modules before the
+Office kit and tool registrations.
+
+- **Typed format enums.** `OfficeConversionFormat`, `OfficeRecalculationFormat`,
+  `DocumentRenderer`, and `OfficeToolName` are Rust enums with the oracle's wire
+  spellings. The tool schema can reject an unknown format before runtime checks;
+  the checks still produce the oracle's `INVALID_ARGS` text for cross-parameter
+  rules the schema subset cannot express.
+- **Argument errors.** `args_error` builds `ToolError { code: "INVALID_ARGS" }`
+  with `invalid arguments: <violations joined by "; ">`, matching
+  `ToolArgsError`. `check_parameter_names` iterates the JSON object in insertion
+  order (`serde_json` uses `preserve_order`), so the first undeclared key is the
+  one reported.
+- **OfficeKit code mapping is string-based.** The office-kit crate does not
+  exist yet, so `tool_error_code_for_kit_code` accepts the oracle's wire string
+  and answers `None` for an unknown value rather than inventing a class. Once
+  the kit lands it can expose the typed code and delegate here.
+- **Content is `Vec<Value>`.** The port's `ToolOutput` carries JSON content
+  blocks, so the projections emit the oracle's `{type:"text"}` /
+  `{type:"image", attachment:{…}}` shapes directly instead of the typed LLM
+  `ContentBlock`; the field names and ordering match the oracle.
+- **Deferred.** The Office kit output store/queue/engines and the tool
+  registrations with skill activation are W9.3bh/W9.3bi.
+
+## D-038 - Office kit output store is async and uses typed cancellation
+
+`crates/dsh-office-kit` ports the output store and bounded reads before the
+queue/engines.
+
+- **Construction is async.** The oracle's constructor starts a sweep promise
+  that saves await; `OutputStore::new` is async and completes the sweep before
+  returning. The first save therefore sees the same swept state, and a sweep
+  failure is warned rather than failing construction.
+- **Timers are detached.** Each save spawns a detached Tokio sleep task holding
+  a `Weak` to the store; on expiry it removes the path if the store is still
+  alive. Removing an entry does not abort the sleeping task (aborting the
+  current task would cancel its own state update); the task wakes later and
+  finds no entry. `dispose` waits for in-progress removals through a pending
+  counter + `Notify`, not through timer cancellation.
+- **No `O_NOFOLLOW`.** The nix dependency is built without the flag feature, so
+  the port rejects links with `symlink_metadata` and the opened file's metadata
+  instead of an open-time flag. This leaves the same observable behavior for
+  the tested cases, but a link swapped in between the metadata check and the
+  open is not rejected by the kernel.
+- **Codes outside the oracle vocabulary.** Cancellation uses `cancelled` and raw
+  filesystem failures use `io`; consumers translate them. The eleven classified
+  OfficeKit codes keep the oracle spellings and messages.
+- **Bounded reads use a blocking worker.** `read_output` runs the
+  open/stat/chunked-read sequence on `spawn_blocking` and re-checks the
+  cancellation token between 64 KiB chunks; the oracle reads asynchronously.
+  The growth/shrink checks and PDF/PNG validation match the oracle order.
+- **Failure injection is test-only.** A `#[cfg(test)]` flag makes directory
+  removal fail so the budget-retention/retry path is covered without mocking
+  the filesystem.
+
+## D-039 - Office queue uses async traits, boxed draining, and shared format enums
+
+`crates/dsh-office-kit::queue` ports the conversion queue before the engines.
+
+- **Shared vocabulary.** The conversion/recalculation format and renderer enums
+  and the queue request/result types live in `dsh-office-kit::types`;
+  `dsh-tool-document` re-exports the three format enums instead of keeping a
+  second definition. This matches the oracle's package direction.
+- **Async traits.** `OfficeKitSource::read` and `OfficeConverter::convert` are
+  `async_trait` methods taking a `CancellationToken`. The oracle uses
+  `AbortSignal`; the port reports cancellation as the `cancelled` OfficeKit code
+  and consumers translate it.
+- **Boxed drain.** The queue's drain path spawns job tasks that, on completion,
+  schedule another drain. A plain recursive `async fn` produces a cyclic opaque
+  future type that the compiler cannot prove `Send`, so `drain` returns
+  `Pin<Box<dyn Future<Output = ()> + Send>>`; job tasks live in a `JoinSet`
+  behind a mutex, and `dispose` takes the set and joins it.
+- **Reader delivery.** Each reader owns a `oneshot` receiver; job completion
+  sends a cloned result (or the failure) to every remaining reader. A cache hit
+  is delivered through a pre-filled oneshot with sentinel job/reader ids that
+  cancellation ignores.
+- **Operation identity.** Cache source keys and content digests use a
+  deterministic `OfficeOperation::identity()` string instead of
+  `JSON.stringify`; the values are internal to the port.
+- **No finished state.** Jobs are removed from the job map when they settle or
+  are failed; there is no separate `Finished` state to leave behind.
+- **Deferred.** Poppler/LibreOffice execution and the provider cache (W9.3bj),
+  and the tool registrations/activation (W9.3bk).
+
+## D-040 - Poppler runs over a private temp file and bounded stdout
+
+`crates/dsh-office-kit::poppler` ports the Poppler renderer before the
+LibreOffice engine.
+
+- **Private temp file instead of binary stdin.** The port's `dsh-subprocess`
+  seam accepts text stdin with collected binary-lossy stdout; Poppler needs
+  binary PDF input. The renderer writes the authorized PDF to a private
+  `NamedTempFile` (0600, removed when the call ends) and passes its path to
+  `pdfinfo`/`pdftoppm`. The oracle streams the PDF through stdin so the
+  execution world never touches a host path; the port's Poppler runs locally,
+  so the path is acceptable. A future binary-stdin seam can remove the file
+  without changing the renderer's selection/limit logic.
+- **Bounded collected stdout.** `pdftoppm` output is read into memory up to the
+  request's remaining byte budget; exceeding it returns `output-too-large`
+  without waiting for the process (the child is killed on drop). The oracle
+  splits PNGs incrementally; the port parses the complete collected stream with
+  the same chunk/signature checks and error messages.
+- **Sequential stream reads.** Stdout is read to completion, then stderr (small
+  and bounded), instead of racing both; this keeps the async state small. A
+  process that fills stderr while stdout is still open would block, but Poppler
+  stderr is bounded by the capture budget in practice.
+- **Deadline and cancellation.** `render_pdf` wraps the whole render in
+  `tokio::time::timeout`; cancellation is a `CancellationToken` checked by each
+  process run. Children use `kill_on_drop(true)`, so a timed-out or cancelled
+  call does not leave Poppler running.
+- **Executable lookup.** `resolve_executable` is a local copy of the LSP
+  resolver's POSIX/Windows rules (explicit paths must be executable files;
+  PATH candidates are probed). A future shared subprocess resolver can replace
+  it.
+- **Deferred.** The Office kit provider cache and LibreOffice engine (W9.3bl)
+  and the tool registrations/activation (W9.3bk).
+
+## D-041 - Office provider targets an engine seam; the native Kit binding is absent
+
+`crates/dsh-office-kit::provider` ports the provider composition around a
+`DocumentEngine` seam.
+
+- **Native LibreOffice is explicitly unavailable.** The oracle loads
+  `@deepseek-ai/libreoffice-kit` at run time; the port cannot bind that native
+  package here. `UnavailableEngine` returns `unavailable` with the oracle's
+  install hint, so LibreOffice previews/conversions fail loudly while Poppler
+  PDF rendering, queueing, storage, and the tool layer can be exercised. A
+  native adapter can implement the same trait later.
+- **Compilation is engine-agnostic.** The queue already enforces the
+  configured concurrency; the port exposes one shared engine handle instead of
+  the oracle's reusable converter slots. A native adapter that needs a pool can
+  own it behind the trait without changing the provider or queue.
+- **Renderer selection matches the oracle.** A requested backend is checked for
+  availability (poppler rejects non-PDF input before any read); without a
+  request, configured candidates before the last are tried for availability, and
+  the last is used unchecked so its operation reports the real failure. Only the
+  engine availability check and `locate_poppler` participate; a backend that
+  fails after starting does not fall back.
+- **Scratch I/O is a private Host directory.** Inputs are written 0600 into a
+  private `tempdir` and removed when the operation returns; engine outputs are
+  read through the bounded readers. The oracle shares no file with the engine
+  because Kit runs in the same process; the port's seam is process-agnostic.
+- **Image containment.** Engine image paths may be relative to the output
+  directory; the provider joins and canonicalizes them and rejects anything
+  outside (including the directory itself), matching the oracle's
+  `relative`/`isAbsolute` guard.
+- **Default output directory.** `dsh-home-paths` is not ported, so
+  `OfficeKitConfig::default` uses the OS temporary directory; a host must supply
+  an explicit absolute `outputDirectory` for durable storage.
+- **Not ported.** The interactive editor, `discoverRuntime`, and the remote
+  workspace-file preview need host services (editor binding, workspace files,
+  fs) that are not in this unit.
+
+## D-042 - Document tools use a configured image mode and local-FS authorization
+
+`crates/dsh-tool-document::tools` ports the three tool definitions before the
+CLI mount.
+
+- **Static registration.** The oracle adds the tools after a successful Office
+  skill load or a recorded request-header declaration. The port has no
+  per-agent dynamic tool set, so the tools are ordinary `Tool` implementations;
+  the CLI mount (W9.3bm) decides when to register them. `activation_skills`
+  remains in `DocumentToolConfig` for that decision.
+- **No attachment service.** The oracle saves rendered PNGs through
+  `ctx.attachments` and checks the model's image modality. The port's
+  `DocumentImageMode::Omit` returns `MODEL_DOES_NOT_SUPPORT_IMAGES` before
+  rendering (matching a model without image input, and the DeepSeek adapter has
+  no image support). `Files` writes PNGs to a configured directory with SHA-256
+  attachment ids and adds a `path` to the attachment block, an extension the
+  port's spill/compaction can use. Both are explicit; no silent image loss.
+- **Local-FS authorization.** The oracle uses `fs`/`workspaceFiles`. The port
+  canonicalizes the input under the tool working directory, requires a regular
+  file, reads one byte, records `len:mtime`, and re-reads with before/after
+  version checks. Missing inputs are `FS_NOT_FOUND`, directories
+  `FS_NOT_REGULAR_FILE`, and changes `OFFICE_SOURCE_CHANGED`.
+- **Output owner.** `ToolContext` has no subagent tree service, so the output
+  owner is the configured `output_owner` or the calling session id, falling back
+  to `session` for standalone calls. A subagent-root resolver can replace this
+  without changing the tool contract.
+- **Host paths.** Converted-file paths are the provider's absolute Host paths;
+  the oracle translates them into the execution world. The port has no remote
+  execution-world mapping, so the `OFFICE_UNSUPPORTED_REMOTE_WORKSPACE` check is
+  not applied.
+- **Error vocabulary.** Kit codes map through `tool_error_code_for_kit_code`;
+  `cancelled` maps to `CANCELLED`; an unclassified `io` failure maps to
+  `OFFICE_CONVERSION_FAILED`. The `cannot <verb> "<path>": …` prefix and hints
+  follow the oracle.
+
+## D-043 - Document tools mount through env seams; activation is static
+
+`dsh-cli` mounts the ported document tools when `DSH_OFFICE_TOOLS` selects
+them.
+
+- **Environment seam.** The oracle composes `tool-document` from the Cordis
+  profile. The port has no profile plugin loader yet, so the CLI reads
+  `DSH_OFFICE_TOOLS` (switch), `DSH_OFFICE_OUTPUT_DIR` (absolute directory,
+  default `$TMP/dsh-office-kit`), and `DSH_OFFICE_IMAGES` (`omit`/`allow`).
+  This matches the MCP/LSP/compaction seams and can be replaced by profile
+  composition without changing the tools.
+- **Static registration.** The tool registry is immutable for a surface and has
+  no per-agent add/remove operation. The oracle adds the tools after an Office
+  skill load or a recorded request-header declaration. The port registers all
+  three when selected; `DocumentToolConfig::activation_skills` is retained for a
+  future dynamic activation unit. A resumed Session therefore gets the tools
+  whenever the deployment selects them, not only after a recorded declaration.
+- **Unavailable engine.** The CLI builds `OfficeKit` over `UnavailableEngine`,
+  so conversion/recalculation and LibreOffice image rendering fail with
+  `OFFICE_UNAVAILABLE` and the oracle hint; PDF image rendering still uses
+  Poppler from PATH. A native adapter can be injected through the same
+  `DocumentEngine` seam.
+- **Image mode.** `DSH_OFFICE_IMAGES=allow` writes PNGs under
+  `<output>/attachments` and returns attachment blocks; the default `omit`
+  refuses render with `MODEL_DOES_NOT_SUPPORT_IMAGES`, matching the current
+  DeepSeek adapter, which has no image input. No image is silently dropped.
+- **Disposal.** The Office surface owns the provider, so `ToolSurface::dispose`
+  stops the queue, joins conversions, removes saved outputs, and disposes the
+  engine.
+
+## D-044 - Connector CLI runtime uses string kinds/phases and a command seam
+
+`crates/dsh-cli-account` ports the CLI account runtime before the concrete
+process executor.
+
+- **Strings instead of TS unions.** `kind`, `phase`, and command identifiers are
+  `String`s, so the runtime stays non-generic in those dimensions; the
+  connectors map their enums at the boundary. The oracle's compile-time union
+  safety is lost, but every value is still compared and reported verbatim.
+- **Typed cancellation/busy/disposed errors.** The JS runtime throws plain
+  errors and relies on the abort reason. The port uses
+  `CliAccountError { code, message }` with `CLI_ACCOUNT_BUSY`,
+  `CLI_ACCOUNT_DISPOSED`, and `CLI_ACCOUNT_CANCELLED`; `start` returns an error
+  instead of throwing.
+- **Observer panics are contained.** `observe` listeners are `Fn() + Send +
+  Sync`; a panic is caught with `catch_unwind`, logged as
+  `<name>: account observer failed`, and does not stop other listeners or the
+  operation. The warning never includes the panic payload.
+- **Trusted links.** `offer` parses with `url::Url`, requires `https`, no user
+  or password, and a configured host or `.subdomain`; it stores `url.as_str()`
+  and clears it on stage and cancellation. Late offers after cancellation or
+  settlement return false.
+- **Executor seam.** The runtime holds `Arc<dyn CliCommandExecutor>`; the
+  concrete streaming process runner is W9.3bo. The control records the command
+  before calling the executor and fills the exit code only when the executor
+  returns one, so lookup/spawn failures keep a null exit code.
+- **Context registration is host-side.** `cli_path_context_text` is ported for
+  both dialects, but the system-prompt context registration (named, ordered,
+  `ready`-gated) belongs to the CLI host and is not wired here.
+- **Locales.** `account_text` consumes caller-provided dictionaries and requires
+  an `en` entry for the fallback; the real locale tables are W9.3bo.
+
+## D-045 - Connector CLI executor runs a direct child with streamed lines
+
+`crates/dsh-cli-account::executor` ports the concrete CLI process runner.
+
+- **Direct child, kill on drop.** The oracle uses the subprocess runtime's managed
+  range and terminates a whole process group. The port uses `tokio::process`
+  with `kill_on_drop(true)` and `child.kill()`; a descendant that inherits the
+  pipes is handled only by the 2 s post-exit drain bound, not by a group kill.
+  A future managed-subprocess streaming mode can replace this without changing
+  the executor trait.
+- **Streamed line splitting.** Lines end at `\n`, `\r\n`, or a lone `\r`, with
+  `\r\n` split across reads handled by an `after_carriage_return` flag; a line
+  longer than the stream's cap is skipped whole. The unterminated rest is
+  emitted at stream end.
+- **Output caps.** Stdout keeps the first 1 MiB and fails the command when more
+  arrives; stderr keeps the last 4 KiB, cut at a UTF-8 boundary. Both caps match
+  the oracle constants.
+- **Deadline and cancellation.** Commands use the configured deadline or the
+  fixed 10-minute user-facing deadline; caller and executor cancellation kill
+  the child and abort readers. The post-exit join gets 2 s, after which readers
+  are aborted and the accumulated partial output is used.
+- **Error codes.** Spawn, timeout, signal/output, and cancellation use
+  `CLI_ACCOUNT_SPAWN`, `CLI_ACCOUNT_TIMEOUT`, `CLI_ACCOUNT_OUTPUT`, and
+  `CLI_ACCOUNT_CANCELLED`; nonzero exits are returned normally for the caller to
+  interpret.
+- **Deferred.** The Feishu/WeCom locale dictionaries and skill providers are
+  W9.3bp.

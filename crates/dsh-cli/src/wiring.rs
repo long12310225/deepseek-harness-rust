@@ -41,6 +41,8 @@ use dsh_agent_loop::{LoopConfig, LoopDependencies, PreStepContext, PreStepHook, 
 use dsh_fs::Fs;
 use dsh_interaction::ApprovalService;
 use dsh_llm::LlmAdapter;
+use dsh_lsp::{LocalLspComposition, LocalLspServers, LspRegistry, compose_local_servers};
+use dsh_office_kit::{OfficeKit, OfficeKitConfig, UnavailableEngine};
 use dsh_sandbox::SandboxProvider;
 use dsh_session::SessionHandle;
 use dsh_shell::{FixedSandboxPolicy, SandboxPolicyResolver};
@@ -49,6 +51,7 @@ use dsh_subagent::{
     register_control_tools, register_delegation_tool,
 };
 use dsh_team::{DEFAULT_MAX_TASKS, TeamBoard, register_team_tools};
+use dsh_tool_document::{DocumentImageMode, DocumentToolConfig, DocumentTools};
 use dsh_tools::{ToolPipeline, ToolRegistry};
 use serde_json::Value;
 use std::path::Path;
@@ -62,6 +65,14 @@ pub const TEAM_ENV: &str = "DSH_TEAM";
 pub const COMPACTION_CONTEXT_WINDOW_ENV: &str = "DSH_COMPACTION_CONTEXT_WINDOW";
 /// Environment variable naming the JSON compaction policy document.
 pub const COMPACTION_CONFIG_ENV: &str = "DSH_COMPACTION_CONFIG";
+/// Environment variable naming the JSON local LSP server table.
+pub const LSP_CONFIG_ENV: &str = "DSH_LSP_CONFIG";
+/// Environment variable selecting the Office document tools.
+pub const OFFICE_TOOLS_ENV: &str = "DSH_OFFICE_TOOLS";
+/// Environment variable naming the Office output directory.
+pub const OFFICE_OUTPUT_DIR_ENV: &str = "DSH_OFFICE_OUTPUT_DIR";
+/// Environment variable selecting whether rendered images are exposed.
+pub const OFFICE_IMAGES_ENV: &str = "DSH_OFFICE_IMAGES";
 
 /// The sandbox seam the `bash` tool mounts.
 ///
@@ -139,6 +150,10 @@ pub struct ToolSurface {
     pub pre_step: Option<Arc<dyn PreStepHook>>,
     /// The live MCP fleet, when `DSH_MCP_CONFIG` named servers.
     mcp: Option<Arc<dsh_mcp::McpRegistry>>,
+    /// The composed local LSP providers, when `DSH_LSP_CONFIG` named servers.
+    lsp: Option<LspSurface>,
+    /// The composed Office provider and tools, when `DSH_OFFICE_TOOLS` is on.
+    office: Option<OfficeSurface>,
 }
 
 /// What the deployment asked this build to mount.
@@ -155,6 +170,14 @@ pub struct SurfaceSelection {
     pub compaction_config: Option<String>,
     /// MCP server document text, when `DSH_MCP_CONFIG` named a file.
     pub mcp_config: Option<String>,
+    /// Local LSP server-table text, when `DSH_LSP_CONFIG` named a file.
+    pub lsp_config: Option<String>,
+    /// Whether the Office document tools are mounted.
+    pub office_tools: bool,
+    /// Absolute Office output directory.
+    pub office_output_dir: std::path::PathBuf,
+    /// Whether render returns image attachments rather than refusing.
+    pub office_images: bool,
 }
 
 impl SurfaceSelection {
@@ -166,6 +189,15 @@ impl SurfaceSelection {
                 let path = std::path::PathBuf::from(path);
                 Some(std::fs::read_to_string(&path).map_err(|error| {
                     format!("{MCP_CONFIG_ENV} ({}): {error}", path.to_string_lossy())
+                })?)
+            }
+        };
+        let lsp_config = match std::env::var_os(LSP_CONFIG_ENV) {
+            None => None,
+            Some(path) => {
+                let path = std::path::PathBuf::from(path);
+                Some(std::fs::read_to_string(&path).map_err(|error| {
+                    format!("{LSP_CONFIG_ENV} ({}): {error}", path.to_string_lossy())
                 })?)
             }
         };
@@ -198,11 +230,29 @@ impl SurfaceSelection {
                 })?)
             }
         };
+        let office_tools = match std::env::var(OFFICE_TOOLS_ENV) {
+            Err(std::env::VarError::NotPresent) => false,
+            Err(error) => return Err(format!("{OFFICE_TOOLS_ENV}: {error}")),
+            Ok(value) => parse_switch(OFFICE_TOOLS_ENV, Some(&value))?,
+        };
+        let office_output_dir = std::env::var_os(OFFICE_OUTPUT_DIR_ENV).map_or_else(
+            || std::env::temp_dir().join("dsh-office-kit"),
+            std::path::PathBuf::from,
+        );
+        let office_images = match std::env::var(OFFICE_IMAGES_ENV) {
+            Err(std::env::VarError::NotPresent) => false,
+            Err(error) => return Err(format!("{OFFICE_IMAGES_ENV}: {error}")),
+            Ok(value) => parse_image_mode(Some(&value))?,
+        };
         Ok(Self {
             team_enabled: team_enabled_from_env()?,
             compaction_window,
             compaction_config,
             mcp_config,
+            lsp_config,
+            office_tools,
+            office_output_dir,
+            office_images,
         })
     }
 }
@@ -216,6 +266,12 @@ impl ToolSurface {
         self.manager.drain().await;
         if let Some(mcp) = &self.mcp {
             mcp.dispose().await;
+        }
+        if let Some(lsp) = &self.lsp {
+            lsp.dispose().await;
+        }
+        if let Some(office) = &self.office {
+            office.dispose().await;
         }
     }
 }
@@ -233,9 +289,18 @@ pub async fn compose_selected(
     let team_enabled = selection.team_enabled;
     let compaction = compaction_hook(&request, &selection)?;
     let mcp = connect_mcp(selection.mcp_config.as_deref()).await?;
+    let lsp = match selection.lsp_config.as_deref() {
+        None => None,
+        Some(text) => Some(compose_lsp(text)?),
+    };
+    let office = if selection.office_tools {
+        Some(compose_office(&selection.office_output_dir, selection.office_images).await?)
+    } else {
+        None
+    };
     // Assembled before the request is consumed: the prompt must describe every
     // service the registry is about to mount.
-    let system = system_prompt(&request, team_enabled, mcp.as_deref());
+    let system = system_prompt(&request, team_enabled, mcp.as_deref(), lsp.is_some());
 
     let mut registry = ToolRegistry::new();
     register_base_tools(
@@ -248,6 +313,14 @@ pub async fn compose_selected(
     if let Some(mcp) = &mcp {
         mcp.register_tools(&mut registry)?;
         mcp.register_resource_tools(&mut registry)?;
+    }
+    if let Some(lsp) = &lsp {
+        registry.register(Arc::new(lsp.tool()?))?;
+    }
+    if let Some(office) = &office {
+        for tool in &office.tools {
+            registry.register(Arc::clone(tool))?;
+        }
     }
 
     // Cycle break: the manager is created over an empty slot, its tools are
@@ -298,6 +371,8 @@ pub async fn compose_selected(
         system,
         pre_step: compaction.hook,
         mcp,
+        lsp,
+        office,
     })
 }
 
@@ -353,6 +428,7 @@ fn system_prompt(
     request: &SurfaceRequest<'_>,
     team_enabled: bool,
     mcp: Option<&dsh_mcp::McpRegistry>,
+    lsp_enabled: bool,
 ) -> String {
     let mut sections: Vec<String> = vec![request.system.clone()];
     sections.push(dsh_subagent::subagent_identity_text(
@@ -368,6 +444,9 @@ fn system_prompt(
     if !team_policy.is_empty() {
         sections.push(team_policy.to_owned());
     }
+    if lsp_enabled {
+        sections.push(dsh_tool_lsp::LSP_PROMPT_TEXT.to_owned());
+    }
     if let Some(mcp) = mcp {
         for server in mcp.servers() {
             let instructions = server.instructions();
@@ -380,6 +459,89 @@ fn system_prompt(
         }
     }
     sections.join("\n\n")
+}
+
+/// The composed local LSP providers and the registry their routes live in.
+struct LspSurface {
+    registry: Arc<LspRegistry>,
+    composition: LocalLspComposition,
+}
+
+impl LspSurface {
+    fn tool(&self) -> Result<dsh_tool_lsp::LspTool, String> {
+        dsh_tool_lsp::LspTool::new(
+            Arc::clone(&self.registry),
+            dsh_tool_lsp::LspToolConfig::default(),
+        )
+        .map_err(|error| format!("{}: {}", error.code, error.message))
+    }
+
+    async fn dispose(&self) {
+        self.composition.dispose().await;
+    }
+}
+
+/// Parse the local LSP server table and compose its providers.
+fn compose_lsp(text: &str) -> Result<LspSurface, String> {
+    let servers = LocalLspServers::parse(text)
+        .map_err(|error| format!("{}: {}", error.code, error.message))?;
+    let registry = Arc::new(LspRegistry::new());
+    let composition = compose_local_servers(&servers, &registry)
+        .map_err(|error| format!("{}: {}", error.code, error.message))?;
+    Ok(LspSurface {
+        registry,
+        composition,
+    })
+}
+
+/// The composed Office provider and the tools it backs.
+struct OfficeSurface {
+    kit: Arc<OfficeKit>,
+    tools: Vec<Arc<dyn dsh_tools::Tool>>,
+}
+
+impl OfficeSurface {
+    async fn dispose(&self) {
+        self.kit.dispose().await;
+    }
+}
+
+/// Build the Office provider over the unavailable native-engine seam and its
+/// three document tools.
+async fn compose_office(directory: &Path, images: bool) -> Result<OfficeSurface, String> {
+    let directory = if directory.as_os_str().is_empty() {
+        std::env::temp_dir().join("dsh-office-kit")
+    } else {
+        directory.to_path_buf()
+    };
+    let config = OfficeKitConfig {
+        output_directory: directory.clone(),
+        ..OfficeKitConfig::default()
+    };
+    let image_mode = if images {
+        DocumentImageMode::Files {
+            directory: directory.join("attachments"),
+        }
+    } else {
+        DocumentImageMode::Omit
+    };
+    let kit = OfficeKit::new(config, Arc::new(UnavailableEngine), |message| {
+        eprintln!("[office-kit] {message}");
+    })
+    .await
+    .map_err(|error| format!("{}: {}", error.code, error.message))?;
+    let kit = Arc::new(kit);
+    let tools = Arc::new(DocumentTools::new(
+        Arc::clone(&kit),
+        DocumentToolConfig {
+            image_mode,
+            ..DocumentToolConfig::default()
+        },
+    ));
+    Ok(OfficeSurface {
+        kit,
+        tools: tools.tools(),
+    })
 }
 
 /// Read Team mode from the environment.
@@ -396,11 +558,25 @@ fn team_enabled_from_env() -> Result<bool, String> {
 
 /// Parse one Team-mode selection.
 fn parse_team_mode(value: Option<&str>) -> Result<bool, String> {
+    parse_switch(TEAM_ENV, value)
+}
+
+fn parse_switch(name: &str, value: Option<&str>) -> Result<bool, String> {
     match value.map(str::trim) {
         None | Some("" | "0" | "off" | "false") => Ok(false),
         Some("1" | "on" | "true") => Ok(true),
         Some(other) => Err(format!(
-            "{TEAM_ENV} must be one of 0, 1, off, on, false, true (got {other:?})"
+            "{name} must be one of 0, 1, off, on, false, true (got {other:?})"
+        )),
+    }
+}
+
+fn parse_image_mode(value: Option<&str>) -> Result<bool, String> {
+    match value.map(str::trim) {
+        None | Some("" | "0" | "off" | "false" | "omit") => Ok(false),
+        Some("1" | "on" | "true" | "allow") => Ok(true),
+        Some(other) => Err(format!(
+            "{OFFICE_IMAGES_ENV} must be one of 0, 1, off, on, false, true, omit, allow (got {other:?})"
         )),
     }
 }
@@ -802,6 +978,131 @@ mod tests {
             1
         );
         surface.dispose().await;
+    }
+
+    #[tokio::test]
+    async fn lsp_configuration_mounts_the_tool_and_prompt() {
+        let agent = dsh_agent::Agent::new(
+            dsh_agent::AgentId::new("root"),
+            SessionStore::new(dsh_session::SessionHeader::new(
+                SessionId::new("root-session"),
+                1,
+            )),
+        );
+        let command = std::env::current_exe()
+            .expect("test executable")
+            .to_string_lossy()
+            .into_owned();
+        let table = serde_json::json!({
+            "servers": {
+                "ts": {
+                    "command": command,
+                    "extensionToLanguage": { ".ts": "typescript" }
+                }
+            }
+        })
+        .to_string();
+        let surface = compose_selected(
+            request(
+                &agent,
+                Arc::new(dsh_llm_replay::ReplayAdapter::new(
+                    "replay",
+                    text_script("unused"),
+                )),
+            ),
+            SurfaceSelection {
+                lsp_config: Some(table),
+                ..SurfaceSelection::default()
+            },
+        )
+        .await
+        .expect("compose");
+        assert!(surface.registry.names().contains(&"lsp".to_owned()));
+        assert!(surface.system.contains(dsh_tool_lsp::LSP_PROMPT_TEXT));
+        surface.dispose().await;
+
+        let error = compose_selected(
+            request(
+                &agent,
+                Arc::new(dsh_llm_replay::ReplayAdapter::new(
+                    "replay",
+                    text_script("unused"),
+                )),
+            ),
+            SurfaceSelection {
+                lsp_config: Some("{\"servers\":{}}".to_owned()),
+                ..SurfaceSelection::default()
+            },
+        )
+        .await
+        .err()
+        .expect("an empty server table is refused");
+        assert!(error.contains("at least one server"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn office_tools_mount_only_when_selected() {
+        let agent = dsh_agent::Agent::new(
+            dsh_agent::AgentId::new("root"),
+            SessionStore::new(dsh_session::SessionHeader::new(
+                SessionId::new("root-session"),
+                1,
+            )),
+        );
+        let adapter = || {
+            Arc::new(dsh_llm_replay::ReplayAdapter::new(
+                "replay",
+                text_script("unused"),
+            ))
+        };
+        let default_surface =
+            compose_selected(request(&agent, adapter()), SurfaceSelection::default())
+                .await
+                .expect("compose");
+        assert!(
+            !default_surface
+                .registry
+                .names()
+                .contains(&"document_render".to_owned())
+        );
+        default_surface.dispose().await;
+
+        let directory = tempfile::tempdir().expect("temp");
+        let surface = compose_selected(
+            request(&agent, adapter()),
+            SurfaceSelection {
+                office_tools: true,
+                office_output_dir: directory.path().join("office"),
+                office_images: false,
+                ..SurfaceSelection::default()
+            },
+        )
+        .await
+        .expect("compose office");
+        for name in [
+            "document_render",
+            "document_convert",
+            "document_recalculate",
+        ] {
+            assert!(
+                surface.registry.names().contains(&name.to_owned()),
+                "{name}"
+            );
+        }
+        surface.dispose().await;
+
+        let error = compose_selected(
+            request(&agent, adapter()),
+            SurfaceSelection {
+                office_tools: true,
+                office_output_dir: std::path::PathBuf::from("relative"),
+                ..SurfaceSelection::default()
+            },
+        )
+        .await
+        .err()
+        .expect("relative output directory");
+        assert!(error.contains("absolute"), "{error}");
     }
 
     #[tokio::test]

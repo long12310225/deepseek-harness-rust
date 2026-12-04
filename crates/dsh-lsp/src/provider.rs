@@ -13,6 +13,7 @@ use crate::registry::LspProvider;
 use crate::seam::{LspProviderQuery, LspQueryResult};
 use async_trait::async_trait;
 use dsh_subprocess::merged_environment;
+use serde::Deserialize;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -26,7 +27,8 @@ use url::Url;
 pub const MAX_TIMER_DELAY_MS: u64 = 2_147_483_647;
 
 /// One local server configuration, with the oracle's defaults.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
 pub struct LocalLspConfig {
     /// Executable to spawn (absolute, or resolved on PATH).
     pub command: String,
@@ -119,8 +121,11 @@ pub fn resolve_executable(
     let explicit = command.contains('/') || command.contains('\\');
     let path = Path::new(command);
     if path.is_absolute() || explicit {
-        return if path.is_file() {
-            Ok(path.to_path_buf())
+        if is_executable_file(path) {
+            return Ok(path.to_path_buf());
+        }
+        return if path.exists() {
+            Err(not_executable(command))
         } else {
             Err(not_found(command))
         };
@@ -133,7 +138,7 @@ pub fn resolve_executable(
     let separator = if cfg!(windows) { ';' } else { ':' };
     for directory in path_var.split(separator).filter(|part| !part.is_empty()) {
         let candidate = Path::new(directory).join(command);
-        if candidate.is_file() {
+        if is_executable_file(&candidate) {
             return Ok(candidate);
         }
         #[cfg(windows)]
@@ -144,7 +149,7 @@ pub fn resolve_executable(
                 .unwrap_or_else(|| ".COM;.EXE;.BAT;.CMD".to_owned());
             for extension in extensions.split(';').filter(|part| !part.is_empty()) {
                 let candidate = Path::new(directory).join(format!("{command}{extension}"));
-                if candidate.is_file() {
+                if is_executable_file(&candidate) {
                     return Ok(candidate);
                 }
             }
@@ -157,6 +162,29 @@ fn not_found(command: &str) -> LspError {
     LspError::invalid_config(format!(
         "lsp-stdio: command \"{command}\" was not found on PATH"
     ))
+}
+
+fn not_executable(command: &str) -> LspError {
+    LspError::invalid_config(format!(
+        "lsp-stdio: command \"{command}\" is not an executable file"
+    ))
+}
+
+fn is_executable_file(path: &Path) -> bool {
+    if !path.is_file() {
+        return false;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        path.metadata()
+            .map(|metadata| metadata.permissions().mode() & 0o111 != 0)
+            .unwrap_or(false)
+    }
+    #[cfg(not(unix))]
+    {
+        true
+    }
 }
 
 type PoolEntry = Arc<AsyncMutex<Option<LspInstance>>>;
@@ -432,4 +460,129 @@ fn file_url(path: &Path) -> Result<String, LspError> {
                 format!("path \"{}\" has no file URL", path.display()),
             )
         })
+}
+
+/// The host configuration table: provider id → local server configuration.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalLspServers {
+    /// Non-empty table of stable provider ids to independent server configs.
+    pub servers: BTreeMap<String, LocalLspConfig>,
+}
+
+impl LocalLspServers {
+    /// Parse the JSON configuration document.
+    ///
+    /// # Errors
+    ///
+    /// `LSP_INVALID_CONFIG` when the document is not valid JSON for the table.
+    pub fn parse(text: &str) -> Result<Self, LspError> {
+        serde_json::from_str(text).map_err(|error| {
+            LspError::invalid_config(format!("lsp-stdio: invalid config: {error}"))
+        })
+    }
+
+    /// Validate every server entry before any provider is published.
+    ///
+    /// # Errors
+    ///
+    /// `LSP_INVALID_CONFIG` for an empty table, an empty provider id, or a
+    /// malformed server bound.
+    pub fn validate(&self) -> Result<(), LspError> {
+        if self.servers.is_empty() {
+            return Err(LspError::invalid_config(
+                "lsp-stdio: servers must contain at least one server",
+            ));
+        }
+        for (provider_id, config) in &self.servers {
+            if provider_id.trim().is_empty() {
+                return Err(LspError::invalid_config(
+                    "lsp-stdio: server ids must be non-empty strings",
+                ));
+            }
+            config.validate(provider_id)?;
+        }
+        Ok(())
+    }
+
+    /// Validate every entry, then resolve every executable before returning any
+    /// provider, matching the oracle's all-or-nothing setup.
+    ///
+    /// # Errors
+    ///
+    /// A validation failure, a malformed extension table, or an executable that
+    /// is missing or not executable.
+    pub fn build(&self) -> Result<Vec<LocalLspProvider>, LspError> {
+        self.validate()?;
+        let mut providers = Vec::with_capacity(self.servers.len());
+        for (provider_id, config) in &self.servers {
+            providers.push(LocalLspProvider::new(provider_id.clone(), config.clone())?);
+        }
+        Ok(providers)
+    }
+}
+
+/// The providers and registry routes one server table installed.
+#[derive(Debug)]
+pub struct LocalLspComposition {
+    providers: Vec<Arc<LocalLspProvider>>,
+    registrations: Vec<crate::registry::LspRegistration>,
+}
+
+impl LocalLspComposition {
+    /// The shared providers, for host disposal and inspection.
+    #[must_use]
+    pub fn providers(&self) -> &[Arc<LocalLspProvider>] {
+        &self.providers
+    }
+
+    /// The registry routes this composition installed, released on drop.
+    #[must_use]
+    pub fn registrations(&self) -> &[crate::registry::LspRegistration] {
+        &self.registrations
+    }
+
+    /// Dispose every live server instance. The registry routes are released
+    /// when this composition and its registrations drop.
+    pub async fn dispose(&self) {
+        for provider in &self.providers {
+            provider.dispose_all().await;
+        }
+    }
+}
+
+/// Build the configured providers and register them in one registry.
+///
+/// Every entry is validated and every executable resolved before the first
+/// route is published. A registry conflict releases the routes installed so far
+/// and publishes nothing.
+///
+/// # Errors
+///
+/// A server-table, executable-resolution, or registry-conflict failure.
+pub fn compose_local_servers(
+    servers: &LocalLspServers,
+    registry: &crate::registry::LspRegistry,
+) -> Result<LocalLspComposition, LspError> {
+    let built = servers.build()?;
+    let mut providers = Vec::with_capacity(built.len());
+    let mut registrations = Vec::with_capacity(built.len());
+    for provider in built {
+        let provider = Arc::new(provider);
+        let shared: Arc<dyn crate::registry::LspProvider> = provider.clone();
+        match registry.register_provider(shared) {
+            Ok(registration) => {
+                registrations.push(registration);
+                providers.push(provider);
+            }
+            Err(error) => {
+                drop(registrations);
+                return Err(error);
+            }
+        }
+    }
+    Ok(LocalLspComposition {
+        providers,
+        registrations,
+    })
 }

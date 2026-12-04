@@ -12,8 +12,10 @@ repository.workspace = true
 async-trait.workspace = true
 dsh-tools = { path = "../dsh-tools", version = "0.1.0" }
 serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
 walkdir.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
-tokio.workspace = true

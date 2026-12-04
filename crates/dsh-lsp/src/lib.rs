@@ -23,7 +23,10 @@ pub use error::{LSP_ERROR_CODES, LspError};
 pub use framing::{MAX_HEADER_BYTES, MessageDecoder, encode_message};
 pub use instance::{HostSource, InstanceSpec, LspInstance};
 pub use process::{LspProcess, LspProcessSpec};
-pub use provider::{LocalLspConfig, LocalLspProvider, MAX_TIMER_DELAY_MS, resolve_executable};
+pub use provider::{
+    LocalLspComposition, LocalLspConfig, LocalLspProvider, LocalLspServers, MAX_TIMER_DELAY_MS,
+    compose_local_servers, resolve_executable,
+};
 pub use registry::{LspProvider, LspRegistration, LspRegistry, final_extension};
 pub use seam::{
     LspHover, LspLocation, LspOperation, LspPosition, LspProviderQuery, LspQueryRequest,

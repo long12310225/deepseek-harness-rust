@@ -449,6 +449,12 @@ impl UpstreamRegistration {
         &self.location.directory
     }
 
+    /// The provider name a skill registration uses.
+    #[must_use]
+    pub fn provider_name(&self) -> &str {
+        &self.provider
+    }
+
     /// Whether the pinned files are in place.
     #[must_use]
     pub fn installed(&self) -> bool {
@@ -547,6 +553,29 @@ impl UpstreamRegistration {
     /// place or a download is running. A failed background download is logged
     /// and cleared, so a later `install` tries again.
     pub fn start(self: &Arc<Self>, client: reqwest::Client, config: StartConfig) {
+        self.start_with(
+            client,
+            config,
+            tokio_util::sync::CancellationToken::new(),
+            || {},
+        );
+    }
+
+    /// Start the background download and report its settlement.
+    ///
+    /// `external` cancels a running download when the registration's provider
+    /// or plugin lifetime ends. `settled` runs once after the download settles
+    /// unless the registration was disposed; a skill provider uses it to
+    /// invalidate its catalog after new files are published.
+    pub fn start_with<Settled>(
+        self: &Arc<Self>,
+        client: reqwest::Client,
+        config: StartConfig,
+        external: tokio_util::sync::CancellationToken,
+        settled: Settled,
+    ) where
+        Settled: FnOnce() + Send + 'static,
+    {
         if self.disposed.load(Ordering::Acquire) || self.installed() {
             return;
         }
@@ -566,6 +595,13 @@ impl UpstreamRegistration {
             let Some(this) = weak.upgrade() else {
                 return;
             };
+            let bridge = tokio::spawn({
+                let token = token.clone();
+                async move {
+                    external.cancelled().await;
+                    token.cancel();
+                }
+            });
             let mut download_warn = |message: &str, error: &ArchiveFetchError| {
                 eprintln!("[upstream-skills] {provider}: {message}: {error}");
             };
@@ -588,9 +624,14 @@ impl UpstreamRegistration {
                     &mut prune_warn,
                 )
                 .await;
+            bridge.abort();
             let mut slot = this.start_download.lock().await;
             if slot.as_ref() == Some(&token) {
                 *slot = None;
+            }
+            drop(slot);
+            if !this.disposed.load(Ordering::Acquire) {
+                settled();
             }
         });
     }

@@ -1180,8 +1180,13 @@ mod registry_tests {
 
 #[cfg(unix)]
 mod provider_tests {
-    use crate::provider::{LocalLspConfig, LocalLspProvider, resolve_executable};
+    use crate::provider::{
+        LocalLspConfig, LocalLspProvider, LocalLspServers, compose_local_servers,
+        resolve_executable,
+    };
     use crate::registry::LspProvider;
+    use crate::registry::LspRegistry;
+    use crate::seam::LspQueryRequest;
     use crate::seam::{LspHover, LspOperation, LspPosition, LspProviderQuery, LspQueryResult};
     use std::collections::BTreeMap;
     use std::os::unix::fs::PermissionsExt;
@@ -1338,5 +1343,143 @@ process.stdin.on('data',(chunk)=>{buf=Buffer.concat([buf,chunk]);for(;;){const i
             .await
             .expect_err("large");
         assert_eq!(error.code, "FS_TOO_LARGE");
+    }
+    #[test]
+    fn parses_the_server_table_with_every_default() {
+        let table = LocalLspServers::parse(
+            r#"{"servers":{"ts":{"command":"node","extensionToLanguage":{".ts":"typescript"}}}}"#,
+        )
+        .expect("table");
+        let config = &table.servers["ts"];
+        assert_eq!(config.command, "node");
+        assert!(config.args.is_empty());
+        assert!(config.env.is_empty());
+        assert_eq!(
+            config.extension_to_language.get(".ts").map(String::as_str),
+            Some("typescript")
+        );
+        assert_eq!(config.initialization_options, serde_json::Value::Null);
+        assert_eq!(config.configuration, serde_json::Value::Null);
+        assert_eq!(config.max_message_bytes, 16_000_000);
+        assert_eq!(config.max_stderr_bytes, 1_000_000);
+        assert_eq!(config.max_document_bytes, 4_000_000);
+        assert_eq!(config.shutdown_timeout_ms, 5_000);
+        assert_eq!(config.kill_grace_ms, 2_000);
+        assert!(LocalLspServers::parse("{}").is_err());
+        assert!(LocalLspServers::parse("{").is_err());
+    }
+
+    #[test]
+    fn rejects_an_empty_server_table_and_empty_ids() {
+        let empty = LocalLspServers {
+            servers: BTreeMap::new(),
+        };
+        let error = empty.validate().expect_err("empty table");
+        assert!(error.message.contains("at least one server"), "{error}");
+
+        let mut table = LocalLspServers::parse(
+            r#"{"servers":{"ts":{"command":"node","extensionToLanguage":{".ts":"typescript"}}}}"#,
+        )
+        .expect("table");
+        table.servers.insert("  ".to_owned(), config());
+        let error = table.validate().expect_err("empty id");
+        assert!(
+            error
+                .message
+                .contains("server ids must be non-empty strings"),
+            "{error}"
+        );
+
+        let mut table = LocalLspServers::parse(
+            r#"{"servers":{"bad":{"command":"node","extensionToLanguage":{".ts":"typescript"}}}}"#,
+        )
+        .expect("table");
+        table.servers.get_mut("bad").expect("entry").kill_grace_ms = 0;
+        let error = table.validate().expect_err("timer");
+        assert!(error.message.contains("servers.bad.killGraceMs"), "{error}");
+    }
+
+    #[test]
+    fn refuses_a_command_that_is_not_an_executable_file() {
+        let temp = tempfile::tempdir().expect("temp");
+        let plain = temp.path().join("plain.txt");
+        std::fs::write(&plain, "plain text").expect("write");
+        std::fs::set_permissions(&plain, std::fs::Permissions::from_mode(0o644)).expect("mode");
+        let error =
+            resolve_executable(plain.to_str().expect("path"), &BTreeMap::new()).expect_err("file");
+        assert!(
+            error.message.contains("is not an executable file"),
+            "{error}"
+        );
+        let error = resolve_executable(temp.path().to_str().expect("path"), &BTreeMap::new())
+            .expect_err("directory");
+        assert!(
+            error.message.contains("is not an executable file"),
+            "{error}"
+        );
+    }
+
+    #[tokio::test]
+    async fn composes_routes_and_rolls_back_on_a_conflict() {
+        if !node_available() {
+            return;
+        }
+        let first = LocalLspServers::parse(
+            r#"{"servers":{"ts":{"command":"node","extensionToLanguage":{".ts":"typescript"}}}}"#,
+        )
+        .expect("first table");
+        let registry = LspRegistry::new();
+        let composition = compose_local_servers(&first, &registry).expect("composed");
+        assert_eq!(composition.providers().len(), 1);
+
+        let overlapping = LocalLspServers::parse(
+            r#"{"servers":{"js":{"command":"node","extensionToLanguage":{".js":"javascript"}},"ts2":{"command":"node","extensionToLanguage":{".ts":"typescript"}}}}"#,
+        )
+        .expect("overlapping table");
+        let error = compose_local_servers(&overlapping, &registry).expect_err("conflict");
+        assert_eq!(error.code, "LSP_CONFLICT");
+        let request = LspQueryRequest {
+            operation: LspOperation::Hover,
+            file_path: "a.js".to_owned(),
+            position: LspPosition {
+                line: 0,
+                character: 0,
+            },
+            workspace_root: "/".to_owned(),
+        };
+        let error = registry
+            .query(&request, None)
+            .await
+            .expect_err("rolled back");
+        assert_eq!(error.code, "LSP_UNAVAILABLE");
+        composition.dispose().await;
+    }
+
+    #[tokio::test]
+    async fn resolves_every_executable_before_publishing_any_route() {
+        if !node_available() {
+            return;
+        }
+        let table = LocalLspServers::parse(
+            r#"{"servers":{"ok":{"command":"node","extensionToLanguage":{".ts":"typescript"}},"missing":{"command":"definitely-not-a-real-lsp-binary-xyz","extensionToLanguage":{".py":"python"}}}}"#,
+        )
+        .expect("table");
+        let registry = LspRegistry::new();
+        let error = compose_local_servers(&table, &registry).expect_err("missing executable");
+        assert!(error.message.contains("was not found on PATH"), "{error}");
+        let request = LspQueryRequest {
+            operation: LspOperation::Hover,
+            file_path: "a.ts".to_owned(),
+            position: LspPosition {
+                line: 0,
+                character: 0,
+            },
+            workspace_root: "/".to_owned(),
+        };
+        let error = registry
+            .query(&request, None)
+            .await
+            .expect_err("nothing published");
+        assert_eq!(error.code, "LSP_UNAVAILABLE");
     }
 }
