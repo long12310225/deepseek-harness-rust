@@ -155,8 +155,13 @@ impl ToolBindings {
                     if let Some(limit) = allowance.filter(|limit| number > *limit) {
                         let message =
                             tool_call_limit_message(&entry, limit, number, calls_per_minute);
-                        abort.cancel(message.clone());
-                        return Err(message);
+                        abort.cancel(message);
+                        // Do not race the abort signal with a JS exception:
+                        // the oracle reports an aborted program, not an
+                        // exception. The run loop observes the cancelled
+                        // token and aborts the worker.
+                        return std::future::pending::<Result<PtcBindingResolution, String>>()
+                            .await;
                     }
                     bridge.call(&name, number, args).await
                 })
