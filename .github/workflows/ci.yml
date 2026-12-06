@@ -67,7 +67,7 @@ jobs:
               assert token in text, token
           PY
       - name: Verify the release configuration
-        run: scripts/verify-release.sh
+        run: bash scripts/verify-release.sh
       - name: Lint the packaging scripts
         run: |
           sudo apt-get update
@@ -92,6 +92,8 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-audit
+      - run: sudo apt-get update
+      - run: sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev patchelf
       - run: cargo nextest run --workspace
       - run: cargo deny check
       - run: cargo audit
