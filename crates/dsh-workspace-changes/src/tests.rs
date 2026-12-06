@@ -41,6 +41,7 @@ fn durable_paths_keep_cwd_relatives_and_absolute_elsewhere() {
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn temporary_paths_match_raw_and_canonical_roots_without_prefix_false_positives() {
     let roots = default_temporary_roots();
@@ -54,6 +55,7 @@ fn temporary_paths_match_raw_and_canonical_roots_without_prefix_false_positives(
     );
 }
 
+#[cfg(unix)]
 #[test]
 fn canonical_path_resolves_missing_files_through_the_nearest_existing_ancestor() {
     let temp = tempfile::tempdir().expect("temp");
@@ -462,10 +464,7 @@ async fn locates_snapshots_blobs_diffs_links_and_ignores() {
         .await
         .expect("locate")
         .expect("repository");
-    assert_eq!(
-        workspace.root,
-        std::fs::canonicalize(repo.path()).expect("canonical")
-    );
+    assert_eq!(workspace.root, super::paths::canonical_path(repo.path()));
 
     let tree = snapshot_tree(&git, &workspace, None)
         .await

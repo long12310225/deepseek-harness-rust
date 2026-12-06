@@ -9,6 +9,27 @@ use crate::types::RestoreWorktreeRequest;
 use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
 
+fn canonical_existing(path: &Path) -> Option<PathBuf> {
+    std::fs::canonicalize(path).ok().map(simplify_windows)
+}
+
+#[cfg(windows)]
+fn simplify_windows(path: PathBuf) -> PathBuf {
+    let text = path.to_string_lossy();
+    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+        return PathBuf::from(format!(r"\\{rest}"));
+    }
+    if let Some(rest) = text.strip_prefix(r"\\?\") {
+        return PathBuf::from(rest);
+    }
+    path
+}
+
+#[cfg(not(windows))]
+fn simplify_windows(path: PathBuf) -> PathBuf {
+    path
+}
+
 /// Resolved canonical locations of a recorded checkout that validation
 /// confirmed.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -29,7 +50,7 @@ pub(crate) async fn checkout_identity(
     directory: &str,
     request: &RestoreWorktreeRequest,
 ) -> Result<Option<CheckoutIdentity>, WorktreeError> {
-    let Ok(root) = std::fs::canonicalize(&request.repository_root) else {
+    let Some(root) = canonical_existing(&request.repository_root) else {
         return Ok(None);
     };
     if path_text(&root) != path_text(&request.repository_root) {
@@ -216,13 +237,13 @@ pub(crate) fn same_path(left: &Path, right: &Path) -> bool {
 /// Resolve a path for a target that may not exist, canonicalizing the nearest
 /// existing ancestor and re-appending the missing suffix.
 pub(crate) fn resolve_target(path: &Path) -> PathBuf {
-    if let Ok(canonical) = std::fs::canonicalize(path) {
+    if let Some(canonical) = canonical_existing(path) {
         return canonical;
     }
     let mut missing: Vec<OsString> = Vec::new();
     let mut current = path.to_path_buf();
     loop {
-        if let Ok(mut canonical) = std::fs::canonicalize(&current) {
+        if let Some(mut canonical) = canonical_existing(&current) {
             for name in missing.iter().rev() {
                 canonical.push(name);
             }
