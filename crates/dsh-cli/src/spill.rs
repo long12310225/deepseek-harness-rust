@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use dsh_spill::{LocalSpillStore, SpillPolicyConfig, SpillToolPolicy};
-use dsh_tools::ToolPipeline;
+use dsh_tools::{AsyncPostToolPolicy, PtcDispatchPolicy, ToolPipeline};
 
 /// Environment variable enabling spill with a maximum inline token budget.
 pub const SPILL_MAX_INLINE_TOKENS_ENV: &str = "DSH_SPILL_MAX_INLINE_TOKENS";
@@ -48,7 +48,13 @@ pub fn mount(
         Arc::new(|warning| eprintln!("[spill] {warning}")),
     )
     .map_err(|error| error.to_string())?;
-    pipeline.async_post.push(Arc::new(policy));
+    let policy = Arc::new(policy);
+    pipeline
+        .async_post
+        .push(Arc::clone(&policy) as Arc<dyn AsyncPostToolPolicy>);
+    pipeline
+        .ptc_dispatch
+        .push(policy as Arc<dyn PtcDispatchPolicy>);
     Ok(())
 }
 
@@ -62,6 +68,7 @@ mod tests {
         let mut pipeline = ToolPipeline::default();
         mount(&mut pipeline, 1000, Some(directory.path())).expect("mount");
         assert_eq!(pipeline.async_post.len(), 1);
+        assert_eq!(pipeline.ptc_dispatch.len(), 1);
         assert!(pipeline.post.is_empty());
     }
 }

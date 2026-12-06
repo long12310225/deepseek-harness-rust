@@ -67,7 +67,7 @@ jobs:
               assert token in text, token
           PY
       - name: Verify the release configuration
-        run: scripts/verify-release.sh
+        run: bash scripts/verify-release.sh
       - name: Lint the packaging scripts
         run: |
           sudo apt-get update
@@ -92,6 +92,14 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-audit
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - run: npm install --global pnpm@11
+      - run: pnpm -C sidecar/plugin-host install
+      - run: pnpm -C sidecar/plugin-host build
+      - run: sudo apt-get update
+      - run: sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev patchelf
       - run: cargo nextest run --workspace
       - run: cargo deny check
       - run: cargo audit
@@ -105,12 +113,17 @@ jobs:
         with:
           node-version: "24"
       - run: npm install --global pnpm@11
+      - run: pnpm -C sidecar/plugin-host install
+      - run: pnpm -C sidecar/plugin-host build
+      - run: cargo build -p dsh-sandbox --bin windows-acl-run
+      - name: Stage the Windows ACL runner for Tauri
+        run: |
+          New-Item -ItemType Directory -Force desktop/src-tauri/binaries | Out-Null
+          Copy-Item target/debug/windows-acl-run.exe desktop/src-tauri/binaries/windows-acl-run-x86_64-pc-windows-msvc.exe
       - run: cargo fmt --all -- --check
       - run: cargo clippy --workspace --all-targets --all-features -- -D warnings
       - uses: taiki-e/install-action@v2
         with:
           tool: nextest
       - run: cargo nextest run --workspace
-      - run: pnpm -C sidecar/plugin-host install
-      - run: pnpm -C sidecar/plugin-host build
       - run: pnpm -C sidecar/plugin-host test

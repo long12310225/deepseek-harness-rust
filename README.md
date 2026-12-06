@@ -107,6 +107,9 @@ pnpm -C sidecar/plugin-host test
 
 # Desktop (debug bundle)
 cargo tauri build --debug
+
+# Desktop from Cargo (no bundler)
+cargo run --bin dsh-desktop-app
 ```
 
 ```sh
@@ -122,6 +125,129 @@ dsh --profile sdk
 
 The vendored client in `vendor/dsh-frontend` ships a prebuilt `dist`; rebuilding it requires the
 upstream app entry and is documented as a known limitation in [`REPORT.md`](REPORT.md).
+
+## Development
+
+### Run the desktop app from Cargo
+
+`dsh-desktop-app` is a normal Cargo binary target, so the quickest desktop loop
+does not need the Tauri bundler:
+
+```sh
+# once, and again after sidecar changes
+pnpm -C sidecar/plugin-host build
+
+cargo build -p dsh-desktop-app
+cargo run --bin dsh-desktop-app
+```
+
+On a headless Linux host, prefix the run with `xvfb-run -a`. The app uses `$DSH_HOME` (default `~/.dsh`). The first run bootstraps
+`profiles/web`; sign in from the UI or place `.credentials.yaml` under that
+home. Use an isolated home while developing:
+
+```sh
+DSH_HOME=/tmp/dsh-dev cargo run --bin dsh-desktop-app
+```
+
+To produce installers instead (artifacts under `target/debug/bundle/`):
+
+```sh
+cargo tauri build --debug
+```
+
+### Run the CLI, web, and SDK surfaces
+
+```sh
+cargo run -p dsh-cli --bin dsh -- --profile headless "summarize this repository"
+cargo run -p dsh-cli --bin dsh -- --profile web
+cargo run -p dsh-cli --bin dsh -- --profile sdk
+```
+
+The release binary is `target/release/dsh` after
+`cargo build -p dsh-cli --release`.
+
+### Test commands
+
+```sh
+# Rust workspace; --no-fail-fast keeps one known parallel flake from hiding the rest
+cargo test --workspace --all-targets --no-fail-fast
+
+# Known parallel flakes, reproducible in isolation/serial:
+cargo test -p dsh-mcp --test contract -- --test-threads=1
+cargo test -p dsh-plugin-bridge --test sidecar -- --test-threads=1
+
+# Sidecar
+pnpm -C sidecar/plugin-host build
+pnpm -C sidecar/plugin-host test
+```
+
+`cargo nextest run --workspace` is the preferred gate when `cargo-nextest` is
+installed; `cargo test` is the fallback.
+
+### Desktop end-to-end
+
+The desktop suites drive the real WebKit webview through `tauri-driver` under
+Xvfb. The full preparation notes and per-suite requirements are in
+[`tests/desktop/README.md`](tests/desktop/README.md).
+
+```sh
+sudo apt-get install -y xvfb webkitgtk-webdriver
+cargo install tauri-driver --locked
+cargo build -p dsh-desktop-app
+
+# Static shell smoke (no prepared profile needed)
+xvfb-run -a node tests/desktop/smoke.mjs
+
+# Prepared web profile (terminal, workspace, files, bridge, ...)
+DSH_DESKTOP_BRIDGE_HOME="$HOME/.dsh" \
+  xvfb-run -a node tests/desktop/terminal.mjs
+```
+
+`DSH_DESKTOP_BRIDGE_HOME` is only an e2e input: it points at a prepared home
+whose `profiles/web` the harness symlinks into its temporary `DSH_HOME`. It is
+not the app's runtime home.
+
+### App replay
+
+The replay corpus needs the mock LLM on port 8000 and a `rust-anything`
+installation:
+
+```sh
+# terminal 1
+node tools/mock-llm/serve.mjs
+
+# terminal 2
+cargo build -p dsh-cli --bin dsh
+DSH_CASE_BIN='["target/debug/dsh"]' \
+  rust-anything app replay . --build "node compat/oracle/case-run.mjs"
+```
+
+`DSH_CASE_BIN` is a JSON array of binary paths; the report is written to
+`rust/app-cases/replay-report.md`.
+
+### Environment variables
+
+| Variable | Purpose |
+|---|---|
+| `DSH_HOME` | Harness home containing `profiles/`, sessions, settings, and credentials (default `~/.dsh`). |
+| `DSH_BOOTSTRAP_INSTALL=0` | Skip the first-run profile bootstrap when the profile is already prepared. |
+| `DSH_NODE` / `DSH_SIDECAR_NODE` | Node executable for the desktop sidecar and e2e helpers. |
+| `DSH_MCP_CONFIG` | JSON file of MCP servers used by the Rust CLI surface. |
+| `DSH_LSP_CONFIG` | JSON file of LSP servers used by the Rust CLI surface. |
+| `DSH_SPILL_MAX_INLINE_TOKENS` / `DSH_SPILL_ROOT` | Enable tool-result spill and choose its storage root. |
+| `DSH_DESKTOP_BRIDGE_HOME` | Prepared home for desktop e2e only. |
+| `DSH_DESKTOP_BIN`, `DSH_TAURI_DRIVER`, `DSH_WEBKIT_DRIVER` | Override the e2e app/driver binaries. |
+
+### Installed plugins
+
+The plugin manager writes installed bundles into
+`$DSH_HOME/profiles/web/package.json` under `dsh.profile.bundles`. A newly
+enabled client plugin triggers the sidecar reload and the desktop page reload
+(`/api/boot-revision`), so its tabs, menus, and composer controls should appear
+without quitting the app. A plugin whose own manifest ships an MCP bridge
+`disabled: true` (for example Windows-MCP on a Linux host) stays inert until its
+dependency is installed and the plugin's setting or per-session toggle is
+enabled; that is plugin behavior, not a missing host mount.
 
 ## Workspace layout
 

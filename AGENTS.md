@@ -37,6 +37,7 @@ pnpm -C sidecar/plugin-host build
 pnpm -C sidecar/plugin-host test
 pnpm -C vendor/dsh-frontend build
 cargo tauri build --debug
+cargo run --bin dsh-desktop-app
 npx playwright test
 rust-anything app replay . --build "target/release/dsh"
 ```

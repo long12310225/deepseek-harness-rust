@@ -481,23 +481,21 @@ fn identity_of(metadata: &std::fs::Metadata) -> Identity {
 }
 
 fn same_version(before: &Identity, after: &Identity) -> bool {
-    if !after.is_file
-        || before.len != after.len
-        || before.modified != after.modified
-        || before.created != after.created
-    {
-        return false;
-    }
+    let unchanged = after.is_file
+        && before.len == after.len
+        && before.modified == after.modified
+        && before.created == after.created;
     #[cfg(unix)]
     {
-        before.device == after.device
+        unchanged
+            && before.device == after.device
             && before.inode == after.inode
             && before.change_seconds == after.change_seconds
             && before.change_nanos == after.change_nanos
     }
     #[cfg(not(unix))]
     {
-        true
+        unchanged
     }
 }
 

@@ -490,6 +490,7 @@ impl<'a> AgentLoop<'a> {
                     call_id: call_id.clone(),
                     session_id: Some(agent.session_id().to_string()),
                     agent_id: Some(agent.id.to_string()),
+                    parent_call_id: None,
                     session: Some(agent.session.clone()),
                     working_dir: self.config.working_dir.clone(),
                     signal: signal.clone(),

@@ -151,9 +151,11 @@ unrelated npm dependency is not enable-able. The installed `dshmarket` plugin ad
 a 插件市场 tab inside the Plugins page (not a left nav item); click
 启用 插件市场. Plugin host HTTP routes (`/dsh-market/*`) proxy through the
 sidecar's loopback `webServer`; if the profile contains the unrelated npm
-package `market`, remove it and restart before retesting the market. Enabling a
-newly installed plugin that adds client UI needs an app restart because the
-client-module boot graph is built when the host starts.
+package `market`, remove it and restart before retesting the market. A newly enabled bundle that adds client UI is
+picked up without an app restart: the desktop polls `/api/boot-revision` every
+3 s and reloads the page when the sidecar's client-module graph changes. A
+restart is only needed when editing the entry module of an already loaded
+plugin, because Node ESM hot replacement is unavailable.
 
 ## Request deadlines
 

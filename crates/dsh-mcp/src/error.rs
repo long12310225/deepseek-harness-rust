@@ -89,12 +89,6 @@ pub enum McpError {
         /// Transport name.
         transport: &'static str,
     },
-    /// On-demand tool loading is not implemented by this port.
-    #[error("mcp-client({server}): on-demand tool loading is not implemented in the Rust port")]
-    UnsupportedToolLoading {
-        /// Server namespace.
-        server: String,
-    },
     /// A configuration field failed validation.
     #[error("{0}")]
     Config(String),
@@ -111,9 +105,7 @@ impl McpError {
             Self::Unavailable(_) => MCP_SERVER_UNAVAILABLE,
             Self::InvalidResult(_) => MCP_INVALID_RESULT,
             Self::Local { code, .. } => code,
-            Self::DuplicateTool { .. } | Self::Config(_) | Self::UnsupportedToolLoading { .. } => {
-                MCP_TOOL_REGISTRATION_FAILED
-            }
+            Self::DuplicateTool { .. } | Self::Config(_) => MCP_TOOL_REGISTRATION_FAILED,
             Self::InstructionsTooLarge { .. } => MCP_INSTRUCTIONS_TOO_LARGE,
             Self::UnsupportedTransport { .. } => MCP_REQUEST_FAILED,
         }
@@ -164,10 +156,9 @@ impl McpError {
             ),
             Self::InvalidResult(reason) => ToolError::new(MCP_INVALID_RESULT, reason.clone()),
             Self::Local { code, message } => ToolError::new(*code, message.clone()),
-            Self::DuplicateTool { .. }
-            | Self::Config(_)
-            | Self::UnsupportedTransport { .. }
-            | Self::UnsupportedToolLoading { .. } => ToolError::new(self.code(), self.to_string()),
+            Self::DuplicateTool { .. } | Self::Config(_) | Self::UnsupportedTransport { .. } => {
+                ToolError::new(self.code(), self.to_string())
+            }
             Self::InstructionsTooLarge { .. } => {
                 ToolError::new(MCP_INSTRUCTIONS_TOO_LARGE, self.to_string())
             }

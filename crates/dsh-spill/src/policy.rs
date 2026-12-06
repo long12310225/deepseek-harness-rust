@@ -9,7 +9,9 @@ use crate::retention::{GAP_TEXT, retain_content};
 use std::sync::Arc;
 
 use crate::types::{SaveTextSpill, SpillError, SpillOwner, SpillRef, SpillSource, SpillStore};
-use dsh_tools::{AsyncPostToolPolicy, PostDecision, ToolCall, ToolContext, ToolOutput};
+use dsh_tools::{
+    AsyncPostToolPolicy, PostDecision, PtcDispatchPolicy, ToolCall, ToolContext, ToolOutput,
+};
 use dsh_types::{SessionId, ToolCallId};
 use serde_json::{Value, json};
 
@@ -329,6 +331,52 @@ impl SpillToolPolicy {
             warn,
         })
     }
+
+    async fn bound_copy(
+        &self,
+        owner: Option<&str>,
+        tool_name: &str,
+        call_id: &ToolCallId,
+        label: &str,
+        content: &[Value],
+    ) -> Option<Vec<Value>> {
+        let policy = match SpillPolicy::new(self.config, Some(self.store.as_ref())) {
+            Ok(policy) => policy,
+            Err(error) => {
+                (self.warn)(format!(
+                    "spill-policy: Error: {}; keeping the inline content",
+                    error.message
+                ));
+                return None;
+            }
+        };
+        let bound = policy
+            .bound_tool_result(owner, tool_name, call_id, label, content)
+            .await;
+        if let Some(warning) = bound.warning {
+            (self.warn)(warning);
+        }
+        bound.content
+    }
+}
+
+#[async_trait::async_trait]
+impl PtcDispatchPolicy for SpillToolPolicy {
+    async fn bound(
+        &self,
+        call: &ToolCall,
+        content: &[Value],
+        context: &ToolContext,
+    ) -> Option<Vec<Value>> {
+        self.bound_copy(
+            context.session_id.as_deref(),
+            &call.name,
+            &ToolCallId::new(call.call_id.clone()),
+            "dispatch",
+            content,
+        )
+        .await
+    }
 }
 
 #[async_trait::async_trait]
@@ -339,27 +387,17 @@ impl AsyncPostToolPolicy for SpillToolPolicy {
         output: &ToolOutput,
         context: &ToolContext,
     ) -> PostDecision {
-        if call.name == "read" {
+        if call.name == "read" || context.parent_call_id.is_some() {
+            // The oracle skips text-only PTC nested results here; their display
+            // copy is bounded by the separate dispatch-log path. This port has
+            // no image pricing, so it keeps every nested result inline too.
             return PostDecision::Accept {
                 content: None,
                 value: None,
             };
         }
-        let policy = match SpillPolicy::new(self.config, Some(self.store.as_ref())) {
-            Ok(policy) => policy,
-            Err(error) => {
-                (self.warn)(format!(
-                    "spill-policy: Error: {}; keeping the inline content",
-                    error.message
-                ));
-                return PostDecision::Accept {
-                    content: None,
-                    value: None,
-                };
-            }
-        };
-        let bound = policy
-            .bound_tool_result(
+        let content = self
+            .bound_copy(
                 context.session_id.as_deref(),
                 &call.name,
                 &ToolCallId::new(call.call_id.clone()),
@@ -367,17 +405,8 @@ impl AsyncPostToolPolicy for SpillToolPolicy {
                 &output.content,
             )
             .await;
-        if let Some(content) = bound.content {
-            return PostDecision::Accept {
-                content: Some(content),
-                value: None,
-            };
-        }
-        if let Some(warning) = bound.warning {
-            (self.warn)(warning);
-        }
         PostDecision::Accept {
-            content: None,
+            content,
             value: None,
         }
     }

@@ -38,6 +38,33 @@ pub const PROFILE_ROOT_CONFIG: &str = "# dsh profile root - an empty entry list.
 /// The user patch layer the oracle writes beside the root config.
 pub const PROFILE_PATCH_CONFIG: &str = "# Your patch layer for this dsh profile, applied after every bundle layer:\n# a top-level YAML array of loader patch entries (id-targeted config\n# overrides, disables, and insert lists; `!!js` expressions allowed).\n#\n# The Rust host owns tools and slash commands; the sidecar installs their\n# shim services, so the profile must not mount the real service providers or\n# the two registrations collide.\n- id: tools\n  disabled: true\n- id: commands\n  disabled: true\n";
 
+/// The web profile patch that makes the sidecar read raw JSONL sessions.
+///
+/// The Rust host mirrors every session into the official project/session
+/// directory under `$DSH_HOME/sessions`; the sidecar's persistence provider must
+/// use the same raw `.jsonl` encoding (its default is zstd) to see them.
+pub const SESSION_PERSISTENCE_PATCH: &str = "- id: session-persistence-jsonl\n  config:\n    root: !!js dshHomePath('sessions')\n    compression: none\n";
+
+/// Ensure the sidecar reads the same raw session files as the Rust host.
+fn ensure_session_persistence_patch(path: &Path) -> Result<(), String> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
+    let has_row = text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .any(|line| line.trim_start_matches('-').trim() == "id: session-persistence-jsonl");
+    if has_row {
+        return Ok(());
+    }
+    let mut next = text;
+    if !next.is_empty() && !next.ends_with('\n') {
+        next.push('\n');
+    }
+    next.push_str(SESSION_PERSISTENCE_PATCH);
+    std::fs::write(path, next).map_err(|error| format!("cannot write {}: {error}", path.display()))
+}
+
 /// The pnpm workspace file the oracle writes into every profile.
 // The oracle template sets `autoInstallPeers: false` because its profile
 // resolves bundles from the installation's node_modules; this profile hosts the
@@ -268,6 +295,7 @@ pub fn bootstrap_web_profile(
     install: bool,
 ) -> Result<WebProfile, String> {
     let dir = ensure_profile(home, WEB_PROFILE_NAME, WEB_PROFILE_BUNDLES)?;
+    ensure_session_persistence_patch(&dir.join("cordis.patch.yml"))?;
     let prerequisites = web_profile_prerequisites();
     let missing = missing_packages(&dir, &prerequisites);
     if missing.is_empty() || !install {
@@ -392,6 +420,29 @@ mod tests {
         std::fs::write(profile.join("cordis.patch.yml"), custom).expect("custom patch");
         ensure_profile(home.path(), WEB_PROFILE_NAME, WEB_PROFILE_BUNDLES).expect("ensure again");
         assert_eq!(read(&profile.join("cordis.patch.yml")), custom);
+    }
+
+    #[test]
+    fn adds_the_session_store_patch_once() {
+        let dir = tempfile::tempdir().expect("profile");
+        let patch = dir.path().join("cordis.patch.yml");
+        std::fs::write(&patch, PROFILE_PATCH_CONFIG).expect("patch");
+        ensure_session_persistence_patch(&patch).expect("first");
+        let once = read(&patch);
+        assert!(once.contains("id: session-persistence-jsonl"));
+        assert!(once.contains("compression: none"));
+        ensure_session_persistence_patch(&patch).expect("second");
+        assert_eq!(read(&patch), once);
+    }
+
+    #[test]
+    fn keeps_a_user_session_store_row() {
+        let dir = tempfile::tempdir().expect("profile");
+        let patch = dir.path().join("cordis.patch.yml");
+        let custom = "- id: session-persistence-jsonl\n  config:\n    compression: zstd\n";
+        std::fs::write(&patch, custom).expect("patch");
+        ensure_session_persistence_patch(&patch).expect("ensure");
+        assert_eq!(read(&patch), custom);
     }
 
     #[test]

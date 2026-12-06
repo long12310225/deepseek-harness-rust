@@ -8,7 +8,9 @@ use dsh_spill::{
     LocalSpillStore, SaveTextSpill, SpillError, SpillPolicyConfig, SpillRef, SpillStore,
     SpillToolPolicy,
 };
-use dsh_tools::{AsyncPostToolPolicy, PostDecision, ToolCall, ToolContext, ToolOutput};
+use dsh_tools::{
+    AsyncPostToolPolicy, PostDecision, PtcDispatchPolicy, ToolCall, ToolContext, ToolOutput,
+};
 use serde_json::json;
 
 fn context() -> ToolContext {
@@ -158,4 +160,61 @@ async fn keeps_the_inline_result_and_warns_when_the_store_fails() {
         "{warnings:?}"
     );
     assert!(warnings[0].contains("disk full"), "{warnings:?}");
+}
+
+#[tokio::test]
+async fn leaves_ptc_nested_results_to_the_dispatch_log_path() {
+    let directory = tempfile::tempdir().expect("temp");
+    let store = Arc::new(LocalSpillStore::new(Some(directory.path()), None).expect("store"));
+    let warnings = Arc::new(Mutex::new(Vec::new()));
+    let policy = policy(store, Arc::clone(&warnings));
+    let mut nested = context();
+    nested.parent_call_id = Some("root-call".to_owned());
+    let decision = policy
+        .decide(
+            &ToolCall::new("root-call:ptc:1", "bash", json!({})),
+            &output(&"x".repeat(400)),
+            &nested,
+        )
+        .await;
+    assert_eq!(
+        decision,
+        PostDecision::Accept {
+            content: None,
+            value: None
+        }
+    );
+    let mut saved = Vec::new();
+    files(directory.path(), &mut saved);
+    assert!(saved.is_empty(), "{saved:?}");
+    assert!(warnings.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn bounds_a_ptc_dispatch_log_copy() {
+    let directory = tempfile::tempdir().expect("temp");
+    let store = Arc::new(LocalSpillStore::new(Some(directory.path()), None).expect("store"));
+    let warnings = Arc::new(Mutex::new(Vec::new()));
+    let policy = policy(store, Arc::clone(&warnings));
+    let mut nested = context();
+    nested.parent_call_id = Some("root-call".to_owned());
+    let content = vec![json!({"type": "text", "text": "x".repeat(400)})];
+    let bounded = policy
+        .bound(
+            &ToolCall::new("root-call:ptc:1", "bash", json!({})),
+            &content,
+            &nested,
+        )
+        .await
+        .expect("bounded dispatch copy");
+    let text: String = bounded
+        .iter()
+        .filter_map(|block| block["text"].as_str())
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(text.contains("Full formatted result stored at:"), "{text}");
+    let mut saved = Vec::new();
+    files(directory.path(), &mut saved);
+    assert_eq!(saved.len(), 1, "{saved:?}");
+    assert!(warnings.lock().unwrap().is_empty());
 }
