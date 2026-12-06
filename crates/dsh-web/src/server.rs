@@ -163,6 +163,8 @@ pub struct WebServerConfig {
     pub index_injection_source: Option<Arc<dyn IndexInjectionSource>>,
     /// Live boot-graph revision from the sidecar.
     pub boot_revision_source: Option<Arc<dyn BootRevisionSource>>,
+    /// Newest content Session to reopen before the client bundle runs.
+    pub resume_session_id: Option<String>,
 }
 
 impl std::fmt::Debug for WebServerConfig {
@@ -199,6 +201,7 @@ impl std::fmt::Debug for WebServerConfig {
                 &self.index_injection_source.is_some(),
             )
             .field("boot_revision_source", &self.boot_revision_source.is_some())
+            .field("resume_session_id", &self.resume_session_id.is_some())
             .finish()
     }
 }
@@ -246,6 +249,7 @@ impl WebServerConfig {
             client_assets: None,
             index_injection_source: None,
             boot_revision_source: None,
+            resume_session_id: None,
         }
     }
 
@@ -722,6 +726,7 @@ pub struct ServerState {
     index_injection_source: Option<Arc<dyn IndexInjectionSource>>,
     boot_revision_source: Option<Arc<dyn BootRevisionSource>>,
     index_injections: Vec<IndexInjection>,
+    resume_session_id: Option<String>,
     plugin_http_port: Option<u16>,
     static_dir: PathBuf,
     recovery: Option<RecoveryPage>,
@@ -750,6 +755,7 @@ impl std::fmt::Debug for ServerState {
 ///
 /// Returns an error message when the address cannot be bound.
 pub async fn start_server(config: WebServerConfig) -> Result<WebServerHandle, String> {
+    let mut config = config;
     let listener = tokio::net::TcpListener::bind(config.bind)
         .await
         .map_err(|error| format!("cannot bind {}: {error}", config.bind))?;
@@ -760,6 +766,7 @@ pub async fn start_server(config: WebServerConfig) -> Result<WebServerHandle, St
         .sessions
         .clone()
         .unwrap_or_else(|| Arc::new(crate::sessions::MemorySessions::new()));
+    config.resume_session_id = recent_content_session(sessions.as_ref());
     let launch = match &config.auth {
         WebAuth::LaunchToken(token) => Some(LaunchAuth::new(token.clone())),
         _ => None,
@@ -813,6 +820,7 @@ pub async fn start_server(config: WebServerConfig) -> Result<WebServerHandle, St
         index_injection_source: config.index_injection_source.clone(),
         boot_revision_source: config.boot_revision_source.clone(),
         index_injections: config.index_injections,
+        resume_session_id: config.resume_session_id,
         plugin_http_port: config.plugin_http_port,
         static_dir: config.static_dir,
         recovery: config.recovery,
@@ -1453,6 +1461,27 @@ async fn plugin_or_client(
     let path = parts.uri.path().to_owned();
     let method = parts.method.clone();
     let uri = parts.uri.clone();
+    // `/plugins/<id>/...` is both the client-module namespace and a common
+    // plugin web-server namespace (the memory plugin uses
+    // `/plugins/lingshu/meta`). The official host serves both from one router;
+    // here the sidecar owns plugin routes, so try it first and fall back to the
+    // client-module assets only when it has no route.
+    if path.starts_with("/plugins/") && state.plugin_http_port.is_some() {
+        // Client modules and plugin web routes share `/plugins`. Ask the
+        // client-module asset source first; only a 404 means the sidecar owns
+        // the path (for example the memory plugin's `/plugins/lingshu/meta`).
+        let client = client_asset(
+            AxumState(Arc::clone(&state)),
+            parts.headers.clone(),
+            method.clone(),
+            uri.clone(),
+        )
+        .await;
+        if client.status() != StatusCode::NOT_FOUND {
+            return client;
+        }
+        return plugin_http_proxy(AxumState(state), AxumRequest::from_parts(parts, body)).await;
+    }
     if is_client_asset_path(&state, &path) {
         return client_asset(
             AxumState(Arc::clone(&state)),
@@ -1568,6 +1597,9 @@ async fn client_asset(
                         .unwrap_or_else(|_| state.index_injections.clone()),
                     None => state.index_injections.clone(),
                 };
+                if let Some(session_id) = &state.resume_session_id {
+                    rows.insert(0, resume_session_script(session_id));
+                }
                 let has_boot = rows.iter().any(|row| {
                     matches!(row, IndexInjection::Global { name, .. } if name == crate::BOOT_GLOBAL)
                 });
@@ -2034,8 +2066,9 @@ fn apply_frame(
             if streams.contains_key(&stream_id) {
                 return Err(());
             }
-            let plugin_stream =
-                crate::rpc::find_method(&endpoint).is_none() && state.remote_streams.is_some();
+            let plugin_stream = (crate::rpc::find_method(&endpoint).is_none()
+                || crate::rpc::delegates_to_plugin_host(&endpoint))
+                && state.remote_streams.is_some();
             if !plugin_stream
                 && let Err(failure) = state.dispatcher.open_stream(&endpoint, payload.as_ref())
             {
@@ -2542,6 +2575,37 @@ fn render_recovery(page: &RecoveryPage) -> String {
     )
 }
 
+/// The newest Session with durable content, used to restore the chat view after
+/// a full page reload (the client's current-session key is in local storage).
+fn recent_content_session(sessions: &dyn SessionSource) -> Option<String> {
+    let mut summaries = sessions.list().ok()?;
+    summaries.sort_by_key(|session| std::cmp::Reverse(session.updated_at));
+    for summary in summaries {
+        if sessions
+            .artifact(&summary.session_id)
+            .is_ok_and(|artifact| !artifact.events.is_empty())
+        {
+            return Some(summary.session_id);
+        }
+    }
+    None
+}
+
+/// Head script that points the client's current-session key at `session_id`.
+///
+/// It runs before the client bundle and is deliberately unconditional: after a
+/// boot-graph reload the in-page state is gone, and reopening the newest
+/// content Session is the persistence contract the desktop user expects.
+fn resume_session_script(session_id: &str) -> IndexInjection {
+    let id = serde_json::to_string(session_id).unwrap_or_else(|_| "\"\"".to_owned());
+    IndexInjection::Script {
+        placement: crate::boot::IndexInjectionPlacement::Head,
+        text: format!(
+            "(() => {{ try {{ localStorage.setItem('dsh.sessions.current', JSON.stringify({{ sessionId: {id} }})); }} catch {{}} }})();"
+        ),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3042,6 +3106,10 @@ mod tests {
             .route(
                 "/dsh-windows-mcp/prepare",
                 post(|body: String| async move { (StatusCode::OK, body) }),
+            )
+            .route(
+                "/plugins/lingshu/meta",
+                get(|| async { (StatusCode::OK, "{\"ready\":true}") }),
             );
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
@@ -3069,6 +3137,16 @@ mod tests {
             .expect("prepare");
         assert_eq!(prepare.status(), StatusCode::OK);
         assert_eq!(prepare.text().await.expect("body"), "install");
+        let plugin_namespaced = client
+            .get(format!("{}/plugins/lingshu/meta", server.url()))
+            .send()
+            .await
+            .expect("plugin namespaced");
+        assert_eq!(plugin_namespaced.status(), StatusCode::OK);
+        assert_eq!(
+            plugin_namespaced.text().await.expect("body"),
+            "{\"ready\":true}"
+        );
         let unknown = client
             .get(format!("{}/dsh-windows-mcp/missing", server.url()))
             .send()

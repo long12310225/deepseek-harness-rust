@@ -171,6 +171,111 @@ impl DirectoryPersist {
 /// written before the official mirror was deferred until the first event and
 /// made the sidecar list the same new Session twice. Sidecar-owned empty
 /// Sessions have no flat catalog and are kept.
+/// Rewrite older Rust-loop logs that wrote `tool/result` without the
+/// preceding `tool/call`. The sidecar's session format rejects those as a
+/// non-exact `TOOL_NOT_STARTED` repair, so the session list reports them
+/// corrupt. There is no safe sequence renumbering for an existing log; replace
+/// the unpaired result with the exact not-started repair the format accepts.
+fn repair_legacy_tool_lifecycles(root: &std::path::Path) {
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(directory) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&directory) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+                continue;
+            }
+            let is_session = path
+                .file_name()
+                .is_some_and(|name| name == "session.v4.jsonl")
+                || (path
+                    .extension()
+                    .is_some_and(|extension| extension == "jsonl")
+                    && path.parent() == Some(root));
+            if !is_session {
+                continue;
+            }
+            let Ok(text) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            let mut changed = false;
+            let mut started = std::collections::BTreeSet::new();
+            let mut lines = Vec::new();
+            for line in text.lines() {
+                let Ok(mut event) = serde_json::from_str::<Value>(line) else {
+                    lines.push(line.to_owned());
+                    continue;
+                };
+                match event.get("type").and_then(Value::as_str) {
+                    Some("tool/call") => {
+                        if let Some(id) = event
+                            .get("data")
+                            .and_then(|data| data.get("callId"))
+                            .and_then(Value::as_str)
+                        {
+                            started.insert(id.to_owned());
+                        }
+                    }
+                    Some("tool/result") => {
+                        let call_id = event
+                            .pointer("/data/message/toolCallId")
+                            .and_then(Value::as_str)
+                            .map(str::to_owned);
+                        if let Some(call_id) = call_id {
+                            if !started.remove(&call_id) {
+                                let seq = event.get("seq").and_then(Value::as_u64).unwrap_or(0);
+                                if let Some(event_object) = event.as_object_mut() {
+                                    event_object.remove("sourceEventSeqs");
+                                    if let Some(data) =
+                                        event_object.get_mut("data").and_then(Value::as_object_mut)
+                                    {
+                                        if let Some(message) =
+                                            data.get_mut("message").and_then(Value::as_object_mut)
+                                        {
+                                            message.insert(
+                                                "id".to_owned(),
+                                                Value::String(format!(
+                                                    "interrupted-tool-result-{call_id}-{seq}"
+                                                )),
+                                            );
+                                            message.insert("isError".to_owned(), Value::Bool(true));
+                                            message.insert(
+                                                "content".to_owned(),
+                                                json!([{
+                                                    "type": "text",
+                                                    "text": "The tool call was interrupted before the Harness recorded it as started. Retry it if it is still needed."
+                                                }]),
+                                            );
+                                        }
+                                        data.insert(
+                                            "error".to_owned(),
+                                            json!({
+                                                "name": "ToolNotStartedError",
+                                                "code": "TOOL_NOT_STARTED",
+                                            }),
+                                        );
+                                    }
+                                }
+                                changed = true;
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+                lines.push(event.to_string());
+            }
+            if changed {
+                let mut output = lines.join("\n");
+                output.push('\n');
+                let _ = std::fs::write(&path, output);
+            }
+        }
+    }
+}
+
 fn remove_legacy_empty_mirrors(root: &std::path::Path) {
     let Ok(projects) = std::fs::read_dir(root) else {
         return;
@@ -303,6 +408,7 @@ impl LiveSessions {
         std::fs::create_dir_all(&root)
             .map_err(|error| format!("cannot create {}: {error}", root.display()))?;
         remove_legacy_empty_mirrors(&root);
+        repair_legacy_tool_lifecycles(&root);
         let directory = dsh_web::SessionDirectory::open(&root)
             .map_err(|error| format!("cannot open session directory: {}", error.message))?;
         Self::build(runner, seed, Some(Arc::new(directory)))

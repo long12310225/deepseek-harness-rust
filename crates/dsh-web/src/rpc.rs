@@ -32,6 +32,14 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 /// Forwarded-event stream endpoint owned by the gateway.
+/// Endpoints whose authoritative state lives in the sidecar's official host
+/// when one is composed. The Rust host keeps local implementations for the
+/// embedded/no-sidecar mode; the desktop product must not split these stores.
+#[must_use]
+pub fn delegates_to_plugin_host(endpoint: &str) -> bool {
+    endpoint.starts_with("session/") || endpoint.starts_with("workspace/")
+}
+
 pub const EVENT_STREAM_ENDPOINT: &str = "$events";
 
 /// Unary endpoint carrying one forwarded-event outcome.
@@ -1742,6 +1750,15 @@ impl Dispatcher {
         endpoint: &str,
         payload: Option<&Value>,
     ) -> Result<Value, RpcFailure> {
+        if let Some(fallback) = &self.remote_fallback
+            && delegates_to_plugin_host(endpoint)
+            && let Some((namespace, method)) = endpoint.split_once('/')
+        {
+            let args = decode_payload(payload)?;
+            return fallback
+                .invoke(namespace, method, &Value::Object(args))
+                .await;
+        }
         let Some(spec) = find_method(endpoint) else {
             let Some(fallback) = &self.remote_fallback else {
                 return Err(RpcFailure::gateway(
@@ -3610,5 +3627,14 @@ mod tests {
                 "{endpoint} is not registered"
             );
         }
+    }
+
+    #[test]
+    fn delegates_session_state_to_the_plugin_host() {
+        assert!(delegates_to_plugin_host("session/list"));
+        assert!(delegates_to_plugin_host("workspace/follow"));
+        assert!(!delegates_to_plugin_host("settings/read"));
+        assert!(!delegates_to_plugin_host("market/search"));
+        assert!(!delegates_to_plugin_host("pluginManager/installBundle"));
     }
 }

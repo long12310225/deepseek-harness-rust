@@ -4535,3 +4535,34 @@ view remains flat (`GoalSnapshot` fields + rounds/timestamps/activation).
   runs its filesystem/fence assertion on every host again.
 - **Evidence.** `dsh-fs` 53, `dsh-fs-sandbox` 14, and the `dsh-cli` add-dirs
   test pass.
+
+## D-225 - Single plugin-origin routing and unified session/workspace state
+
+- **Root cause.** The official host serves client-module assets and plugin
+  `webServer` routes from one router, and plugin web routes are arbitrary
+  (`/plugins/lingshu/meta`, `/dsh-windows-mcp/state`). The Rust web host used a
+  fixed proxy list and reserved `/plugins/` for client modules, so the memory
+  plugin's metadata/tier reads and the desktop-control state request never
+  reached the sidecar. Separately, session/workspace RPCs were answered by the
+  Rust host while the official client and plugins expected the sidecar's state;
+  the split caused missing history and inconsistent workspace membership.
+- **Routing fix.** `/plugins/*` tries the client-module asset source first and
+  then the sidecar plugin `webServer` on 404. Other unclaimed paths already use
+  the generic plugin proxy. Client-module boot no longer conflicts with a
+  plugin route that shares the namespace.
+- **State fix.** Unary and streaming `session/*` and `workspace/*` RPCs are
+  delegated to the sidecar's Typert gateway when a bridge is composed, so the
+  client's session list, history, prompt, and workspace membership use one
+  official store. `settings/*` stays in the Rust host because the desktop
+  profile settings/runner still own that surface.
+- **Persistence fix.** The Rust agent loop now writes `tool/call` before every
+  `tool/result`, matching the V4 session lifecycle. Older logs written without
+  the pair are repaired on startup into the exact `TOOL_NOT_STARTED` result the
+  format accepts. The sidecar workspace `initialized` flag is reset when every
+  membership is empty so its bootstrap can re-group sessions after persistence
+  loads.
+- **Evidence.** `dsh-web` 260 lib + 108 integration, `dsh-host` 78,
+  `dsh-agent-loop` 21, `dsh-cli` 67 tests pass. Real home: the sidebar now lists
+  both sessions and opens the 46.4K-token `hello` conversation after repair;
+  `/plugins/lingshu/meta` returns 200 JSON and the memory panel no longer shows
+  a read failure; `/dsh-windows-mcp/state` returns 200.
