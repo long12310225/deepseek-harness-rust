@@ -6,7 +6,7 @@
 //   xvfb-run -a node tests/desktop/market.mjs
 
 import { spawn, spawnSync } from 'node:child_process'
-import { appendFileSync, mkdtempSync, readFileSync } from 'node:fs'
+import { appendFileSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -40,10 +40,34 @@ const root = mkdtempSync(join(tmpdir(), 'dsh-desktop-market-install-'))
 profile = join(root, 'profile')
 const copied = spawnSync('cp', ['-a', '--reflink=auto', join(home, 'profiles/web'), profile])
 if (copied.status !== 0) throw new Error(`cannot copy the prepared profile: ${copied.stderr}`)
+// The unrelated npm package `market` shadows the plugin-market surface
+// (tests/desktop/README.md). A prepared profile may carry it, so remove it from
+// this disposable copy before the sidecar boots.
+const manifestPath = join(profile, 'package.json')
+const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
+if (manifest.dependencies !== undefined && manifest.dependencies.market !== undefined) {
+  delete manifest.dependencies.market
+  writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`)
+  rmSync(join(profile, 'node_modules', 'market'), { recursive: true, force: true })
+}
+// The copied profile keeps its node_modules on another filesystem, and pnpm
+// defaults to a store beside the project. Pin the store the prepared profile
+// recorded so the install can hard-link its existing packages instead of
+// refusing with ERR_PNPM_UNEXPECTED_STORE.
+let storeDir
+try {
+  const modules = JSON.parse(readFileSync(join(profile, 'node_modules/.modules.yaml'), 'utf8'))
+  storeDir = typeof modules.storeDir === 'string' ? modules.storeDir : undefined
+} catch {
+  storeDir = undefined
+}
 appendFileSync(
   join(profile, '.npmrc'),
   `\n@dsh-fixture:registry=${registryInfo.registry}\n`,
 )
+if (storeDir !== undefined) {
+  appendFileSync(join(profile, 'pnpm-workspace.yaml'), `\nstoreDir: ${storeDir}\n`)
+}
 const session = await startSession({
   profileFrom: profile,
   marketIndex: indexUrl,
@@ -62,12 +86,19 @@ try {
   )
   if (mounted !== true) throw new Error('the shell did not mount')
 
+  await waitUntil(
+    session,
+    'return Array.from(document.querySelectorAll("button,[role=button],a")).some((element) => /插件|plugin/i.test((element.getAttribute("aria-label") || "").trim()))',
+    15_000,
+  )
   const labels = await session.execute(
     'return Array.from(document.querySelectorAll("button,[role=button],a")).map((element) => (element.getAttribute("aria-label") || "").trim()).filter(Boolean);',
   )
   const plugins = labels.find((label) => /插件|plugin/i.test(label))
   if (plugins === undefined) throw new Error(`no plugin affordance: ${JSON.stringify(labels)}`)
-  await session.click(`[aria-label=${JSON.stringify(plugins)}]`)
+  if ((await session.clickJs(`[aria-label=${JSON.stringify(plugins)}]`)) !== true) {
+    throw new Error('the plugins page did not open')
+  }
   await waitUntil(session, 'return /已安装|Installed|发现|Discover/.test(document.body.innerText)', 30_000)
 
   const discover = await session.elementXpath(

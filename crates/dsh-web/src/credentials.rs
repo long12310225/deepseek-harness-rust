@@ -180,6 +180,21 @@ impl CredentialsApi {
         self.store.is_some()
     }
 
+    /// Whether one reference currently resolves to a configured credential.
+    ///
+    /// Used by the model catalog to expose only provider routes the host can
+    /// actually authenticate, matching the oracle's live `llm.listProviders`.
+    #[must_use]
+    pub fn configured(&self, reference: &str) -> bool {
+        let Some(store) = &self.store else {
+            return false;
+        };
+        let Ok(reference) = CredentialRef::parse(reference) else {
+            return false;
+        };
+        store.describe(&reference).is_ok_and(|info| info.configured)
+    }
+
     /// `credentials/describe`.
     ///
     /// # Errors

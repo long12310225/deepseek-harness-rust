@@ -17,11 +17,9 @@
 //! - `deepseek-account` — "DeepSeek Account", the account-token route
 //!   (`llm-deepseek-account`); its `/models` listing layers over the same
 //!   built-in catalog, so the built-in entries are the shipped floor.
-//! - `deepseek` — "DeepSeek", the OpenAI-compatible twin (`llm-pi-ai`) for the
-//!   DeepSeek endpoint named in `provider-data.generated.ts`; the same wire
-//!   model metadata describes the same endpoint.
-//!
-//! Any other route (OpenAI, Anthropic, a gateway) is an extension-source entry:
+//! The OpenAI-compatible `deepseek` twin (`llm-pi-ai`) is not shipped: the
+//! oracle registers it only when a settings section supplies providers. Any
+//! other route (OpenAI, Anthropic, a gateway) is an extension-source entry:
 //! the oracle's pi-ai metadata belongs to the installed pi-ai package, which
 //! this port does not vendor, and inventing it would be a false capability.
 //!
@@ -224,11 +222,6 @@ impl ModelCatalog {
                     "https://api.deepseek.com/anthropic",
                 )
             },
-            deepseek_route(
-                DEEPSEEK_COMPATIBLE_PROVIDER,
-                "DeepSeek",
-                "https://api.deepseek.com",
-            ),
         ] {
             routes.insert(route.id.clone(), route);
         }

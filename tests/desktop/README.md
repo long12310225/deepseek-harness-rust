@@ -121,13 +121,24 @@ a new session. Without `DSH_DESKTOP_BRIDGE_HOME` it prints `skipped`.
   `历史加载失败`), and asserts the fallback title in `session/list`
   (`DSH_DESKTOP_BRIDGE_HOME` required).
 - `terminal.mjs` opens 新建终端, mounts the lazy terminal bundle, waits for the
-  shell prompt, types `echo terminal-ok`, and sees the output. The attach stream
-  is raw ANSI; the Playwright suite additionally asserts `\u001b[31m` in the
-  output of a `printf` colour command
-  (`DSH_DESKTOP_BRIDGE_HOME` required).
+  shell prompt in the xterm rows, focuses the helper textarea, types
+  `echo terminal-ok`, and sees the output. The attach stream is raw ANSI; the
+  Playwright suite additionally asserts `\u001b[31m` in the output of a
+  `printf` colour command (`DSH_DESKTOP_BRIDGE_HOME` required).
 - `permission.mjs` opens the composer permission picker, chooses 完全权限,
   acknowledges the risk, and asserts the trigger updates through the control
   stream (`DSH_DESKTOP_BRIDGE_HOME` required).
+- `session.mjs` is the new-Session regression/UAT suite: chooses the native
+  workspace, resolves the workspace Remote, creates and renames a Session,
+  checks its projections, refuses a conflicting `workspaceId`+`cwd`, makes the
+  Session non-blank with `session/prompt`, clicks **New session**, and asserts a
+  new blank Session opens while the workspace and composer stay mounted
+  (`DSH_DESKTOP_BRIDGE_HOME` required).
+- `persistence.mjs` creates a Session and writes a prompt in one app process,
+  quits, then starts a second process seeded only from the first process's
+  `sessions`/`workspaces.json`/settings. It asserts the conversation is restored
+  automatically and that the list row matches the client's strict codec
+  (`_request` argument, `sessionListMetadata.lastPromptAt`).
 - `recovery.mjs` starts with a fatal `DSH_SIDECAR_ENTRY` and asserts the
   recovery document replaces the client shell. It needs no prepared profile.
 - `plugins.mjs` opens the sidebar plugin manager and the Discover tab
@@ -136,8 +147,10 @@ a new session. Without `DSH_DESKTOP_BRIDGE_HOME` it prints `skipped`.
   profile, writes its scoped index into the harness settings document, opens
   Discover, and installs `@dsh-fixture/bundle@1.1.0` through the UI, asserting
   the dependency in the copied manifest. Needs the prepared bridge home and
-  `target/debug/dsh-e2e-host`; the harness uses the profile's recorded pnpm
-  store (`XDG_DATA_HOME`).
+  `target/debug/dsh-e2e-host`. The copy removes the unrelated npm package
+  `market` and pins the prepared profile's recorded pnpm `storeDir` from
+  `node_modules/.modules.yaml` into `pnpm-workspace.yaml`, so the install does
+  not refuse with `ERR_PNPM_UNEXPECTED_STORE`.
 - `official.mjs` opens Plugins, expands the official catalog, and installs the
   Claude Code subagent through the UI, asserting the dependency in a copied
   profile (network required for npm).

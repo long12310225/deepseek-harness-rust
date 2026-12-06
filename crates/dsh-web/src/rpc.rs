@@ -32,14 +32,6 @@ use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 
 /// Forwarded-event stream endpoint owned by the gateway.
-/// Endpoints whose authoritative state lives in the sidecar's official host
-/// when one is composed. The Rust host keeps local implementations for the
-/// embedded/no-sidecar mode; the desktop product must not split these stores.
-#[must_use]
-pub fn delegates_to_plugin_host(endpoint: &str) -> bool {
-    endpoint.starts_with("session/") || endpoint.starts_with("workspace/")
-}
-
 pub const EVENT_STREAM_ENDPOINT: &str = "$events";
 
 /// Unary endpoint carrying one forwarded-event outcome.
@@ -181,7 +173,7 @@ pub const SESSION_METHODS: &[MethodSpec] = &[
     },
     MethodSpec {
         endpoint: "session/list",
-        parameters: &["request"],
+        parameters: &["_request"],
         required: &[],
         stream: false,
     },
@@ -906,6 +898,27 @@ fn selection_value(data: &Value) -> Option<Value> {
     Some(selection)
 }
 
+/// Latest human-authored prompt instant in the folded prefix.
+///
+/// The list-row codec requires `lastPromptAt` (number or null); a missing key
+/// fails its strict schema and hides every persisted Session from the client.
+fn latest_prompt_at(artifact: &dsh_session::SessionArtifact) -> Option<u64> {
+    artifact
+        .events
+        .iter()
+        .rev()
+        .find(|event| {
+            event.event_type == "user/message"
+                && event
+                    .data
+                    .get("source")
+                    .and_then(|source| source.get("kind"))
+                    .and_then(serde_json::Value::as_str)
+                    == Some("user")
+        })
+        .map(|event| event.time)
+}
+
 fn latest_session_title(artifact: &dsh_session::SessionArtifact) -> Option<String> {
     artifact
         .events
@@ -1263,6 +1276,8 @@ pub enum CallOutcome {
         /// The byte values and the JSON paths they occupied.
         attachments: Vec<BinaryAttachment>,
     },
+    /// A successful `void`/optional method with no value on the wire.
+    Empty,
     /// A business or boundary failure.
     Failure(RpcFailure),
 }
@@ -1280,6 +1295,11 @@ impl CallOutcome {
                 "rpcId": rpc_id,
                 "result": { "ok": true, "value": value },
             }),
+            Self::Empty => json!({
+                "type": "server-response",
+                "rpcId": rpc_id,
+                "result": { "ok": true },
+            }),
             Self::Binary { value, attachments } => {
                 crate::binary::binary_metadata(rpc_id, value, attachments)
             }
@@ -1296,7 +1316,7 @@ impl CallOutcome {
     pub fn attachments(&self) -> &[BinaryAttachment] {
         match self {
             Self::Binary { attachments, .. } => attachments,
-            Self::Value(_) | Self::Failure(_) => &[],
+            Self::Value(_) | Self::Empty | Self::Failure(_) => &[],
         }
     }
 }
@@ -1352,6 +1372,8 @@ pub struct Dispatcher {
     skills: crate::skills::SkillsApi,
     session_status: crate::session_status::SessionStatusApi,
     agent_preset_dir: Option<std::path::PathBuf>,
+    default_model_path: Option<std::path::PathBuf>,
+    account_signed_in: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
     schedule: crate::schedule_api::ScheduleApi,
     terminal: crate::terminal_api::TerminalApi,
     read_aloud: ReadAloudApi,
@@ -1378,6 +1400,8 @@ impl std::fmt::Debug for Dispatcher {
             .field("skills", &self.skills)
             .field("session_status", &self.session_status)
             .field("agent_preset_dir", &self.agent_preset_dir)
+            .field("default_model_path", &self.default_model_path)
+            .field("account_signed_in", &self.account_signed_in.is_some())
             .field("schedule", &self.schedule)
             .field("terminal", &self.terminal)
             .field("read_aloud", &self.read_aloud)
@@ -1409,6 +1433,8 @@ impl Dispatcher {
             skills: crate::skills::SkillsApi::unavailable(),
             session_status: crate::session_status::SessionStatusApi::new(),
             agent_preset_dir: None,
+            default_model_path: None,
+            account_signed_in: None,
             schedule: crate::schedule_api::ScheduleApi::unavailable(),
             terminal: crate::terminal_api::TerminalApi::new(),
             read_aloud: ReadAloudApi::unavailable(),
@@ -1447,6 +1473,20 @@ impl Dispatcher {
     #[must_use]
     pub fn with_agent_preset_dir(mut self, dir: impl Into<std::path::PathBuf>) -> Self {
         self.agent_preset_dir = Some(dir.into());
+        self
+    }
+
+    /// Persist the default model selection at one path.
+    #[must_use]
+    pub fn with_default_model_path(mut self, path: impl Into<std::path::PathBuf>) -> Self {
+        self.default_model_path = Some(path.into());
+        self
+    }
+
+    /// Probe whether the DeepSeek account route is signed in.
+    #[must_use]
+    pub fn with_account_probe(mut self, probe: Arc<dyn Fn() -> bool + Send + Sync>) -> Self {
+        self.account_signed_in = Some(probe);
         self
     }
 
@@ -1707,9 +1747,16 @@ impl Dispatcher {
         if endpoint == workspace_bytes::READ_BYTES_ENDPOINT {
             return self.call_read_bytes(endpoint, payload);
         }
-        self.try_call_value(endpoint, payload)
-            .await
-            .map(CallOutcome::Value)
+        let value = self.try_call_value(endpoint, payload).await?;
+        if value.is_null()
+            && matches!(
+                endpoint,
+                "workspace/initializeDefault" | "session/initializeDefaultModel"
+            )
+        {
+            return Ok(CallOutcome::Empty);
+        }
+        Ok(CallOutcome::Value(value))
     }
 
     /// One binary endpoint: the same descriptor checks as every unary method,
@@ -1750,15 +1797,6 @@ impl Dispatcher {
         endpoint: &str,
         payload: Option<&Value>,
     ) -> Result<Value, RpcFailure> {
-        if let Some(fallback) = &self.remote_fallback
-            && delegates_to_plugin_host(endpoint)
-            && let Some((namespace, method)) = endpoint.split_once('/')
-        {
-            let args = decode_payload(payload)?;
-            return fallback
-                .invoke(namespace, method, &Value::Object(args))
-                .await;
-        }
         let Some(spec) = find_method(endpoint) else {
             let Some(fallback) = &self.remote_fallback else {
                 return Err(RpcFailure::gateway(
@@ -1808,7 +1846,7 @@ impl Dispatcher {
                                 "sessionListMetadata".to_owned(),
                                 json!({
                                     "blank": summary.blank,
-                                    "updatedAt": summary.updated_at,
+                                    "lastPromptAt": latest_prompt_at(&artifact),
                                 }),
                             );
                             object.insert(
@@ -2161,9 +2199,26 @@ impl Dispatcher {
                     selected["reasoningEffort"] = json!(effort);
                 }
                 self.sessions.select_model(&session_id, &selected)?;
+                self.save_default_model(&selected);
                 Ok(json!({ "selected": selected }))
             }
-            "session/initializeDefaultModel" => Ok(Value::Null),
+            "session/initializeDefaultModel" => {
+                if !self.official_model_configured() {
+                    let view = self.model_catalog_view()?;
+                    if let Some(group) = view
+                        .groups
+                        .iter()
+                        .find(|group| group.id == dsh_model_catalog::DEEPSEEK_ACCOUNT_PROVIDER)
+                        && let Some(model) = group.models.first()
+                    {
+                        self.save_default_model(&json!({
+                            "provider": dsh_model_catalog::DEEPSEEK_ACCOUNT_PROVIDER,
+                            "model": model.id,
+                        }));
+                    }
+                }
+                Ok(Value::Null)
+            }
             "session/projections" => {
                 let request = request_object(spec, &args)?;
                 let session_id = request_string(spec, &request, "sessionId")?;
@@ -2298,10 +2353,8 @@ impl Dispatcher {
                 Ok(json!({ "opened": true }))
             }
             "session/modelCatalog" => {
-                let catalog = dsh_model_catalog::ModelCatalog::from_env().map_err(|error| {
-                    RpcFailure::new("model-catalog/invalid-source", error.message(), json!({}))
-                })?;
-                serde_json::to_value(catalog.view()).map_err(|error| {
+                let view = self.model_catalog_view()?;
+                serde_json::to_value(view).map_err(|error| {
                     RpcFailure::new("gateway/internal", error.to_string(), json!({}))
                 })
             }
@@ -2650,6 +2703,118 @@ impl Dispatcher {
         assert_arguments(spec, &args)?;
         let request = request_object(spec, &args)?;
         address_session_id(spec, &request)
+    }
+
+    /// Whether a DeepSeek API key can authenticate the official route.
+    fn official_model_configured(&self) -> bool {
+        std::env::var("DEEPSEEK_API_KEY").is_ok_and(|value| !value.is_empty())
+            || self.credentials.configured("DEEPSEEK_API_KEY")
+    }
+
+    /// Provider routes the deployment can authenticate.
+    ///
+    /// The oracle projects the live `llm.listProviders()` registry, so a route
+    /// without a credential contributes no group. A host with no credential
+    /// provider keeps the shipped routes for fixtures and onboarding.
+    fn available_model_providers(&self) -> Vec<&'static str> {
+        if !self.credentials.mounted() && self.account_signed_in.is_none() {
+            return vec![
+                dsh_model_catalog::DEEPSEEK_OFFICIAL_PROVIDER,
+                dsh_model_catalog::DEEPSEEK_ACCOUNT_PROVIDER,
+            ];
+        }
+        let mut providers = Vec::new();
+        if self.official_model_configured() {
+            providers.push(dsh_model_catalog::DEEPSEEK_OFFICIAL_PROVIDER);
+        }
+        if self.account_signed_in.as_ref().is_some_and(|probe| probe()) {
+            providers.push(dsh_model_catalog::DEEPSEEK_ACCOUNT_PROVIDER);
+        }
+        if providers.is_empty() {
+            // Onboarding shows the API-key route before a key is stored.
+            providers.push(dsh_model_catalog::DEEPSEEK_OFFICIAL_PROVIDER);
+        }
+        providers
+    }
+
+    /// Read the persisted default selection, if this host has one.
+    fn stored_default_model(&self) -> Option<dsh_model_catalog::ModelSelection> {
+        let path = self.default_model_path.as_ref()?;
+        let text = std::fs::read_to_string(path).ok()?;
+        let value: Value = serde_json::from_str(&text).ok()?;
+        Some(dsh_model_catalog::ModelSelection {
+            provider: value.get("provider")?.as_str()?.to_owned(),
+            model: value.get("model")?.as_str()?.to_owned(),
+            reasoning_effort: value
+                .get("reasoningEffort")
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+        })
+    }
+
+    /// Persist one default selection; a write failure never fails the model
+    /// operation that produced it.
+    fn save_default_model(&self, selection: &Value) {
+        let Some(path) = self.default_model_path.as_ref() else {
+            return;
+        };
+        let mut record = Map::new();
+        for key in ["provider", "model", "reasoningEffort"] {
+            if let Some(value) = selection.get(key) {
+                record.insert(key.to_owned(), value.clone());
+            }
+        }
+        if let Some(parent) = path.parent()
+            && std::fs::create_dir_all(parent).is_err()
+        {
+            return;
+        }
+        if let Ok(text) = serde_json::to_string(&Value::Object(record)) {
+            let _ = std::fs::write(path, text);
+        }
+    }
+
+    /// Build the browser catalog over the routes this deployment can mount.
+    fn model_catalog_view(&self) -> Result<dsh_model_catalog::ModelCatalogView, RpcFailure> {
+        let catalog = dsh_model_catalog::ModelCatalog::from_env().map_err(|error| {
+            RpcFailure::new("model-catalog/invalid-source", error.message(), json!({}))
+        })?;
+        let providers = self.available_model_providers();
+        let mut view = catalog.view_for(&providers);
+        let offered = |selection: &dsh_model_catalog::ModelSelection| {
+            view.groups.iter().any(|group| {
+                group.id == selection.provider
+                    && group.models.iter().any(|model| model.id == selection.model)
+            })
+        };
+        if let Some(stored) = self.stored_default_model()
+            && offered(&stored)
+        {
+            view.default = stored;
+            return Ok(view);
+        }
+        if let Some(group) = view
+            .groups
+            .iter()
+            .find(|group| group.id == dsh_model_catalog::DEEPSEEK_OFFICIAL_PROVIDER)
+            && let Some(model) = group.models.first()
+        {
+            view.default = dsh_model_catalog::ModelSelection::new(
+                dsh_model_catalog::DEEPSEEK_OFFICIAL_PROVIDER,
+                model.id.clone(),
+            );
+        } else if let Some(group) = view
+            .groups
+            .iter()
+            .find(|group| group.id == dsh_model_catalog::DEEPSEEK_ACCOUNT_PROVIDER)
+            && let Some(model) = group.models.first()
+        {
+            view.default = dsh_model_catalog::ModelSelection::new(
+                dsh_model_catalog::DEEPSEEK_ACCOUNT_PROVIDER,
+                model.id.clone(),
+            );
+        }
+        Ok(view)
     }
 
     fn session(
@@ -3320,6 +3485,64 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn model_catalog_follows_configured_providers_and_persists_the_default() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let default_path = dir.path().join("model-default.json");
+        let dispatcher = dispatcher()
+            .with_account_probe(Arc::new(|| true))
+            .with_default_model_path(default_path.clone());
+
+        let catalog = dispatcher
+            .call("session/modelCatalog", Some(&json!({ "args": {} })))
+            .await;
+        let CallOutcome::Value(catalog) = catalog else {
+            panic!("expected catalog");
+        };
+        assert_eq!(catalog["groups"].as_array().expect("groups").len(), 1);
+        assert_eq!(catalog["groups"][0]["id"], "deepseek-account");
+        assert_eq!(
+            catalog["groups"][0]["models"]
+                .as_array()
+                .expect("models")
+                .len(),
+            2
+        );
+        assert_eq!(catalog["default"]["provider"], "deepseek-account");
+        assert_eq!(catalog["default"]["model"], "deepseek-flash");
+
+        let created = dispatcher
+            .call(
+                "session/create",
+                Some(&json!({ "args": { "request": { "cwd": "/tmp" } } })),
+            )
+            .await;
+        let CallOutcome::Value(created) = created else {
+            panic!("expected a created session");
+        };
+        let session_id = created["sessionId"].as_str().expect("id").to_owned();
+        let selected = dispatcher
+            .call(
+                "session/selectModel",
+                Some(&json!({ "args": { "request": {
+                    "sessionId": session_id,
+                    "provider": "deepseek-account",
+                    "model": "deepseek-v4-pro",
+                } } })),
+            )
+            .await;
+        assert!(matches!(selected, CallOutcome::Value(_)));
+        let saved = std::fs::read_to_string(&default_path).expect("saved default");
+        assert!(saved.contains("deepseek-v4-pro"));
+        let catalog = dispatcher
+            .call("session/modelCatalog", Some(&json!({ "args": {} })))
+            .await;
+        let CallOutcome::Value(catalog) = catalog else {
+            panic!("expected catalog");
+        };
+        assert_eq!(catalog["default"]["model"], "deepseek-v4-pro");
+    }
+
+    #[tokio::test]
     async fn selects_a_catalog_model_and_refuses_unknown_routes() {
         let dispatcher = dispatcher();
         let created = dispatcher
@@ -3372,7 +3595,7 @@ mod tests {
                 Some(&json!({ "args": {} })),
             )
             .await;
-        assert!(matches!(initialized, CallOutcome::Value(Value::Null)));
+        assert!(matches!(initialized, CallOutcome::Empty));
     }
 
     #[tokio::test]
@@ -3627,14 +3850,5 @@ mod tests {
                 "{endpoint} is not registered"
             );
         }
-    }
-
-    #[test]
-    fn delegates_session_state_to_the_plugin_host() {
-        assert!(delegates_to_plugin_host("session/list"));
-        assert!(delegates_to_plugin_host("workspace/follow"));
-        assert!(!delegates_to_plugin_host("settings/read"));
-        assert!(!delegates_to_plugin_host("market/search"));
-        assert!(!delegates_to_plugin_host("pluginManager/installBundle"));
     }
 }

@@ -46,7 +46,6 @@ fn shipped_providers_keep_the_oracle_names() {
     assert_eq!(
         providers,
         vec![
-            ("deepseek".to_owned(), "DeepSeek".to_owned()),
             ("deepseek-account".to_owned(), "DeepSeek Account".to_owned()),
             ("deepseek-official".to_owned(), "DeepSeek API".to_owned()),
         ]
@@ -275,14 +274,14 @@ fn browser_view_groups_every_routable_provider() {
     );
     assert_eq!(
         view.routable_providers,
-        vec!["deepseek", "deepseek-account", "deepseek-official"]
+        vec!["deepseek-account", "deepseek-official"]
     );
-    assert_eq!(view.groups.len(), 3);
+    assert_eq!(view.groups.len(), 2);
     assert!(view.failures.is_empty());
-    assert_eq!(view.groups[2].id, "deepseek-official");
-    assert_eq!(view.groups[2].name, "DeepSeek API");
+    assert_eq!(view.groups[1].id, "deepseek-official");
+    assert_eq!(view.groups[1].name, "DeepSeek API");
     assert_eq!(
-        model_ids(&view.groups[2].models),
+        model_ids(&view.groups[1].models),
         vec!["deepseek-flash", "deepseek-v4-pro"]
     );
 
@@ -291,7 +290,7 @@ fn browser_view_groups_every_routable_provider() {
     assert!(json.get("routable_providers").is_none());
     assert_eq!(json["default"]["provider"], "deepseek-official");
     assert_eq!(json["default"]["model"], "deepseek-flash");
-    assert_eq!(json["groups"][2]["models"][0]["id"], "deepseek-flash");
+    assert_eq!(json["groups"][1]["models"][0]["id"], "deepseek-flash");
 }
 
 #[test]
@@ -384,10 +383,7 @@ fn shipped_route_metadata_names_its_endpoint_and_credential() {
     let account = catalog.route("deepseek-account").expect("account route");
     assert!(account.api_key_env.is_empty());
 
-    // The OpenAI-compatible twin uses the public base URL, not the Messages path.
-    let compatible = catalog.route("deepseek").expect("compatible route");
-    assert_eq!(
-        compatible.default_base_url.as_deref(),
-        Some("https://api.deepseek.com")
-    );
+    // The OpenAI-compatible twin is not shipped; a deployment supplies it
+    // through the JSON extension source (see the extension tests).
+    assert!(catalog.route("deepseek").is_none());
 }

@@ -34,7 +34,7 @@
 | **Real concurrency** | Tokio-based session, tool, job, and subprocess scheduling across all cores. |
 | **Memory safety at the seams** | The plugin sidecar, browser bridge, and IPC protocols stay behind typed boundaries. |
 | **Portable desktop** | Tauri 2 bundles for macOS, Linux (AppImage/deb), and Windows (NSIS/MSI) from one codebase. |
-| **Verified parity** | 211 recorded app cases, 497 session fixtures, 51 browser specs, and desktop e2e gates. |
+| **Verified parity** | 211 recorded app cases, 497 session fixtures, 52 browser specs, and 15 desktop e2e suites. |
 
 ## Architecture
 
@@ -168,21 +168,33 @@ The release binary is `target/release/dsh` after
 
 ### Test commands
 
+The release gate runs every layer (Rust, CLI, web, desktop, sidecar, packaging)
+and prints one JSON summary:
+
 ```sh
-# Rust workspace; --no-fail-fast keeps one known parallel flake from hiding the rest
+pnpm test            # or: npm test
+pnpm test:quick      # skip clippy, cargo-deny, cargo-audit
+pnpm test:rust       # one layer at a time
+pnpm test:cli
+pnpm test:web
+pnpm test:desktop
+```
+
+See [`tests/README.md`](tests/README.md) for the coverage matrix, desktop
+prerequisites, and the `--only`, `--strict`, and `--list` runner options.
+
+```sh
+# Rust workspace directly
 cargo test --workspace --all-targets --no-fail-fast
 
-# Known parallel flakes, reproducible in isolation/serial:
-cargo test -p dsh-mcp --test contract -- --test-threads=1
-cargo test -p dsh-plugin-bridge --test sidecar -- --test-threads=1
-
-# Sidecar
+# Sidecar directly
 pnpm -C sidecar/plugin-host build
 pnpm -C sidecar/plugin-host test
 ```
 
-`cargo nextest run --workspace` is the preferred gate when `cargo-nextest` is
-installed; `cargo test` is the fallback.
+`cargo nextest run --workspace` is used automatically when `cargo-nextest` is
+installed; `cargo test` is the fallback. The gate caps `RUST_TEST_THREADS` so
+process-spawning suites stay inside their timeouts.
 
 ### Desktop end-to-end
 
@@ -198,9 +210,13 @@ cargo build -p dsh-desktop-app
 # Static shell smoke (no prepared profile needed)
 xvfb-run -a node tests/desktop/smoke.mjs
 
-# Prepared web profile (terminal, workspace, files, bridge, ...)
+# Prepared web profile (terminal, workspace, files, bridge, market, ...)
 DSH_DESKTOP_BRIDGE_HOME="$HOME/.dsh" \
   xvfb-run -a node tests/desktop/terminal.mjs
+
+# New-Session regression/UAT (workspace -> first Session -> New session)
+DSH_DESKTOP_BRIDGE_HOME="$HOME/.dsh" \
+  xvfb-run -a node tests/desktop/session.mjs
 ```
 
 `DSH_DESKTOP_BRIDGE_HOME` is only an e2e input: it points at a prepared home
@@ -277,8 +293,8 @@ rust-anything app replay . --build "target/release/dsh"
 | Gate | Current result |
 |---|---|
 | Workspace check + clippy | pass |
-| Rust tests | pass (see `REPORT.md` for the parallel-load flake notes) |
-| Playwright parity suite | 51 specs pass |
+| Rust tests | pass (process-spawn retries + capped test threads) |
+| Playwright parity suite | 52 specs pass |
 | `rust-anything app` replay | 211 / 211 cases |
 | Desktop debug bundle | AppImage + deb build |
 | Forge adapters, connectors, voice, documents | ported and wired |
@@ -291,6 +307,7 @@ rust-anything app replay . --build "target/release/dsh"
 | [`PORT_MAP.md`](PORT_MAP.md) | Unit-by-unit port status and evidence. |
 | [`DECISIONS.md`](DECISIONS.md) | Every explicit deviation from the oracle. |
 | [`REPORT.md`](REPORT.md) | Parity summary, verification evidence, and deferred work. |
+| [`tests/README.md`](tests/README.md) | One-click release gate, coverage matrix, and UAT scenarios. |
 | [`RULES.md`](RULES.md) · [`GLOSSARY.md`](GLOSSARY.md) | Working rules and domain vocabulary. |
 | [`NOTICE`](NOTICE) | Upstream attribution and licensing details. |
 

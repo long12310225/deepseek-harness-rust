@@ -110,7 +110,7 @@ export function fingerprintProfile(dir: string, files: readonly string[]): strin
   return JSON.stringify([bundles, contents]);
 }
 
-/** Read the bundle list a profile selects. */
+/** Read the bundle list a profile selects, including required plugin bundles. */
 export function readProfileBundles(profileDir: string): string[] {
   const manifestPath = join(profileDir, "package.json");
   if (!existsSync(manifestPath)) return [];
@@ -124,7 +124,51 @@ export function readProfileBundles(profileDir: string): string[] {
   if (!Array.isArray(bundles) || !bundles.every(entry => typeof entry === "string")) {
     throw new ProfileError(`${manifestPath}: dsh.profile.bundles must be a list of package names`);
   }
-  return bundles as string[];
+  return expandPluginDependencies(profileDir, bundles as string[]);
+}
+
+/**
+ * Append installed bundles that a selected bundle declares as required plugins.
+ *
+ * A plugin may ship as a consumer of another bundle (`dsh.pluginDependencies`),
+ * for example the memory plugin and its reference-session collector. The host
+ * is the only side allowed to mount the dependency, so an installed required
+ * bundle is mounted unless the profile already selects it. Missing or
+ * non-bundle dependencies are ignored instead of failing the whole profile.
+ */
+function expandPluginDependencies(profileDir: string, bundles: string[]): string[] {
+  const selected = [...bundles];
+  const seen = new Set(selected);
+  for (let index = 0; index < selected.length; index += 1) {
+    const name = selected[index];
+    if (name === undefined) continue;
+    let declared: unknown;
+    try {
+      declared = readJsonFile(join(resolveBundleDir(profileDir, name), "package.json"))["dsh"];
+    } catch {
+      continue;
+    }
+    if (!isRecord(declared)) continue;
+    const dependencies = declared["pluginDependencies"];
+    if (!Array.isArray(dependencies)) continue;
+    for (const dependency of dependencies) {
+      if (typeof dependency !== "string" || seen.has(dependency)) continue;
+      try {
+        const dependencyManifest = readJsonFile(
+          join(resolveBundleDir(profileDir, dependency), "package.json"),
+        );
+        const bundle = dependencyManifest["dsh"];
+        if (!isRecord(bundle) || !isRecord(bundle["bundle"]) || bundle["bundle"]["patch"] === undefined) {
+          continue;
+        }
+        selected.push(dependency);
+        seen.add(dependency);
+      } catch {
+        // An optional or not-yet-installed declared plugin stays absent.
+      }
+    }
+  }
+  return selected;
 }
 
 /** Resolve a bundle package directory from the profile's own module tree. */

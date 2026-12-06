@@ -8,6 +8,7 @@
 
 import { spawn } from 'node:child_process'
 import {
+  cpSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -103,6 +104,23 @@ export async function startSession(options = {}) {
   const downloads = join(root, 'downloads')
   const fakeBin = join(root, 'bin')
   mkdirSync(home, { recursive: true })
+  if (options.seedHome !== undefined) {
+    // Seed only the state a restart must reload; the profile stays a symlink to
+    // the prepared copy and the large caches are left alone.
+    for (const name of [
+      'sessions',
+      'workspaces.json',
+      'storages',
+      'memory',
+      '.dsh-memory',
+      'attachments',
+      '.credentials.yaml',
+      'profiles/playwright',
+    ]) {
+      const source = join(options.seedHome, name)
+      if (existsSync(source)) cpSync(source, join(home, name), { recursive: true })
+    }
+  }
   if (options.profileFrom !== undefined) {
     mkdirSync(join(home, 'profiles'), { recursive: true })
     symlinkSync(options.profileFrom, join(home, 'profiles/web'))
@@ -134,7 +152,7 @@ export async function startSession(options = {}) {
     ...process.env,
     DSH_HOME: home,
     XDG_CONFIG_HOME: config,
-    XDG_DATA_HOME: join(root, 'data'),
+    XDG_DATA_HOME: options.dataHome ?? join(root, 'data'),
     DSH_DOWNLOAD_DIR: downloads,
     DSH_DESKTOP_INSTANCE_SALT: root,
     PATH: `${fakeBin}:${process.env.PATH ?? ''}`,
@@ -142,6 +160,11 @@ export async function startSession(options = {}) {
     LIBGL_ALWAYS_SOFTWARE: '1',
     GDK_BACKEND: 'x11',
     ...options.env,
+  }
+  if (options.defaultWorkspace !== null) {
+    // The host creates this first-use Workspace at startup, so the suite does
+    // not depend on the native dialog opening under Xvfb.
+    env.DSH_DEFAULT_WORKSPACE = options.defaultWorkspace ?? workspace
   }
 
   const driver = spawn(
@@ -272,6 +295,20 @@ export async function startSession(options = {}) {
       if (id === undefined) throw new Error(`element not found: ${xpath}`)
       await call('POST', `/element/${id}/click`, {})
     },
+    /**
+     * Click the first element matching one CSS selector through the DOM.
+     *
+     * WebDriver's element click is refused when another layer overlaps the
+     * element (an onboarding dialog or a transient toast), while a DOM click
+     * reaches the same React handler. Returns whether the element existed.
+     * @param {string} selector - CSS selector.
+     * @returns {Promise<boolean>} whether the element existed and was clicked.
+     */
+    async clickJs(selector) {
+      return this.execute(
+        `return (() => { const target = document.querySelector(${JSON.stringify(selector)}); if (target === null) return false; target.click(); return true })()`,
+      )
+    },
     async screenshot(name) {
       const value = await call('GET', '/screenshot')
       if (typeof value !== 'string') return
@@ -295,6 +332,43 @@ export async function startSession(options = {}) {
  * @param {number} timeoutMs - how long to wait.
  * @returns {Promise<unknown>} the last predicate value.
  */
+/**
+ * Make sure the first-use Workspace is open in the shell.
+ *
+ * The host creates it at `DSH_DEFAULT_WORKSPACE` during startup. If a profile
+ * still asks for a pick, acknowledge the dialog and use the browser's literal
+ * path field. Returns once the title is visible.
+ * @param {object} session - a {@link startSession} result.
+ * @param {string} [title] - workspace basename; defaults to the temp workspace.
+ * @param {number} [timeoutMs] - how long to wait.
+ */
+export async function ensureWorkspace(session, title, timeoutMs = 30_000) {
+  const name = title ?? session.workspace.split('/').filter(Boolean).at(-1) ?? session.workspace
+  const visible = `document.body.innerText.includes(${JSON.stringify(name)})`
+  if ((await waitUntil(session, `return ${visible}`, 2_000)) === true) return
+  const label = await session.execute(
+    'return Array.from(document.querySelectorAll("button")).map((element) => (element.getAttribute("aria-label") || "").trim()).find((candidate) => /选择工作区|Choose workspace/i.test(candidate)) || null;',
+  )
+  if (label !== null) await session.clickJs(`button[aria-label=${JSON.stringify(label)}]`)
+  if ((await waitUntil(session, `return ${visible}`, timeoutMs)) === true) return
+  const filled = await session.execute(`return (() => {
+    const input = Array.from(document.querySelectorAll("input")).find((element) => /本机目录|local directory|path/i.test(element.placeholder || ""));
+    if (input === null) return false;
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
+    setter.call(input, ${JSON.stringify(session.workspace)});
+    input.dispatchEvent(new Event("input", { bubbles: true }));
+    const button = Array.from(document.querySelectorAll("button")).find((element) => /选用此本地路径|Use this local path/i.test(element.textContent || ""));
+    if (button === undefined) return false;
+    button.click();
+    return true;
+  })()`)
+  if (filled !== true) throw new Error(`no workspace affordance for ${JSON.stringify(name)}`)
+  if ((await waitUntil(session, `return ${visible}`, 15_000)) !== true) {
+    const text = await session.execute('return (document.body.innerText || "").slice(0, 1500);')
+    throw new Error(`workspace ${JSON.stringify(name)} did not appear: ${JSON.stringify(text)}`)
+  }
+}
+
 export async function waitUntil(session, script, timeoutMs = 30_000) {
   const deadline = Date.now() + timeoutMs
   let value
@@ -304,4 +378,106 @@ export async function waitUntil(session, script, timeoutMs = 30_000) {
     await new Promise((done) => setTimeout(done, 300))
   }
   return value
+}
+
+let nextRpcId = 0
+
+let nextFetchId = 0
+
+/**
+ * Fetch one sidecar-owned plugin route from inside the page.
+ *
+ * Plugin prefixes (`/dsh-memory/...`, `/dsh-windows-mcp/...`) are proxied by
+ * the Rust host to the sidecar's loopback route table. They are not Remote
+ * endpoints, so they cannot use {@link callRpc}.
+ * @param {object} session - a {@link startSession} result.
+ * @param {string} path - absolute same-origin path and query.
+ * @param {object} [init] - fetch options (method, headers, body).
+ * @param {number} [timeoutMs] - how long to wait for the response.
+ * @returns {Promise<{status: number, body: unknown, text: string}>} the reply.
+ */
+export async function fetchJson(session, path, init = {}, timeoutMs = 30_000) {
+  nextFetchId += 1
+  const key = `__dsh_desktop_fetch_${String(nextFetchId)}`
+  await session.execute(
+    `globalThis[${JSON.stringify(key)}] = undefined; fetch(${JSON.stringify(path)}, ${JSON.stringify(init)}).then(async (response) => { const text = await response.text(); let body; try { body = JSON.parse(text) } catch (error) { body = { parseError: String(error) } } globalThis[${JSON.stringify(key)}] = { status: response.status, body, text }; }, (error) => { globalThis[${JSON.stringify(key)}] = { error: String(error) } }); undefined`,
+  )
+  const arrived = await waitUntil(
+    session,
+    `return typeof globalThis[${JSON.stringify(key)}] !== 'undefined'`,
+    timeoutMs,
+  )
+  if (arrived !== true) throw new Error(`${path} did not answer within ${String(timeoutMs)} ms`)
+  const value = await session.execute(`return globalThis[${JSON.stringify(key)}]`)
+  if (value?.error !== undefined) throw new Error(`${path} transport failed: ${value.error}`)
+  return value
+}
+
+/**
+ * Call one `client-request` Remote endpoint from inside the page.
+ *
+ * The page owns the launch-token cookie, so this uses the same `/api/<ns>/<m>`
+ * transport and envelope the client bundle does. The call runs asynchronously:
+ * a synchronous XHR blocks WebKit's script thread past the WebDriver deadline.
+ * @param {object} session - a {@link startSession} result.
+ * @param {string} endpoint - `<namespace>/<method>`.
+ * @param {unknown} args - the method's `args` object.
+ * @param {number} timeoutMs - how long to wait for the response.
+ * @returns {Promise<{status: number, body: unknown}>} the HTTP status and body.
+ */
+export async function callRpc(session, endpoint, args, timeoutMs = 30_000) {
+  nextRpcId += 1
+  const key = `__dsh_desktop_rpc_${String(nextRpcId)}`
+  const request = {
+    type: 'client-request',
+    rpcId: key,
+    method: endpoint,
+    payload: { args },
+  }
+  await session.execute(
+    `globalThis[${JSON.stringify(key)}] = undefined; fetch(${JSON.stringify(`/api/${endpoint}`)}, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(${JSON.stringify(request)}) }).then(async (response) => { const text = await response.text(); let body; try { body = JSON.parse(text) } catch (error) { body = { parseError: String(error), text: text.slice(0, 1000) } } globalThis[${JSON.stringify(key)}] = { status: response.status, body }; }, (error) => { globalThis[${JSON.stringify(key)}] = { error: String(error) } }); undefined`,
+  )
+  const arrived = await waitUntil(
+    session,
+    `return typeof globalThis[${JSON.stringify(key)}] !== 'undefined'`,
+    timeoutMs,
+  )
+  if (arrived !== true) throw new Error(`${endpoint} did not answer within ${String(timeoutMs)} ms`)
+  const value = await session.execute(`return globalThis[${JSON.stringify(key)}]`)
+  if (value?.error !== undefined) throw new Error(`${endpoint} transport failed: ${value.error}`)
+  return value
+}
+
+/**
+ * Call one endpoint and require success.
+ * @param {object} session - a {@link startSession} result.
+ * @param {string} endpoint - `<namespace>/<method>`.
+ * @param {unknown} args - the method's `args` object.
+ * @param {number} [timeoutMs] - how long to wait for the response.
+ * @returns {Promise<unknown>} the business value.
+ */
+export async function rpcValue(session, endpoint, args, timeoutMs) {
+  const { status, body } = await callRpc(session, endpoint, args, timeoutMs)
+  const result = body?.result
+  if (status !== 200 || result?.ok !== true) {
+    throw new Error(`${endpoint} failed: HTTP ${String(status)} ${JSON.stringify(result ?? body)}`)
+  }
+  return result.value
+}
+
+/**
+ * Call one endpoint and require a coded failure.
+ * @param {object} session - a {@link startSession} result.
+ * @param {string} endpoint - `<namespace>/<method>`.
+ * @param {unknown} args - the method's `args` object.
+ * @param {number} [timeoutMs] - how long to wait for the response.
+ * @returns {Promise<{code: string, message: string}>} the carrier failure.
+ */
+export async function rpcFailure(session, endpoint, args, timeoutMs) {
+  const { status, body } = await callRpc(session, endpoint, args, timeoutMs)
+  const result = body?.result
+  if (status !== 200 || result?.ok !== false || result.error === undefined) {
+    throw new Error(`${endpoint} unexpectedly succeeded: HTTP ${String(status)} ${JSON.stringify(result ?? body)}`)
+  }
+  return result.error
 }
