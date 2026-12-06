@@ -1268,11 +1268,13 @@ name = "dsh-mcp"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "dsh-credentials",
  "dsh-tools",
  "reqwest 0.12.28",
  "serde",
  "serde_json",
  "sha2",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
  "tokio-util",

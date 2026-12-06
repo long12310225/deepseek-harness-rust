@@ -25,6 +25,13 @@ pub trait Tool: Send + Sync {
     fn name(&self) -> &str;
     /// Model-facing description.
     fn description(&self) -> &str;
+    /// Whether this tool is visible to one agent.
+    ///
+    /// Most tools are global; an MCP on-demand loader scopes the tools it
+    /// registers to the agent that loaded them.
+    fn visible_to(&self, _agent_id: Option<&str>) -> bool {
+        true
+    }
     /// JSON Schema for arguments.
     fn parameters(&self) -> Value;
     /// JSON Schema for the canonical output value.
@@ -518,8 +525,16 @@ impl ToolRegistry {
     /// Model-facing schemas in name order.
     #[must_use]
     pub fn schemas(&self) -> Vec<ToolSchema> {
+        self.schemas_for(None)
+    }
+
+    /// Tool list visible to one agent; scoped tools are filtered out for other
+    /// agents and for a caller without an agent identity.
+    #[must_use]
+    pub fn schemas_for(&self, agent_id: Option<&str>) -> Vec<ToolSchema> {
         self.read()
             .values()
+            .filter(|tool| tool.visible_to(agent_id))
             .map(|tool| ToolSchema {
                 defer_loading: if tool.defer_loading() {
                     Some(true)
@@ -548,6 +563,13 @@ impl ToolRegistry {
                 None,
             );
         };
+        if !tool.visible_to(context.agent_id.as_deref()) {
+            return failure(
+                "UNKNOWN_TOOL",
+                format!("unknown tool \"{}\"", call.name),
+                None,
+            );
+        }
         if let Err(violations) = validate_json_schema_value(&tool.parameters(), &call.arguments) {
             return failure(
                 "INVALID_ARGUMENTS",

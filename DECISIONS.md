@@ -4446,10 +4446,8 @@ view remains flat (`GoalSnapshot` fields + rounds/timestamps/activation).
   the active official sidecar profile, which owns the browser callback,
   credentials provider, and authorization service; the alternate Rust CLI MCP
   client supports static bearer headers through the streamable-http `headers`
-  config. Loaded tools live in the shared registry rather than a per-agent
-  scope in that CLI client, so subagents in one composition see tools another
-  agent loaded; the product path uses the official sidecar client and its
-  per-agent scopes. Single-agent Rust CLI behavior matches the oracle.
+  config. D-223 adds per-agent visibility to the shared registry; the product
+  path continues to use the official sidecar client.
 
 ## D-220 - PTC dispatch-log retention and nested-call skip
 
@@ -4491,3 +4489,49 @@ view remains flat (`GoalSnapshot` fields + rounds/timestamps/activation).
   `dsh-web` tests pass. In the real desktop profile,
   `fetch('/dsh-windows-mcp/state')` and `/settings` return 200 through the app
   origin; `/dsh-market` still returns the sidecar's no-route 404.
+
+## D-222 - MCP OAuth grant consumption and refresh
+
+- **Gap.** The alternate Rust CLI MCP client only accepted static bearer
+  headers; the oracle's Streamable HTTP client consumes and refreshes a stored
+  `mcp-client/<id>` OAuth grant.
+- **Implementation.** `OAuthConfig` mirrors the oracle's `oauth` fields
+  (`credentialKey`, `clientId`, `scope`, `requestTimeoutMs`,
+  `authorizationTimeoutMs`) and is validated only for Streamable HTTP.
+  `OAuthTokenSource` reads the same `$DSH_HOME/.credentials.yaml` grant the
+  desktop/sidecar authorizes, sends `Authorization: Bearer …`, refreshes an
+  expired grant through the grant's `metadata.token_endpoint` with the
+  refresh-token grant, persists the rotated tokens atomically, and returns
+  `MCP_AUTHORIZATION_REQUIRED` when no grant is stored. Interactive browser
+  authorization remains the official sidecar's responsibility.
+- **Evidence.** `dsh-mcp` unit tests cover a live grant, a missing grant, and an
+  expired grant refreshed through a loopback token endpoint with the rotated
+  refresh token persisted; config tests cover parsing and stdio rejection. All
+  31 lib + 34 contract MCP tests pass.
+
+## D-223 - Per-agent on-demand tool scope
+
+- **Gap.** D-219 registered on-demand tools in the shared registry, so a child
+  agent saw a tool only another agent had loaded.
+- **Implementation.** `Tool::visible_to` defaults to true; `ToolRegistry`
+  exposes `schemas_for(agent_id)` and refuses an invisible call with
+  `UNKNOWN_TOOL`; the loop requests schemas for the current `AgentId`.
+  `McpTool` can carry an agent allow-list; the loader now tracks loaded tools
+  per server and adds the calling agent, reporting `Loaded` for a new agent and
+  `Already loaded` for a repeat.
+- **Evidence.** The on-demand contract test now asserts agent A sees/executes
+  the tool, agent B cannot see or call it, and B can load it independently
+  (then executes it). `dsh-tools` 31, `dsh-agent-loop` 21, and MCP 31+34 tests
+  pass.
+
+## D-224 - Windows canonical writable-root containment
+
+- **Gap.** `Fs::resolve_write_target` compared the lexical model path with
+  canonical roots. On Windows the roots carry `\\?\` and the long form of an
+  8.3 component (`RUNNER~1`), so a granted extra root was rejected.
+- **Fix.** The write target is canonicalized (or its existing ancestor is)
+  before containment and compared in both spellings; the fresh canonical path
+  is still what the fence checks and the mutation uses. The add-dirs test now
+  runs its filesystem/fence assertion on every host again.
+- **Evidence.** `dsh-fs` 53, `dsh-fs-sandbox` 14, and the `dsh-cli` add-dirs
+  test pass.

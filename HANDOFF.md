@@ -5771,3 +5771,14 @@ needs a fixture-driven session-order test before changing the loop.
 - Evidence: `dsh-web` `arbitrary_plugin_routes_are_proxied_to_the_sidecar` plus
   all 367 dsh-web tests pass; real profile fetches `/dsh-windows-mcp/state` and
   `/settings` return 200 through the app origin.
+
+## Round update - remaining parity (D-222/223/224)
+
+- D-222: Rust CLI MCP OAuth consumes/refreshes the sidecar's
+  `mcp-client/<id>` grant; no browser flow is duplicated.
+- D-223: on-demand tools are scoped to the agent that loaded them; other
+  agents get no schema and `UNKNOWN_TOOL` until they load them.
+- D-224: Windows writable-root containment compares the canonical target and
+  the short lexical spelling, fixing extra `add-dirs` roots.
+- AppImage bundling succeeds when the download proxy is available; PTC image
+  `additionalContexts` still needs an image token calculator/attachment seam.

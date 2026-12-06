@@ -26,6 +26,12 @@ pub const MCP_SERVER_UNAVAILABLE: &str = "MCP_SERVER_UNAVAILABLE";
 /// Any other protocol or SDK failure; the message carries the JSON-RPC or SDK code.
 pub const MCP_REQUEST_FAILED: &str = "MCP_REQUEST_FAILED";
 
+/// The MCP server requires OAuth authorization that is not stored.
+pub const MCP_AUTHORIZATION_REQUIRED: &str = "MCP_AUTHORIZATION_REQUIRED";
+
+/// OAuth token refresh or credential storage failed.
+pub const MCP_OAUTH_FAILED: &str = "MCP_OAUTH_FAILED";
+
 /// One MCP failure.
 #[derive(Debug, thiserror::Error)]
 pub enum McpError {

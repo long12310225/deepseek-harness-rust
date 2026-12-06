@@ -259,14 +259,24 @@ mod tests {
     fn prefers_a_web_profile_when_one_exists() {
         let (home, dist) = fixture();
         write(
-            &home.path().join("profiles/web/package.json"),
+            &home
+                .path()
+                .join("profiles")
+                .join("web")
+                .join("package.json"),
             r#"{"dsh":{"profile":{"bundles":["@deepseek-ai/dsh-web-app"]}}}"#,
         );
         let report = status(home.path(), Some(dist.path()));
         assert_eq!(report["selectedProfile"], "web");
         assert_eq!(
             report["selectedProfileDir"].as_str(),
-            Some(home.path().join("profiles/web").to_string_lossy().as_ref())
+            Some(
+                home.path()
+                    .join("profiles")
+                    .join("web")
+                    .to_string_lossy()
+                    .as_ref()
+            )
         );
     }
 

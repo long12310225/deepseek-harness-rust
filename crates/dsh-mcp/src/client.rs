@@ -171,7 +171,11 @@ impl McpClient {
                 None,
                 None,
                 None,
-                Some(crate::http::StreamableHttpTransport::new(url, headers)?),
+                Some(crate::http::StreamableHttpTransport::new(
+                    url,
+                    headers,
+                    config.oauth.clone(),
+                )?),
             ),
         };
         let mut client = Self {
