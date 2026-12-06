@@ -3,6 +3,12 @@ target/
 **/.pnpm-store/
 *.log
 .DS_Store
+
+# Local secrets and environment files. Never commit real API keys.
+.env
+.env.*
+!.env.example
+
 /tmp/
 /compat/fixtures/**/actual/
 /rust/app-cases/**/replay-report.md
