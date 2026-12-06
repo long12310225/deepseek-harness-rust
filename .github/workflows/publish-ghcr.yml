@@ -1,0 +1,55 @@
+name: publish-ghcr
+
+# Publishes the Linux .deb from a GitHub Release as a GHCR OCI artifact, so the
+# package is visible under the repository's Packages tab. GitHub Packages has
+# no Debian registry; the OCI image contains the .deb and is an artifact, not a
+# running application image.
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Released version without the leading v (e.g. 1.0.0)"
+        type: string
+        required: true
+        default: "1.0.0"
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download the release deb
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -eu
+          mkdir -p artifacts
+          gh release download "v${{ inputs.version }}" \
+            --pattern 'deepseek-harness_*.deb' \
+            --pattern '*.sha256' \
+            --dir artifacts
+          find artifacts -type f -printf '%P %s\n'
+      - name: Log in to GHCR
+        run: |
+          set -eu
+          printf '%s' "${{ secrets.GITHUB_TOKEN }}" | \
+            docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+      - name: Build and push the artifact image
+        shell: bash
+        run: |
+          set -eu
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          deb=$(find artifacts -maxdepth 1 -name '*.deb' -print -quit)
+          test -n "$deb"
+          context=$(mktemp -d)
+          cp "$deb" "$context/"
+          printf 'FROM scratch\nCOPY %s /%s\nLABEL org.opencontainers.image.source="https://github.com/%s"\nLABEL org.opencontainers.image.title="DeepSeek Harness Linux deb"\nLABEL org.opencontainers.image.version="%s"\nLABEL org.opencontainers.image.description="OCI artifact containing the %s release deb"\n' \
+            "$(basename "$deb")" "$(basename "$deb")" "$GITHUB_REPOSITORY" "${{ inputs.version }}" "${{ inputs.version }}" > "$context/Dockerfile"
+          docker build -t "$image:v${{ inputs.version }}" -t "$image:latest" "$context"
+          docker push "$image:v${{ inputs.version }}"
+          docker push "$image:latest"
+          printf 'published %s:v%s and %s:latest\n' "$image" "${{ inputs.version }}" "$image"
