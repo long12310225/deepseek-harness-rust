@@ -30,3 +30,5 @@ desktop/src-tauri/binaries/
 # The sidecar fixture profile's local bundle package must be tracked.
 !sidecar/plugin-host/tests/fixtures/profile/node_modules/
 !sidecar/plugin-host/tests/fixtures/profile/node_modules/**
+# Local Agent Manager / skill state
+.kilo/

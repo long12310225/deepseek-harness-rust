@@ -224,8 +224,9 @@ fn repair_legacy_tool_lifecycles(root: &std::path::Path) {
                             .pointer("/data/message/toolCallId")
                             .and_then(Value::as_str)
                             .map(str::to_owned);
-                        if let Some(call_id) = call_id {
-                            if !started.remove(&call_id) {
+                        if let Some(call_id) = call_id
+                            && !started.remove(&call_id)
+                        {
                                 let seq = event.get("seq").and_then(Value::as_u64).unwrap_or(0);
                                 if let Some(event_object) = event.as_object_mut() {
                                     event_object.remove("sourceEventSeqs");
