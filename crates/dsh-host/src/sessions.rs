@@ -227,41 +227,40 @@ fn repair_legacy_tool_lifecycles(root: &std::path::Path) {
                         if let Some(call_id) = call_id
                             && !started.remove(&call_id)
                         {
-                                let seq = event.get("seq").and_then(Value::as_u64).unwrap_or(0);
-                                if let Some(event_object) = event.as_object_mut() {
-                                    event_object.remove("sourceEventSeqs");
-                                    if let Some(data) =
-                                        event_object.get_mut("data").and_then(Value::as_object_mut)
+                            let seq = event.get("seq").and_then(Value::as_u64).unwrap_or(0);
+                            if let Some(event_object) = event.as_object_mut() {
+                                event_object.remove("sourceEventSeqs");
+                                if let Some(data) =
+                                    event_object.get_mut("data").and_then(Value::as_object_mut)
+                                {
+                                    if let Some(message) =
+                                        data.get_mut("message").and_then(Value::as_object_mut)
                                     {
-                                        if let Some(message) =
-                                            data.get_mut("message").and_then(Value::as_object_mut)
-                                        {
-                                            message.insert(
-                                                "id".to_owned(),
-                                                Value::String(format!(
-                                                    "interrupted-tool-result-{call_id}-{seq}"
-                                                )),
-                                            );
-                                            message.insert("isError".to_owned(), Value::Bool(true));
-                                            message.insert(
+                                        message.insert(
+                                            "id".to_owned(),
+                                            Value::String(format!(
+                                                "interrupted-tool-result-{call_id}-{seq}"
+                                            )),
+                                        );
+                                        message.insert("isError".to_owned(), Value::Bool(true));
+                                        message.insert(
                                                 "content".to_owned(),
                                                 json!([{
                                                     "type": "text",
                                                     "text": "The tool call was interrupted before the Harness recorded it as started. Retry it if it is still needed."
                                                 }]),
                                             );
-                                        }
-                                        data.insert(
-                                            "error".to_owned(),
-                                            json!({
-                                                "name": "ToolNotStartedError",
-                                                "code": "TOOL_NOT_STARTED",
-                                            }),
-                                        );
                                     }
+                                    data.insert(
+                                        "error".to_owned(),
+                                        json!({
+                                            "name": "ToolNotStartedError",
+                                            "code": "TOOL_NOT_STARTED",
+                                        }),
+                                    );
                                 }
-                                changed = true;
                             }
+                            changed = true;
                         }
                     }
                     _ => {}
