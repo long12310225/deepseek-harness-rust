@@ -39,6 +39,9 @@ pub fn capture_file(
     directory: &Path,
     max_bytes: usize,
 ) -> std::io::Result<Option<Capture>> {
+    if absolute.is_dir() {
+        return Ok(None);
+    }
     let mut file = match File::open(absolute) {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {

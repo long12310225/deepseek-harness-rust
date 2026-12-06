@@ -302,6 +302,7 @@ impl WorkingDirectoryService {
         let Ok(resolved) = resolved else {
             return Ok(Err(std::io::Error::from(std::io::ErrorKind::NotFound)));
         };
+        let resolved = simplify_windows(resolved);
         let metadata = self.guarded(signal, tokio::fs::metadata(&resolved)).await?;
         match metadata {
             Ok(metadata) if metadata.is_dir() => Ok(Ok(resolved)),
@@ -382,4 +383,21 @@ fn quote_path(path: &Path) -> String {
 
 fn quote(value: &str) -> String {
     serde_json::to_string(value).unwrap_or_else(|_| "\"\"".to_owned())
+}
+
+#[cfg(windows)]
+fn simplify_windows(path: std::path::PathBuf) -> std::path::PathBuf {
+    let text = path.to_string_lossy();
+    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+        return std::path::PathBuf::from(format!(r"\\{rest}"));
+    }
+    if let Some(rest) = text.strip_prefix(r"\\?\") {
+        return std::path::PathBuf::from(rest);
+    }
+    path
+}
+
+#[cfg(not(windows))]
+fn simplify_windows(path: std::path::PathBuf) -> std::path::PathBuf {
+    path
 }

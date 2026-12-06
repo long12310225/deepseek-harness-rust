@@ -281,6 +281,7 @@ mod tests {
             alpha["path"]
                 .as_str()
                 .expect("path")
+                .replace('\\', "/")
                 .contains(".dsh/skills/alpha")
         );
         assert_eq!(list[1]["modelInvocable"], false);
