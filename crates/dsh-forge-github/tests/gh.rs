@@ -1,3 +1,5 @@
+#![cfg(unix)]
+
 //! Running the GitHub CLI with limits, stdin, and a scrubbed environment.
 
 use std::os::unix::fs::PermissionsExt;

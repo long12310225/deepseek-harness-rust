@@ -1,3 +1,5 @@
+#![cfg(unix)]
+
 //! Running the GitLab CLI and bounded concurrency.
 
 use std::os::unix::fs::PermissionsExt;

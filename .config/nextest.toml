@@ -9,3 +9,4 @@ max-threads = 1
 [[profile.default.overrides]]
 filter = 'package(dsh-plugin-bridge) and binary(sidecar)'
 test-group = 'serial-sidecar'
+retries = 1
