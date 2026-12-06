@@ -17,6 +17,7 @@
 //! - `deepseek-account` — "DeepSeek Account", the account-token route
 //!   (`llm-deepseek-account`); its `/models` listing layers over the same
 //!   built-in catalog, so the built-in entries are the shipped floor.
+//!
 //! The OpenAI-compatible `deepseek` twin (`llm-pi-ai`) is not shipped: the
 //! oracle registers it only when a settings section supplies providers. Any
 //! other route (OpenAI, Anthropic, a gateway) is an extension-source entry:
