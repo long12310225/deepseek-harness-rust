@@ -427,7 +427,9 @@ fn is_output_directory(name: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::time::{Duration, SystemTime};
+    use std::time::Duration;
+    #[cfg(unix)]
+    use std::time::SystemTime;
 
     use super::*;
 
@@ -584,6 +586,7 @@ mod tests {
         assert!(!third.exists());
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn sweeps_expired_leftovers_and_keeps_fresh_and_unrelated_entries() {
         let directory = tempfile::tempdir().expect("temp");

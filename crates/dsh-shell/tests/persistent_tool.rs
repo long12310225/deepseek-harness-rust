@@ -1,3 +1,5 @@
+#![cfg(unix)]
+
 //! Persistent `bash` behavior: one shell per owning agent, state carried across
 //! calls, command/exit markers, clipping, timeout reset, and validation.
 

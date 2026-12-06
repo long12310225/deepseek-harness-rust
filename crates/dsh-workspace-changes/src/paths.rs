@@ -50,7 +50,7 @@ pub fn canonical_path(path: &Path) -> PathBuf {
     let mut head = path.to_path_buf();
     loop {
         if let Ok(resolved) = std::fs::canonicalize(&head) {
-            let mut output = resolved;
+            let mut output = simplify_windows(resolved);
             for name in missing.iter().rev() {
                 output.push(name);
             }
@@ -68,6 +68,23 @@ pub fn canonical_path(path: &Path) -> PathBuf {
         missing.push(name);
         head = parent.to_path_buf();
     }
+}
+
+#[cfg(windows)]
+fn simplify_windows(path: PathBuf) -> PathBuf {
+    let text = path.to_string_lossy();
+    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+        return PathBuf::from(format!(r"\\{rest}"));
+    }
+    if let Some(rest) = text.strip_prefix(r"\\?\") {
+        return PathBuf::from(rest);
+    }
+    path
+}
+
+#[cfg(not(windows))]
+fn simplify_windows(path: PathBuf) -> PathBuf {
+    path
 }
 
 /// Whether a file lives under a temporary root.

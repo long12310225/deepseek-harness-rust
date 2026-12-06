@@ -327,7 +327,10 @@ pub fn dependency_spec(
             let protocol = local.get(1).map_or("", |part| part.as_str());
             let path = expand_home(local.get(2).map_or("", |part| part.as_str()));
             let resolved = resolve_path(profile_dir, &path);
-            format!("{protocol}:{}", resolved.display())
+            format!(
+                "{protocol}:{}",
+                resolved.display().to_string().replace('\\', "/")
+            )
         }
         None => match NON_REGISTRY.captures(recorded) {
             Some(captures) if !is_registry_protocol(&captures) => {
