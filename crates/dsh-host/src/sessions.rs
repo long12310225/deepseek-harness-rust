@@ -37,6 +37,72 @@ pub struct LiveSessions {
     directory: Option<Arc<dsh_web::SessionDirectory>>,
 }
 
+fn write_atomic(path: &std::path::Path, text: &str) -> Result<(), String> {
+    let temporary = path.with_extension("jsonl.tmp");
+    std::fs::write(&temporary, text)
+        .map_err(|error| format!("cannot write {}: {error}", temporary.display()))?;
+    std::fs::rename(&temporary, path)
+        .map_err(|error| format!("cannot replace {}: {error}", path.display()))
+}
+
+fn append_line(path: &std::path::Path, line: &str) -> Result<(), String> {
+    let mut file = std::fs::OpenOptions::new()
+        .append(true)
+        .create(true)
+        .open(path)
+        .map_err(|error| format!("cannot append {}: {error}", path.display()))?;
+    file.write_all(line.as_bytes())
+        .map_err(|error| format!("cannot append {}: {error}", path.display()))
+}
+
+fn project_key(cwd: &str) -> String {
+    let mut readable = String::new();
+    let mut separator_run = false;
+    for unit in cwd.encode_utf16() {
+        let character = char::from_u32(u32::from(unit)).unwrap_or('?');
+        if matches!(character, '/' | '\\' | ':') {
+            if !separator_run {
+                readable.push('-');
+            }
+            separator_run = true;
+        } else if character != '~'
+            && (character.is_ascii_alphanumeric() || matches!(character, '.' | '_' | '-'))
+        {
+            readable.push(character);
+            separator_run = false;
+        } else {
+            readable.push_str(&format!("~{unit:04X}"));
+            separator_run = false;
+        }
+    }
+    let slug = readable.trim_start_matches('-');
+    let slug = if slug.is_empty() { "root" } else { slug };
+    format!("--{}--", &slug[..slug.len().min(251)])
+}
+
+fn encode_session_segment(raw: &str) -> String {
+    if raw == "." {
+        return "~002E".to_owned();
+    }
+    if raw == ".." {
+        return "~002E~002E".to_owned();
+    }
+    let mut encoded = String::new();
+    for character in raw.chars() {
+        if character != '~'
+            && (character.is_ascii_alphanumeric() || matches!(character, '.' | '_' | '-'))
+        {
+            encoded.push(character);
+        } else {
+            let mut units = [0_u16; 2];
+            for unit in character.encode_utf16(&mut units) {
+                encoded.push_str(&format!("~{unit:04X}"));
+            }
+        }
+    }
+    encoded
+}
+
 /// Append-only mirror of one Session log on disk.
 #[derive(Debug)]
 struct DirectoryPersist {
@@ -58,19 +124,36 @@ impl DirectoryPersist {
         self.root.join(format!("{}.jsonl", self.session_id))
     }
 
+    /// The official `session-persistence-jsonl` project path used by the
+    /// sidecar. The flat path above remains the Rust host's catalog.
+    fn official_path(&self, header: &SessionHeader) -> std::path::PathBuf {
+        let project = header
+            .cwd
+            .as_deref()
+            .map_or_else(|| "_no-cwd".to_owned(), project_key);
+        self.root
+            .join(project)
+            .join(encode_session_segment(&self.session_id))
+            .join("session.v4.jsonl")
+    }
+
     fn write_full(&self, artifact: &SessionArtifact) {
-        let path = self.path();
+        let flat = self.path();
+        let official = self.official_path(&artifact.header);
         let write = || -> Result<(), String> {
             std::fs::create_dir_all(&self.root)
                 .map_err(|error| format!("cannot create {}: {error}", self.root.display()))?;
             let text = artifact
                 .write_jsonl_v4()
-                .map_err(|error| format!("cannot serialize {}: {error}", path.display()))?;
-            let temporary = path.with_extension("jsonl.tmp");
-            std::fs::write(&temporary, text)
-                .map_err(|error| format!("cannot write {}: {error}", temporary.display()))?;
-            std::fs::rename(&temporary, &path)
-                .map_err(|error| format!("cannot replace {}: {error}", path.display()))?;
+                .map_err(|error| format!("cannot serialize {}: {error}", flat.display()))?;
+            write_atomic(&flat, &text)?;
+            if !artifact.events.is_empty() {
+                if let Some(parent) = official.parent() {
+                    std::fs::create_dir_all(parent)
+                        .map_err(|error| format!("cannot create {}: {error}", parent.display()))?;
+                }
+                write_atomic(&official, &text)?;
+            }
             *self
                 .initialized
                 .lock()
@@ -81,6 +164,60 @@ impl DirectoryPersist {
             eprintln!("[sessions] {error}");
         }
     }
+}
+
+/// Remove the host's old empty official mirrors: a project session whose
+/// `session.v4.jsonl` and flat catalog both contain only the header. Those were
+/// written before the official mirror was deferred until the first event and
+/// made the sidecar list the same new Session twice. Sidecar-owned empty
+/// Sessions have no flat catalog and are kept.
+fn remove_legacy_empty_mirrors(root: &std::path::Path) {
+    let Ok(projects) = std::fs::read_dir(root) else {
+        return;
+    };
+    for project in projects.flatten() {
+        if !project
+            .file_type()
+            .map(|kind| kind.is_dir())
+            .unwrap_or(false)
+        {
+            continue;
+        }
+        let project_path = project.path();
+        let Ok(sessions) = std::fs::read_dir(&project_path) else {
+            continue;
+        };
+        for session in sessions.flatten() {
+            if !session
+                .file_type()
+                .map(|kind| kind.is_dir())
+                .unwrap_or(false)
+            {
+                continue;
+            }
+            let official = session.path().join("session.v4.jsonl");
+            let Some(id) = header_only_session_id(&official) else {
+                continue;
+            };
+            let flat = root.join(format!("{id}.jsonl"));
+            if header_only_session_id(&flat).is_some() {
+                let _ = std::fs::remove_dir_all(session.path());
+            }
+        }
+        let _ = std::fs::remove_dir(&project_path);
+    }
+}
+
+fn header_only_session_id(path: &std::path::Path) -> Option<String> {
+    let text = std::fs::read_to_string(path).ok()?;
+    if text.lines().count() != 1 {
+        return None;
+    }
+    let value: Value = serde_json::from_str(text.lines().next()?).ok()?;
+    if value.get("type").and_then(Value::as_str) != Some("session") {
+        return None;
+    }
+    value.get("id").and_then(Value::as_str).map(str::to_owned)
 }
 
 impl SessionPersist for DirectoryPersist {
@@ -100,15 +237,28 @@ impl SessionPersist for DirectoryPersist {
             self.write_full(&artifact);
             return;
         }
+        let official = self.official_path(header);
+        let mut line = event.json_row().to_string();
+        line.push('\n');
         let write = || -> Result<(), String> {
-            let mut file = std::fs::OpenOptions::new()
-                .append(true)
-                .open(&path)
-                .map_err(|error| format!("cannot append {}: {error}", path.display()))?;
-            let mut line = event.json_row().to_string();
-            line.push('\n');
-            file.write_all(line.as_bytes())
-                .map_err(|error| format!("cannot append {}: {error}", path.display()))
+            append_line(&path, &line)?;
+            if let Some(parent) = official.parent() {
+                std::fs::create_dir_all(parent)
+                    .map_err(|error| format!("cannot create {}: {error}", parent.display()))?;
+            }
+            if official.is_file() {
+                append_line(&official, &line)
+            } else {
+                let artifact = SessionArtifact {
+                    header: header.clone(),
+                    inherited_event_count: None,
+                    events: vec![event.clone()],
+                };
+                let text = artifact
+                    .write_jsonl_v4()
+                    .map_err(|error| format!("cannot serialize {}: {error}", official.display()))?;
+                write_atomic(&official, &text)
+            }
         };
         if let Err(error) = write() {
             eprintln!("[sessions] {error}");
@@ -152,6 +302,7 @@ impl LiveSessions {
         let root = root.into();
         std::fs::create_dir_all(&root)
             .map_err(|error| format!("cannot create {}: {error}", root.display()))?;
+        remove_legacy_empty_mirrors(&root);
         let directory = dsh_web::SessionDirectory::open(&root)
             .map_err(|error| format!("cannot open session directory: {}", error.message))?;
         Self::build(runner, seed, Some(Arc::new(directory)))
@@ -808,6 +959,141 @@ mod tests {
                 .iter()
                 .any(|event| event.data.to_string().contains("remember this"))
         );
+    }
+
+    #[test]
+    fn mirrors_a_session_into_the_official_jsonl_layout() {
+        let directory = tempfile::tempdir().expect("session root");
+        let sessions = LiveSessions::persistent(None, None, directory.path()).expect("sessions");
+        SessionSource::create(
+            &sessions,
+            &CreateSessionRequest {
+                session_id: Some("mirror-test".to_owned()),
+                cwd: "/tmp/example".to_owned(),
+                agent_preset: None,
+            },
+        )
+        .expect("create");
+        SessionSource::prompt(
+            &sessions,
+            &PromptRequest {
+                request_id: "request-1".to_owned(),
+                session_id: "mirror-test".to_owned(),
+                mode: "queue".to_owned(),
+                content: vec![json!({ "type": "text", "text": "mirror this" })],
+                client_time_zone: None,
+            },
+        )
+        .expect("prompt");
+        let path = directory
+            .path()
+            .join(project_key("/tmp/example"))
+            .join(encode_session_segment("mirror-test"))
+            .join("session.v4.jsonl");
+        let text = std::fs::read_to_string(&path).expect("official session log");
+        assert!(text.contains("mirror this"));
+    }
+
+    #[test]
+    fn removes_legacy_empty_official_mirrors() {
+        let directory = tempfile::tempdir().expect("session root");
+        let root = directory.path();
+        let project = root.join(project_key("/tmp/example"));
+        let header = |id: &str| {
+            json!({
+                "type": "session",
+                "version": 4,
+                "id": id,
+                "createdAt": 1,
+                "cwd": "/tmp/example",
+                "isSeeded": false,
+                "delegationDepth": 0,
+            })
+            .to_string()
+        };
+        let write = |id: &str, official_lines: &str, flat_lines: &str| {
+            let session = project.join(encode_session_segment(id));
+            std::fs::create_dir_all(&session).expect("official dir");
+            std::fs::write(session.join("session.v4.jsonl"), official_lines).expect("official");
+            std::fs::write(root.join(format!("{id}.jsonl")), flat_lines).expect("flat");
+        };
+        write(
+            "old-empty",
+            &(header("old-empty") + "\n"),
+            &(header("old-empty") + "\n"),
+        );
+        let sidecar = project.join(encode_session_segment("sidecar-empty"));
+        std::fs::create_dir_all(&sidecar).expect("sidecar dir");
+        std::fs::write(
+            sidecar.join("session.v4.jsonl"),
+            header("sidecar-empty") + "\n",
+        )
+        .expect("sidecar");
+        write(
+            "content",
+            &(header("content") + "\n" + "{\"type\":\"user/message\"}\n"),
+            &(header("content") + "\n"),
+        );
+
+        LiveSessions::persistent(None, None, root).expect("sessions");
+
+        assert!(
+            !project
+                .join(encode_session_segment("old-empty"))
+                .join("session.v4.jsonl")
+                .exists()
+        );
+        assert!(root.join("old-empty.jsonl").is_file());
+        assert!(sidecar.join("session.v4.jsonl").is_file());
+        assert!(
+            project
+                .join(encode_session_segment("content"))
+                .join("session.v4.jsonl")
+                .is_file()
+        );
+    }
+
+    #[test]
+    fn a_session_without_events_does_not_appear_in_the_official_layout() {
+        let directory = tempfile::tempdir().expect("session root");
+        let sessions = LiveSessions::persistent(None, None, directory.path()).expect("sessions");
+        SessionSource::create(
+            &sessions,
+            &CreateSessionRequest {
+                session_id: Some("empty-mirror".to_owned()),
+                cwd: "/tmp/example".to_owned(),
+                agent_preset: None,
+            },
+        )
+        .expect("create");
+        let path = directory
+            .path()
+            .join(project_key("/tmp/example"))
+            .join(encode_session_segment("empty-mirror"))
+            .join("session.v4.jsonl");
+        assert!(!path.exists(), "an empty session must not be mirrored");
+        assert!(directory.path().join("empty-mirror.jsonl").is_file());
+
+        SessionSource::prompt(
+            &sessions,
+            &PromptRequest {
+                request_id: "request-1".to_owned(),
+                session_id: "empty-mirror".to_owned(),
+                mode: "queue".to_owned(),
+                content: vec![json!({ "type": "text", "text": "first event" })],
+                client_time_zone: None,
+            },
+        )
+        .expect("prompt");
+        let text = std::fs::read_to_string(&path).expect("official session log");
+        let mut lines = text.lines();
+        assert!(
+            lines
+                .next()
+                .expect("header")
+                .contains("\"type\":\"session\"")
+        );
+        assert!(lines.any(|line| line.contains("first event")));
     }
 
     #[test]

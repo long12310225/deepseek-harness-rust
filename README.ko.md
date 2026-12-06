@@ -108,6 +108,9 @@ pnpm -C sidecar/plugin-host test
 
 # 데스크톱(debug 번들)
 cargo tauri build --debug
+
+# Run from Cargo (no bundler)
+cargo run --bin dsh-desktop-app
 ```
 
 ```sh

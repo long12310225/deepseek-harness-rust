@@ -777,17 +777,38 @@ async fn a_streamable_http_server_reconnects_after_an_initial_failure() {
 }
 
 #[tokio::test]
-async fn on_demand_tool_loading_is_refused_explicitly() {
+async fn on_demand_tools_load_through_the_loader() {
     let registry = McpRegistry::new();
-    let error = registry
+    let server = registry
         .register(config("lazy", "full").with_tool_loading(ToolLoading::OnDemand))
         .await
-        .expect_err("on-demand");
-    assert_eq!(
-        error.to_string(),
-        "mcp-client(lazy): on-demand tool loading is not implemented in the Rust port"
-    );
-    assert!(registry.names().is_empty());
+        .expect("register");
+    let mut tools = ToolRegistry::new();
+    let names = registry
+        .register_tools(&mut tools)
+        .expect("register loader");
+    let loader = public_tool_name("lazy", "load_tools");
+    assert_eq!(names, vec![loader.clone()]);
+    assert!(tools.get("mcp__lazy__add").is_none());
+    assert!(registry.tools().is_empty());
+
+    let catalog = server.instructions();
+    assert!(catalog.contains("### On-demand tools from MCP server lazy"));
+    assert!(catalog.contains("- add: Adds two numbers."));
+    assert!(catalog.contains(&loader));
+
+    let unknown = failure(execute(&tools, &loader, json!({"tools": ["missing"]})).await);
+    assert!(unknown.message.contains("does not offer \"missing\""));
+
+    let loaded = success(execute(&tools, &loader, json!({"tools": ["add"]})).await);
+    assert_eq!(text_of(&loaded.content), "Loaded: mcp__lazy__add.");
+    assert!(tools.get("mcp__lazy__add").is_some());
+
+    let add = success(execute(&tools, "mcp__lazy__add", json!({"a": 2, "b": 3})).await);
+    assert_eq!(text_of(&add.content), "5");
+
+    let again = success(execute(&tools, &loader, json!({"tools": ["add"]})).await);
+    assert_eq!(text_of(&again.content), "Already loaded: mcp__lazy__add.");
 }
 
 #[tokio::test]

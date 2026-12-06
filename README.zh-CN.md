@@ -107,6 +107,9 @@ pnpm -C sidecar/plugin-host test
 
 # 桌面（debug 安装包）
 cargo tauri build --debug
+
+# 直接用 Cargo 运行桌面端（不打包）
+cargo run --bin dsh-desktop-app
 ```
 
 ```sh
@@ -122,6 +125,118 @@ dsh --profile sdk
 
 `vendor/dsh-frontend` 中的内置客户端自带预构建的 `dist`；重新构建它需要上游应用入口，相关限制记录在
 [`REPORT.md`](REPORT.md) 中。
+
+## 本地开发
+
+### 用 Cargo 直接运行桌面端
+
+`dsh-desktop-app` 是普通 Cargo 二进制目标，最快的方式不需要 Tauri 打包器：
+
+```sh
+# sidecar 变更后需要重新构建
+pnpm -C sidecar/plugin-host build
+
+cargo build -p dsh-desktop-app
+cargo run --bin dsh-desktop-app
+```
+
+无图形界面的 Linux 主机可在命令前加 `xvfb-run -a`。应用使用 `$DSH_HOME`（默认 `~/.dsh`）。首次启动会初始化 `profiles/web`；可以从界面登录，
+或把 `.credentials.yaml` 放到该 home。开发时可用隔离 home：
+
+```sh
+DSH_HOME=/tmp/dsh-dev cargo run --bin dsh-desktop-app
+```
+
+生成安装包（产物在 `target/debug/bundle/`）：
+
+```sh
+cargo tauri build --debug
+```
+
+### 运行 CLI、Web 与 SDK
+
+```sh
+cargo run -p dsh-cli --bin dsh -- --profile headless "summarize this repository"
+cargo run -p dsh-cli --bin dsh -- --profile web
+cargo run -p dsh-cli --bin dsh -- --profile sdk
+```
+
+发布二进制位于 `target/release/dsh`（`cargo build -p dsh-cli --release`）。
+
+### 测试命令
+
+```sh
+# Rust 工作区；--no-fail-fast 避免单个已知并行 flake 掩盖其余结果
+cargo test --workspace --all-targets --no-fail-fast
+
+# 已知并行 flake，可单独/串行复现
+cargo test -p dsh-mcp --test contract -- --test-threads=1
+cargo test -p dsh-plugin-bridge --test sidecar -- --test-threads=1
+
+# sidecar
+pnpm -C sidecar/plugin-host build
+pnpm -C sidecar/plugin-host test
+```
+
+安装 `cargo-nextest` 后优先使用 `cargo nextest run --workspace`。
+
+### 桌面端到端
+
+桌面套件通过 `tauri-driver` + Xvfb 驱动真实 WebKit webview。完整前置条件和每个套件的要求见
+[`tests/desktop/README.md`](tests/desktop/README.md)。
+
+```sh
+sudo apt-get install -y xvfb webkitgtk-webdriver
+cargo install tauri-driver --locked
+cargo build -p dsh-desktop-app
+
+# 静态 shell smoke（不需要预置 profile）
+xvfb-run -a node tests/desktop/smoke.mjs
+
+# 预置 web profile（terminal、workspace、files、bridge 等）
+DSH_DESKTOP_BRIDGE_HOME="$HOME/.dsh" \
+  xvfb-run -a node tests/desktop/terminal.mjs
+```
+
+`DSH_DESKTOP_BRIDGE_HOME` 只是 e2e 输入：测试 harness 会把其中的 `profiles/web` 软链到临时
+`DSH_HOME`，它不是应用的运行 home。
+
+### App replay
+
+重放语料需要 8000 端口的 mock LLM 和 `rust-anything`：
+
+```sh
+# 终端 1
+node tools/mock-llm/serve.mjs
+
+# 终端 2
+cargo build -p dsh-cli --bin dsh
+DSH_CASE_BIN='["target/debug/dsh"]' \
+  rust-anything app replay . --build "node compat/oracle/case-run.mjs"
+```
+
+`DSH_CASE_BIN` 是二进制路径的 JSON 数组；报告写入 `rust/app-cases/replay-report.md`。
+
+### 环境变量
+
+| 变量 | 用途 |
+|---|---|
+| `DSH_HOME` | Harness home（默认 `~/.dsh`），包含 `profiles/`、会话、设置和凭据。 |
+| `DSH_BOOTSTRAP_INSTALL=0` | profile 已准备好的情况下跳过首次初始化。 |
+| `DSH_NODE` / `DSH_SIDECAR_NODE` | 桌面 sidecar 与 e2e 使用的 Node 可执行文件。 |
+| `DSH_MCP_CONFIG` | Rust CLI 使用的 MCP 服务器 JSON 文件。 |
+| `DSH_LSP_CONFIG` | Rust CLI 使用的 LSP 服务器 JSON 文件。 |
+| `DSH_SPILL_MAX_INLINE_TOKENS` / `DSH_SPILL_ROOT` | 开启工具结果 spill 并指定存储根。 |
+| `DSH_DESKTOP_BRIDGE_HOME` | 仅桌面 e2e 使用的预置 home。 |
+| `DSH_DESKTOP_BIN`、`DSH_TAURI_DRIVER`、`DSH_WEBKIT_DRIVER` | 覆盖 e2e 应用/驱动路径。 |
+
+### 已安装插件
+
+插件管理器把已安装 bundle 写入 `$DSH_HOME/profiles/web/package.json` 的
+`dsh.profile.bundles`。新启用的客户端插件会触发 sidecar reload 和桌面页面重载
+（`/api/boot-revision`），其标签页、菜单和输入框控件无需退出应用即可出现。若插件自己的
+manifest 把 MCP 桥接行写成 `disabled: true`（例如 Linux 上的 Windows-MCP），则需要先在
+设置中安装依赖并打开插件开关/会话开关；这是插件自身行为，不是宿主没有挂载。
 
 ## 工作区结构
 

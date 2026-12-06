@@ -5625,3 +5625,149 @@ needs a fixture-driven session-order test before changing the loop.
 - Forge panel renders; CR list fails only on missing `gh`/`glab` executables.
 - The dual `api/dsh-context` and plugin asset routes coexist with the generic
   RPC route.
+
+## Round update - Linux Tauri bundle gate
+
+- Installed `cargo-tauri v2.13.0`.
+- `cargo tauri build --debug` succeeded and produced:
+  - `target/debug/bundle/appimage/DeepSeek Harness_0.1.0_amd64.AppImage` (~206 MiB)
+  - `target/debug/bundle/deb/DeepSeek Harness_0.1.0_amd64.deb` (~133 MiB)
+- Linux packaging is verified; Windows packaging/native behaviour remains
+  untested.
+
+## Round update - file-upload/session-controller and session mirror
+
+- Added the `commands.registerFileReceiptResolver` shim; `file-upload` and
+  `session-controller` activate in the sidecar.
+- Mirrored Rust sessions into the official JSONL project layout and patched the
+  web profile to `session-persistence-jsonl` raw encoding. The Context panel now
+  lists the sessions (全部会话 2) instead of 0.
+- Remaining: per-session token/context projection values still 0; Forge
+  worktree/CR CLI environment; Windows packaging.
+
+## Session mirror and test-suite status
+
+- The Context panel now lists the Rust sessions: `全部会话 2`, with
+  `workspace` rows, after the official JSONL mirror + `compression: none`
+  patch and the file-upload/session-controller shims.
+- Full `cargo test --workspace --all-targets` passed every crate except one
+  transient `dsh-mcp::contract::the_streamable_http_transport_initializes_and_lists_tools`
+  loopback connection failure under parallel load; that test passes alone.
+  Several cargo-test parallel flakes are now known (MCP loopback, cli-account
+  executor, sidecar crashing-plugin); the repo's nextest gate runs processes
+  separately.
+
+## Final gate evidence
+
+- Rust `target/debug/dsh` app replay after all loop/session changes:
+  **Passed: 211/211**.
+- `cargo tauri build --debug`: Linux AppImage + deb bundles produced.
+- Desktop e2e: terminal (383 slots), workspace (95 boot entries), files,
+  settings, smoke, bridge all pass.
+- Full workspace tests: all crates pass; only known cargo-test parallel flakes
+  (MCP loopback, cli-account executor, sidecar crashing-plugin) intermittently
+  fail and pass alone/serial.
+
+## Latest (D-218)
+
+- Official session mirrors are deferred until the first event; new `新会话`
+  creates no empty sidecar-visible session.
+- Final `rust-anything app replay . --build "node compat/oracle/case-run.mjs"`
+  (mock LLM, 2026-12-06): **211/211** cases match; report in
+  `rust/app-cases/replay-report.md`.
+
+## D-218 follow-up
+
+- Legacy duplicate cleanup: startup removes header-only official project
+  sessions that still have the header-only flat placeholder; sidecar-owned
+  empty sessions and content sessions are preserved.
+- Live desktop check after rebuilding: a real turn shows the Context panel's
+  per-session timeline/catalog (`实际 10.1k`, `10.1k tokens（估算）`) and the
+  official layout contains only the content session. `dsh-host` 76 tests and
+  the final 211/211 app replay are green.
+
+## Round update - MCP on-demand loading (D-219)
+
+- `toolLoading: on-demand` no longer refuses. `ToolRegistry` clones share one
+  registration map; each on-demand server registers
+  `mcp__<server>__load_tools`, whose execute validates the listed raw names,
+  registers the selected tools into the running agent's registry, and reports
+  `Loaded:`/`Already loaded:`. The on-demand catalog is appended to the server's
+  prompt instructions with the configured description cap.
+- Evidence: MCP 27 unit + 34 contract tests green, including
+  `on_demand_tools_load_through_the_loader`; affected crates green except the
+  known parallel sidecar crash flake. Remaining W4.5: dynamic OAuth (static
+  bearer headers still work).
+
+## Round update - final gates (D-218/D-219)
+
+- `cargo audit` now reaches the RustSec database and exits 0 with 9 allowed
+  warnings (glib 0.18.5 unsound advisory allowed by the dependency tree,
+  pin-project-lite yanked warning); `cargo deny check` reports advisories, bans,
+  licenses, and sources ok.
+- Workspace `cargo clippy --all-targets --all-features -- -D warnings` is clean;
+  sidecar build and 30/30 tests pass; the final app replay after the D-218
+  session-mirror change and D-219 on-demand loader is **211/211**.
+- D-219 limitation: loaded on-demand tools are shared by the composition's
+  registry (single-agent behavior matches); per-agent scopes for subagents are
+  not yet separated.
+- The final 211/211 replay was rerun with `dsh` rebuilt after D-219
+  (`cargo build -p dsh-cli --bin dsh`), so the gate covers the shared
+  `ToolRegistry` and on-demand loader code.
+
+## Round update - PTC dispatch retention (D-220)
+
+- `ToolContext.parent_call_id` marks nested PTC calls; the ordinary spill path
+  skips them. A new `PtcDispatchPolicy` on `ToolPipeline` bounds the
+  `tool/ptc-dispatch` event content (success and failure), while the program's
+  canonical value/inspection text stay complete. The CLI spill policy mounts in
+  both `async_post` and `ptc_dispatch`.
+- Evidence: `dsh-spill` 5 adapter + 30 lib tests, `dsh-ptc`
+  `dispatch_events_use_the_bounded_log_copy`, `dsh-tools` 31 tests. Remaining
+  W4.7: image `additionalContexts` (no image token pricing).
+- After D-220, `cargo clippy --workspace --all-targets --all-features -- -D
+  warnings` and `cargo fmt --check` are clean and the rebuilt `dsh` replay is
+  **211/211**.
+- Desktop e2e after D-218/D-219/D-220: terminal (383 slots), workspace
+  (95 boot entries), files, settings, bridge, and smoke all pass.
+
+## Completion note
+
+- Product-path MCP OAuth stays in the official sidecar profile (browser
+  callback, credentials provider, authorization service); the alternate Rust
+  CLI MCP client covers streamable HTTP, reconnect, on-demand loading, and
+  static bearer headers.
+- Residual environment-only checks: Forge CR needs authenticated `gh`/`glab`
+  in the test environment, Windows native validation needs a Windows host, and
+  the frontend source is a prebuilt vendor dist. All runnable repository gates
+  pass (fmt, workspace clippy, dsh tests, deny, audit, sidecar 30/30, desktop
+  e2e, replay 211/211).
+
+## Installed-plugin verification (dsh-windows-mcp)
+
+- Real profile `/home/long/.dsh/profiles/web` has `dsh-windows-mcp@0.2.19`
+  selected in `dsh.profile.bundles`. A real desktop session shows its client
+  contributions: the composer `AI 控制电脑` pill, the welcome modal, and
+  Settings → 桌面控制. Its host tool `windows_mcp_doctor` is callable by the
+  model and returned `dsh-windows-mcp 0.2.19` diagnostics.
+- The plugin's own `cordis.patch.yml` ships `windows-mcp-bridge` with
+  `disabled: true`; its `mcp__windows__*` tools are hidden until the Windows-MCP
+  dependency is installed and the per-session Computer Use toggle is on. The
+  current host is Linux, so the doctor reports `非 Windows 主机`,
+  `computer use: OFF`, and `windows-mcp 未安装` — the official behavior of this
+  plugin on Linux, not a missing plugin-host mount.
+- Hot activation was verified: with the app running, adding the bundle to the
+  profile `package.json` caused the sidecar to reload and the page to reload;
+  the new pill/modal and settings section appeared without restarting the app.
+
+## Round update - plugin HTTP route proxy (D-221)
+
+- The desktop web host now forwards arbitrary plugin HTTP routes to the
+  sidecar's loopback `webServer`, including request bodies. This fixes the
+  `dsh-windows-mcp` Computer Use panel (`连不上宿主 — The string did not match
+  the expected pattern`) whose `/dsh-windows-mcp/state`, `/prepare`, and
+  `/settings` routes were previously outside the explicit `/dsh-market` and
+  `/api/dsh-context` proxy list.
+- Evidence: `dsh-web` `arbitrary_plugin_routes_are_proxied_to_the_sidecar` plus
+  all 367 dsh-web tests pass; real profile fetches `/dsh-windows-mcp/state` and
+  `/settings` return 200 through the app origin.

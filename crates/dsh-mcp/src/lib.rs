@@ -15,13 +15,11 @@
 //!
 //! Port boundaries are explicit:
 //!
-//! - Only the stdio transport is implemented. A `streamable-http`
-//!   configuration is refused at registration with a named diagnostic instead
-//!   of being silently ignored.
-//! - On-demand tool loading (`toolLoading: on-demand`) is refused the same way.
-//! - Automatic reconnect backoff is not implemented: after a lost connection
-//!   the server's tools stay listed but every call fails, which is the oracle's
-//!   `reconnect.enabled: false` behavior. `reconnect` is still validated.
+//! - Both stdio and streamable HTTP transports are implemented.
+//! - On-demand tool loading uses the oracle's `load_tools` loader and prompt
+//!   catalog; the loader adds tools to the shared [`dsh_tools::ToolRegistry`].
+//! - Automatic reconnect uses the configured backoff; tools from the last
+//!   generation stay listed until a new generation publishes.
 //! - Images are not admitted to durable model context (there is no attachment
 //!   seam in this crate yet), so every image projects the oracle's unadmitted
 //!   diagnostic text.
@@ -45,6 +43,7 @@ mod naming;
 mod registry;
 mod resources;
 mod tool;
+mod tool_loading;
 
 pub use client::{
     CLIENT_PROTOCOL_VERSION, DEFAULT_REQUEST_TIMEOUT_MS, McpClient, McpToolInfo,
@@ -74,6 +73,7 @@ pub use resources::{
     resource_servers_section, resource_tools,
 };
 pub use tool::{DiscoveredTool, McpTool, canonical_output_schema, extract_text, project_content};
+pub use tool_loading::{LOADER_RAW_NAME, McpToolLoader, loader_name, on_demand_catalog};
 
 #[cfg(test)]
 mod tests {

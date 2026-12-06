@@ -876,6 +876,8 @@ pub async fn start_server(config: WebServerConfig) -> Result<WebServerHandle, St
         .route("/api/dsh-context", any(plugin_http_proxy))
         .route("/api/dsh-context/{*rest}", any(plugin_http_proxy))
         .route("/api/{namespace}/{method}", post(rpc))
+        .route("/", any(plugin_or_client))
+        .route("/{*rest}", any(plugin_or_client))
         .fallback(client_asset)
         .with_state(state);
     let signal = shutdown.clone();
@@ -1436,6 +1438,66 @@ async fn account_callback(
 const NOT_FOUND: StatusCode = StatusCode::NOT_FOUND;
 
 /// Serve one client asset, or the injected index for every non-file path.
+/// Serve a static client asset, or proxy any other path to the sidecar's
+/// plugin route table.
+///
+/// Plugin routes are arbitrary paths registered through the sidecar's
+/// `webServer` (for example `/dsh-windows-mcp/state`). The Rust host owns the
+/// browser-facing listener, so it must forward those paths to the sidecar
+/// rather than falling through to the SPA document.
+async fn plugin_or_client(
+    AxumState(state): AxumState<Arc<ServerState>>,
+    request: AxumRequest,
+) -> Response {
+    let (parts, body) = request.into_parts();
+    let path = parts.uri.path().to_owned();
+    let method = parts.method.clone();
+    let uri = parts.uri.clone();
+    if is_client_asset_path(&state, &path) {
+        return client_asset(
+            AxumState(Arc::clone(&state)),
+            parts.headers,
+            parts.method,
+            parts.uri,
+        )
+        .await;
+    }
+    if state.plugin_http_port.is_none() {
+        // Preserve the shell's original fallback when no sidecar route table is
+        // mounted: `/api/...` is a 404, other extensionless paths serve the SPA.
+        return client_asset(
+            AxumState(Arc::clone(&state)),
+            parts.headers,
+            parts.method,
+            parts.uri,
+        )
+        .await;
+    }
+    let headers = parts.headers.clone();
+    let response = plugin_http_proxy(
+        AxumState(Arc::clone(&state)),
+        AxumRequest::from_parts(parts, body),
+    )
+    .await;
+    if response.status() == StatusCode::NOT_FOUND
+        && matches!(method, axum::http::Method::GET | axum::http::Method::HEAD)
+        && !has_extension(&path)
+        && !path.starts_with("/api/")
+        && !path.starts_with("/dsh-")
+    {
+        return client_asset(AxumState(state), headers, method, uri).await;
+    }
+    response
+}
+
+fn is_client_asset_path(state: &ServerState, path: &str) -> bool {
+    path == "/"
+        || path == "/index.html"
+        || path.starts_with("/plugins/")
+        || path.starts_with("/assets/")
+        || resolve_under(&state.static_dir, path).is_some_and(|target| target.is_file())
+}
+
 async fn client_asset(
     AxumState(state): AxumState<Arc<ServerState>>,
     headers: HeaderMap,
@@ -2968,5 +3030,52 @@ mod tests {
         assert!(body.contains("sidecar failed &lt;badly&gt;"));
         assert!(body.contains("dsh-status --ensure-web-profile --install"));
         assert!(!body.contains("shell"));
+    }
+
+    #[tokio::test]
+    async fn arbitrary_plugin_routes_are_proxied_to_the_sidecar() {
+        let plugin = axum::Router::new()
+            .route(
+                "/dsh-windows-mcp/state",
+                get(|| async { (StatusCode::OK, "{\"enabled\":false}") }),
+            )
+            .route(
+                "/dsh-windows-mcp/prepare",
+                post(|body: String| async move { (StatusCode::OK, body) }),
+            );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("plugin port");
+        let port = listener.local_addr().expect("plugin addr").port();
+        let plugin = tokio::spawn(async move { axum::serve(listener, plugin).await });
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::write(dir.path().join("index.html"), "<html>shell</html>").expect("index");
+        let config =
+            WebServerConfig::loopback(dir.path(), WebAuth::Anonymous).with_plugin_http_port(port);
+        let server = start_server(config).await.expect("server");
+        let client = reqwest::Client::new();
+        let state = client
+            .get(format!("{}/dsh-windows-mcp/state", server.url()))
+            .send()
+            .await
+            .expect("state");
+        assert_eq!(state.status(), StatusCode::OK);
+        assert_eq!(state.text().await.expect("body"), "{\"enabled\":false}");
+        let prepare = client
+            .post(format!("{}/dsh-windows-mcp/prepare", server.url()))
+            .body("install")
+            .send()
+            .await
+            .expect("prepare");
+        assert_eq!(prepare.status(), StatusCode::OK);
+        assert_eq!(prepare.text().await.expect("body"), "install");
+        let unknown = client
+            .get(format!("{}/dsh-windows-mcp/missing", server.url()))
+            .send()
+            .await
+            .expect("unknown");
+        assert_eq!(unknown.status(), StatusCode::NOT_FOUND);
+        assert!(!unknown.text().await.expect("body").contains("shell"));
+        plugin.abort();
     }
 }

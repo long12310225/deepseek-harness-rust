@@ -54,6 +54,8 @@ pub struct ToolContext {
     pub session_id: Option<String>,
     /// Agent identity when one exists.
     pub agent_id: Option<String>,
+    /// The root tool call that dispatched this nested PTC call, when one did.
+    pub parent_call_id: Option<String>,
     /// The owning agent's session, when the caller has one.
     pub session: Option<dsh_session::SessionHandle>,
     /// Working directory.
@@ -70,6 +72,7 @@ impl ToolContext {
             call_id: call_id.into(),
             session_id: None,
             agent_id: None,
+            parent_call_id: None,
             session: None,
             working_dir: working_dir.into(),
             signal: CancellationToken::new(),
@@ -335,6 +338,18 @@ pub trait AsyncPostToolPolicy: Send + Sync {
     ) -> PostDecision;
 }
 
+/// Bounds the display copy stored in a PTC dispatch event.
+#[async_trait::async_trait]
+pub trait PtcDispatchPolicy: Send + Sync {
+    /// Return replacement content, or `None` to keep the original.
+    async fn bound(
+        &self,
+        call: &ToolCall,
+        content: &[Value],
+        context: &ToolContext,
+    ) -> Option<Vec<Value>>;
+}
+
 /// Policy set for one execution.
 #[derive(Default, Clone)]
 pub struct ToolPipeline {
@@ -346,6 +361,8 @@ pub struct ToolPipeline {
     pub post: Vec<Arc<dyn PostToolPolicy>>,
     /// Async post-execute policies, after the synchronous ones.
     pub async_post: Vec<Arc<dyn AsyncPostToolPolicy>>,
+    /// PTC dispatch-log retention policies.
+    pub ptc_dispatch: Vec<Arc<dyn PtcDispatchPolicy>>,
     /// Approval resolver for `Ask` pre-dispatch decisions, when the host mounts
     /// an approval seam.
     pub approval: Option<Arc<dyn ApprovalGate>>,
@@ -359,8 +376,26 @@ impl std::fmt::Debug for ToolPipeline {
             .field("guards", &self.guards.len())
             .field("post", &self.post.len())
             .field("async_post", &self.async_post.len())
+            .field("ptc_dispatch", &self.ptc_dispatch.len())
             .field("approval", &self.approval.is_some())
             .finish()
+    }
+}
+
+impl ToolPipeline {
+    /// Bound one PTC dispatch-log content copy through the mounted policies.
+    pub async fn bound_ptc_dispatch(
+        &self,
+        call: &ToolCall,
+        content: &[Value],
+        context: &ToolContext,
+    ) -> Vec<Value> {
+        for policy in &self.ptc_dispatch {
+            if let Some(bounded) = policy.bound(call, content, context).await {
+                return bounded;
+            }
+        }
+        content.to_vec()
     }
 }
 
@@ -402,15 +437,18 @@ impl ToolExecutionResult {
 }
 
 /// Registered tools by name.
+///
+/// Clones share the same registration map so a tool that loads further tools
+/// (MCP on-demand loading) mutates the registry the running agent reads.
 #[derive(Default)]
 pub struct ToolRegistry {
-    tools: std::sync::RwLock<BTreeMap<String, Arc<dyn Tool>>>,
+    tools: std::sync::Arc<std::sync::RwLock<BTreeMap<String, Arc<dyn Tool>>>>,
 }
 
 impl Clone for ToolRegistry {
     fn clone(&self) -> Self {
         Self {
-            tools: std::sync::RwLock::new(self.read().clone()),
+            tools: std::sync::Arc::clone(&self.tools),
         }
     }
 }
