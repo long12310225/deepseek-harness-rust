@@ -11,7 +11,7 @@
 //! index-injection table the vendored client boots from, and the client-module
 //! boot protocol (`__ModuleLoader__`, `__DSH_BOOT__`, and `/plugins`).
 
-#![recursion_limit = "256"]
+#![recursion_limit = "512"]
 #![forbid(unsafe_code)]
 
 mod account_api;
