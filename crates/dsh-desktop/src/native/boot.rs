@@ -170,6 +170,26 @@ if (document.readyState !== 'loading') dismiss(); \
 pub fn client_module_reload_script() -> String {
     "(() => { \
 if (window.top !== window) return; \
+const MARKET_VIEW = 'dsh.reloadView.plugin-market'; \
+const marketOpen = () => { \
+const text = document.body ? document.body.innerText : ''; \
+if (text.includes('发现社区为 DeepSeek Harness 开发的插件')) return true; \
+return Array.from(document.querySelectorAll('h1,h2,h3,[role=heading]')).some((node) => (node.textContent || '').trim() === '插件市场'); \
+}; \
+let restoreAttempts = 0; \
+const restoreMarket = () => { \
+let saved = null; \
+try { saved = sessionStorage.getItem(MARKET_VIEW); } catch {} \
+if (saved !== '1') return; \
+const button = document.querySelector('[aria-label=\"插件市场\"]'); \
+if (button instanceof HTMLElement) { \
+try { sessionStorage.removeItem(MARKET_VIEW); } catch {} \
+button.click(); \
+return; \
+} \
+if (++restoreAttempts < 120) setTimeout(restoreMarket, 250); \
+}; \
+restoreMarket(); \
 let started = false; \
 let attempts = 0; \
 const start = () => { \
@@ -185,7 +205,11 @@ try { \
 const response = await fetch('/api/boot-revision', { cache: 'no-store', credentials: 'same-origin' }); \
 if (!response.ok) return; \
 const value = await response.json(); \
-if (value && typeof value.rev === 'string' && value.rev !== initial) { reloading = true; location.reload(); } \
+if (value && typeof value.rev === 'string' && value.rev !== initial) { \
+reloading = true; \
+try { if (marketOpen()) sessionStorage.setItem(MARKET_VIEW, '1'); } catch {} \
+location.reload(); \
+} \
 } catch {} \
 }; \
 setInterval(check, 3000); \
@@ -406,6 +430,10 @@ mod tests {
         assert!(script.contains("/api/boot-revision"));
         assert!(script.contains("location.reload()"));
         assert!(script.contains("setInterval"));
+        assert!(script.contains("dsh.reloadView.plugin-market"));
+        assert!(script.contains("发现社区为 DeepSeek Harness 开发的插件"));
+        assert!(script.contains("restoreMarket"));
+        assert!(script.contains("button.click()"));
     }
 
     #[test]
