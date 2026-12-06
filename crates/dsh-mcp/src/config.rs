@@ -76,6 +76,93 @@ pub struct ResolvedReconnectPolicy {
     pub max_attempts: u64,
 }
 
+/// Default timeout for one authorization-server request (ms).
+pub const DEFAULT_OAUTH_REQUEST_TIMEOUT_MS: u64 = 10_000;
+
+/// Default deadline through a browser callback and token exchange (ms).
+pub const DEFAULT_OAUTH_AUTHORIZATION_TIMEOUT_MS: u64 = 600_000;
+
+/// Explicit MCP OAuth authorization configuration.
+///
+/// The interactive browser flow is owned by the desktop/sidecar; the Rust CLI
+/// client consumes and refreshes the same `credentialKey` grant, so both
+/// surfaces share one authorization.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OAuthConfig {
+    /// Stable `mcp-client/<id>` credential-record address.
+    pub credential_key: String,
+    /// Pre-registered public client; omission uses the grant's client.
+    pub client_id: Option<String>,
+    /// Requested scope; omission uses the server's challenge.
+    pub scope: Option<String>,
+    /// Deadline for each authorization-server request (ms).
+    pub request_timeout_ms: u64,
+    /// Deadline through a browser callback and token exchange (ms).
+    pub authorization_timeout_ms: u64,
+}
+
+impl OAuthConfig {
+    /// One OAuth configuration with the oracle defaults.
+    #[must_use]
+    pub fn new(credential_key: impl Into<String>) -> Self {
+        Self {
+            credential_key: credential_key.into(),
+            client_id: None,
+            scope: None,
+            request_timeout_ms: DEFAULT_OAUTH_REQUEST_TIMEOUT_MS,
+            authorization_timeout_ms: DEFAULT_OAUTH_AUTHORIZATION_TIMEOUT_MS,
+        }
+    }
+
+    /// Set the pre-registered client id.
+    #[must_use]
+    pub fn with_client_id(mut self, client_id: impl Into<String>) -> Self {
+        self.client_id = Some(client_id.into());
+        self
+    }
+
+    /// Set the requested scope.
+    #[must_use]
+    pub fn with_scope(mut self, scope: impl Into<String>) -> Self {
+        self.scope = Some(scope.into());
+        self
+    }
+
+    /// Set the per-request authorization timeout.
+    #[must_use]
+    pub fn with_request_timeout_ms(mut self, timeout_ms: u64) -> Self {
+        self.request_timeout_ms = timeout_ms;
+        self
+    }
+
+    /// Set the interactive authorization timeout.
+    #[must_use]
+    pub fn with_authorization_timeout_ms(mut self, timeout_ms: u64) -> Self {
+        self.authorization_timeout_ms = timeout_ms;
+        self
+    }
+
+    fn validate(&self) -> Result<(), String> {
+        if !self.credential_key.starts_with("mcp-client/")
+            || self.credential_key.len() <= "mcp-client/".len()
+        {
+            return Err(format!(
+                "mcp-client oauth.credentialKey \"{}\" must start with \"mcp-client/\"",
+                self.credential_key
+            ));
+        }
+        if self.client_id.as_deref().is_some_and(str::is_empty) {
+            return Err("mcp-client oauth.clientId must be non-empty".to_owned());
+        }
+        assert_timer_delay(self.request_timeout_ms, "mcp-client oauth.requestTimeoutMs")?;
+        assert_timer_delay(
+            self.authorization_timeout_ms,
+            "mcp-client oauth.authorizationTimeoutMs",
+        )?;
+        Ok(())
+    }
+}
+
 /// Where one server runs.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum McpTransport {
@@ -123,6 +210,8 @@ pub struct McpServerConfig {
     pub tool_loading: ToolLoading,
     /// Maximum characters of each tool summary in an on-demand catalog.
     pub catalog_description_max_length: usize,
+    /// Explicit OAuth authorization for a Streamable HTTP server.
+    pub oauth: Option<OAuthConfig>,
 }
 
 impl McpServerConfig {
@@ -145,6 +234,7 @@ impl McpServerConfig {
             reconnect: ReconnectConfig::default(),
             tool_loading: ToolLoading::Eager,
             catalog_description_max_length: DEFAULT_CATALOG_DESCRIPTION_MAX_LENGTH,
+            oauth: None,
         }
     }
 
@@ -165,6 +255,7 @@ impl McpServerConfig {
             reconnect: ReconnectConfig::default(),
             tool_loading: ToolLoading::Eager,
             catalog_description_max_length: DEFAULT_CATALOG_DESCRIPTION_MAX_LENGTH,
+            oauth: None,
         }
     }
 
@@ -276,6 +367,13 @@ impl McpServerConfig {
         self
     }
 
+    /// Attach explicit OAuth authorization (Streamable HTTP only).
+    #[must_use]
+    pub fn with_oauth(mut self, oauth: OAuthConfig) -> Self {
+        self.oauth = Some(oauth);
+        self
+    }
+
     /// Resolve and validate every bound this configuration owns.
     ///
     /// Messages name the offending field, following the oracle's resolve step.
@@ -302,6 +400,12 @@ impl McpServerConfig {
             ));
         }
         resolve_reconnect_policy(Some(&self.reconnect), &format!("{label}: reconnect"))?;
+        if let Some(oauth) = &self.oauth {
+            if !matches!(self.transport, McpTransport::StreamableHttp { .. }) {
+                return Err(format!("{label}: oauth is only valid for Streamable HTTP"));
+            }
+            oauth.validate()?;
+        }
         Ok(())
     }
 }
@@ -434,9 +538,18 @@ const SERVER_CONFIG_KEYS: &[&str] = &[
     "toolLoading",
     "catalogDescriptionMaxLength",
     "reconnect",
+    "oauth",
 ];
 
 const RECONNECT_KEYS: &[&str] = &["enabled", "initialDelayMs", "maxDelayMs", "maxAttempts"];
+
+const OAUTH_KEYS: &[&str] = &[
+    "credentialKey",
+    "clientId",
+    "scope",
+    "requestTimeoutMs",
+    "authorizationTimeoutMs",
+];
 
 fn parse_server_config(value: &Value, index: usize) -> Result<McpServerConfig, String> {
     let path = format!("mcp-client config: servers[{index}]");
@@ -539,6 +652,44 @@ fn parse_server_config(value: &Value, index: usize) -> Result<McpServerConfig, S
     }
     if let Some(reconnect) = object.get("reconnect") {
         config = config.with_reconnect(parse_reconnect(reconnect, &format!("{path}.reconnect"))?);
+    }
+    if let Some(oauth) = object.get("oauth") {
+        config = config.with_oauth(parse_oauth(oauth, &format!("{path}.oauth"))?);
+    }
+    Ok(config)
+}
+
+fn parse_oauth(value: &Value, path: &str) -> Result<OAuthConfig, String> {
+    let object = value
+        .as_object()
+        .ok_or_else(|| format!("{path} must be an object"))?;
+    for key in object.keys() {
+        if !OAUTH_KEYS.contains(&key.as_str()) {
+            return Err(format!("{path}: unknown key \"{key}\""));
+        }
+    }
+    let key = required_string(
+        object.get("credentialKey"),
+        &format!("{path}.credentialKey"),
+    )?;
+    let mut config = OAuthConfig::new(key);
+    if let Some(client_id) = optional_string(object.get("clientId"), &format!("{path}.clientId"))? {
+        config = config.with_client_id(client_id);
+    }
+    if let Some(scope) = optional_string(object.get("scope"), &format!("{path}.scope"))? {
+        config = config.with_scope(scope);
+    }
+    if let Some(timeout) = optional_u64(
+        object.get("requestTimeoutMs"),
+        &format!("{path}.requestTimeoutMs"),
+    )? {
+        config = config.with_request_timeout_ms(timeout);
+    }
+    if let Some(timeout) = optional_u64(
+        object.get("authorizationTimeoutMs"),
+        &format!("{path}.authorizationTimeoutMs"),
+    )? {
+        config = config.with_authorization_timeout_ms(timeout);
     }
     Ok(config)
 }
@@ -831,6 +982,34 @@ mod tests {
             parse_server_configs_json(r#"[{"serverName": "bad name", "command": "node"}]"#)
                 .unwrap_err(),
             "mcp-client: serverName \"bad name\" must match [A-Za-z0-9_-]{1,32}"
+        );
+    }
+
+    #[test]
+    fn parses_oauth_and_rejects_it_on_stdio() {
+        let configs = parse_server_configs_json(
+            r#"[{"serverName": "docs", "url": "https://mcp.test/mcp", "oauth": {"credentialKey": "mcp-client/docs", "clientId": "client", "scope": "read", "requestTimeoutMs": 5000}}]"#,
+        )
+        .expect("config");
+        let oauth = configs[0].oauth.as_ref().expect("oauth");
+        assert_eq!(oauth.credential_key, "mcp-client/docs");
+        assert_eq!(oauth.client_id.as_deref(), Some("client"));
+        assert_eq!(oauth.scope.as_deref(), Some("read"));
+        assert_eq!(oauth.request_timeout_ms, 5000);
+
+        assert_eq!(
+            parse_server_configs_json(
+                r#"[{"serverName": "docs", "command": "node", "oauth": {"credentialKey": "mcp-client/docs"}}]"#
+            )
+            .unwrap_err(),
+            "mcp-client(docs): oauth is only valid for Streamable HTTP"
+        );
+        assert!(
+            parse_server_configs_json(
+                r#"[{"serverName": "docs", "url": "https://mcp.test/mcp", "oauth": {"credentialKey": "wrong"}}]"#
+            )
+            .unwrap_err()
+            .contains("must start with")
         );
     }
 }

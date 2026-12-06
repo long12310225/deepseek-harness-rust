@@ -40,6 +40,7 @@ mod config;
 mod error;
 mod http;
 mod naming;
+mod oauth;
 mod registry;
 mod resources;
 mod tool;
@@ -63,6 +64,7 @@ pub use error::{
 };
 pub use http::StreamableHttpTransport;
 pub use naming::{MAX_PUBLIC_NAME_LENGTH, public_tool_name};
+pub use oauth::OAuthTokenSource;
 pub use registry::{
     FailedReason, McpCloseResult, McpRegistry, McpServer, McpServerStatus, ResourceRequest,
     attributed_instructions, instructions_retirement, unregister_tools,

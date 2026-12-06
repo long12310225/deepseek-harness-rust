@@ -10,6 +10,7 @@ repository.workspace = true
 
 [dependencies]
 async-trait.workspace = true
+dsh-credentials = { path = "../dsh-credentials", version = "0.1.0" }
 dsh-tools = { path = "../dsh-tools", version = "0.1.0" }
 reqwest.workspace = true
 serde.workspace = true
@@ -20,4 +21,5 @@ tokio.workspace = true
 tokio-util.workspace = true
 
 [dev-dependencies]
+tempfile.workspace = true
 tokio.workspace = true

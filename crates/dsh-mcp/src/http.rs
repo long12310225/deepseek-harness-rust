@@ -9,10 +9,12 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use reqwest::header::{ACCEPT, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue};
+use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue};
 use serde_json::{Value, json};
 
-use crate::error::McpError;
+use crate::config::OAuthConfig;
+use crate::error::{MCP_AUTHORIZATION_REQUIRED, McpError};
+use crate::oauth::OAuthTokenSource;
 
 /// One connected Streamable HTTP endpoint.
 #[derive(Clone, Debug)]
@@ -20,6 +22,7 @@ pub struct StreamableHttpTransport {
     client: reqwest::Client,
     url: String,
     headers: BTreeMap<String, String>,
+    oauth: Option<OAuthTokenSource>,
     session_id: Option<String>,
     protocol_version: Option<String>,
 }
@@ -30,7 +33,11 @@ impl StreamableHttpTransport {
     /// # Errors
     ///
     /// Returns a wire diagnostic for an unparsable URL or invalid header.
-    pub fn new(url: &str, headers: &BTreeMap<String, String>) -> Result<Self, McpError> {
+    pub fn new(
+        url: &str,
+        headers: &BTreeMap<String, String>,
+        oauth: Option<OAuthConfig>,
+    ) -> Result<Self, McpError> {
         let client = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .build()
@@ -48,6 +55,7 @@ impl StreamableHttpTransport {
             client,
             url,
             headers: headers.clone(),
+            oauth: oauth.map(OAuthTokenSource::new),
             session_id: None,
             protocol_version: None,
         })
@@ -97,10 +105,18 @@ impl StreamableHttpTransport {
 
     /// POST one message and return the messages the response carried.
     async fn post(&mut self, message: &Value, timeout_ms: u64) -> Result<Vec<Value>, McpError> {
+        let mut headers = self.header_map()?;
+        if let Some(oauth) = &self.oauth {
+            let value = oauth.authorization().await?;
+            headers.insert(
+                AUTHORIZATION,
+                HeaderValue::from_str(&value).map_err(|error| McpError::Wire(error.to_string()))?,
+            );
+        }
         let response = self
             .client
             .post(&self.url)
-            .headers(self.header_map()?)
+            .headers(headers)
             .timeout(Duration::from_millis(timeout_ms))
             .json(message)
             .send()
@@ -120,6 +136,14 @@ impl StreamableHttpTransport {
             self.session_id = Some(session.to_owned());
         }
         let status = response.status();
+        if status.as_u16() == 401 && self.oauth.is_some() {
+            return Err(McpError::Local {
+                code: MCP_AUTHORIZATION_REQUIRED,
+                message:
+                    "mcp-client: MCP server rejected the OAuth access token; reauthorize the server"
+                        .to_owned(),
+            });
+        }
         if status.as_u16() == 202 || status.as_u16() == 204 {
             return Ok(Vec::new());
         }
@@ -332,7 +356,7 @@ mod tests {
         );
         let (url, request) = serve_once(Box::leak(response.into_boxed_str()).as_bytes()).await;
         let mut transport =
-            StreamableHttpTransport::new(&url, &BTreeMap::new()).expect("transport");
+            StreamableHttpTransport::new(&url, &BTreeMap::new(), None).expect("transport");
         let result = transport
             .request(1, "initialize", json!({}), 5_000)
             .await
@@ -355,7 +379,7 @@ mod tests {
         );
         let (url, _request) = serve_once(Box::leak(response.into_boxed_str()).as_bytes()).await;
         let mut transport =
-            StreamableHttpTransport::new(&url, &BTreeMap::new()).expect("transport");
+            StreamableHttpTransport::new(&url, &BTreeMap::new(), None).expect("transport");
         let result = transport
             .request(1, "initialize", json!({}), 5_000)
             .await

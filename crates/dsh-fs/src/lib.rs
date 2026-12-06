@@ -194,23 +194,28 @@ impl Fs {
             ));
         }
         let candidate = self.candidate(path);
-        if !self
-            .writable_roots
-            .iter()
-            .any(|root| candidate.starts_with(root))
-        {
-            return Err(ToolError::new(
-                "FS_PERMISSION_DENIED",
-                format!("path {} is outside the writable roots", candidate.display()),
-            ));
-        }
         if candidate.file_name().is_none() {
             return Err(ToolError::new(
                 "FS_INVALID_PATH",
                 "write path must name a file",
             ));
         }
+        // Compare the physical spelling when the target or its parent exists.
+        // On Windows a canonical root carries a `\\?\` prefix and the long
+        // form of any 8.3 component (`RUNNER~1`), while the model-supplied
+        // candidate keeps the short spelling; checking only the lexical
+        // candidate rejects a legitimate extra writable root.
         let canonical = canonical_for_write(&candidate);
+        if !self
+            .writable_roots
+            .iter()
+            .any(|root| candidate.starts_with(root) || canonical.starts_with(root))
+        {
+            return Err(ToolError::new(
+                "FS_PERMISSION_DENIED",
+                format!("path {} is outside the writable roots", candidate.display()),
+            ));
+        }
         // The sandbox fence runs on the FRESH canonical path and returns the
         // path the mutation must use, so a fenced mutation never writes a
         // target the fence did not check.

@@ -36,15 +36,26 @@ fn config(name: &str, mode: &str) -> McpServerConfig {
         .with_env("MCP_FIXTURE_MODE", mode)
 }
 
-fn context() -> ToolContext {
-    ToolContext::new("call", "/tmp")
+fn context_for(agent: &str) -> ToolContext {
+    let mut context = ToolContext::new("call", "/tmp");
+    context.agent_id = Some(agent.to_owned());
+    context
 }
 
 async fn execute(registry: &ToolRegistry, name: &str, arguments: Value) -> ToolExecutionResult {
+    execute_for(registry, name, arguments, "test-agent").await
+}
+
+async fn execute_for(
+    registry: &ToolRegistry,
+    name: &str,
+    arguments: Value,
+    agent: &str,
+) -> ToolExecutionResult {
     registry
         .execute(
             ToolCall::new("call", name, arguments),
-            &context(),
+            &context_for(agent),
             &ToolPipeline::default(),
         )
         .await
@@ -803,12 +814,54 @@ async fn on_demand_tools_load_through_the_loader() {
     let loaded = success(execute(&tools, &loader, json!({"tools": ["add"]})).await);
     assert_eq!(text_of(&loaded.content), "Loaded: mcp__lazy__add.");
     assert!(tools.get("mcp__lazy__add").is_some());
+    assert!(
+        tools
+            .schemas_for(Some("test-agent"))
+            .iter()
+            .any(|tool| tool.name == "mcp__lazy__add")
+    );
+    assert!(
+        !tools
+            .schemas_for(Some("other-agent"))
+            .iter()
+            .any(|tool| tool.name == "mcp__lazy__add")
+    );
 
     let add = success(execute(&tools, "mcp__lazy__add", json!({"a": 2, "b": 3})).await);
     assert_eq!(text_of(&add.content), "5");
 
     let again = success(execute(&tools, &loader, json!({"tools": ["add"]})).await);
     assert_eq!(text_of(&again.content), "Already loaded: mcp__lazy__add.");
+
+    let denied = failure(
+        execute_for(
+            &tools,
+            "mcp__lazy__add",
+            json!({"a": 2, "b": 3}),
+            "other-agent",
+        )
+        .await,
+    );
+    assert_eq!(denied.code, "UNKNOWN_TOOL");
+    let other =
+        success(execute_for(&tools, &loader, json!({"tools": ["add"]}), "other-agent").await);
+    assert_eq!(text_of(&other.content), "Loaded: mcp__lazy__add.");
+    assert!(
+        tools
+            .schemas_for(Some("other-agent"))
+            .iter()
+            .any(|tool| tool.name == "mcp__lazy__add")
+    );
+    let other_add = success(
+        execute_for(
+            &tools,
+            "mcp__lazy__add",
+            json!({"a": 4, "b": 5}),
+            "other-agent",
+        )
+        .await,
+    );
+    assert_eq!(text_of(&other_add.content), "9");
 }
 
 #[tokio::test]
