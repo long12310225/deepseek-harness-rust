@@ -486,6 +486,18 @@ impl<'a> AgentLoop<'a> {
                     self.finish(agent, turn, json!({"kind": "aborted"}))?;
                     return Err(LoopError::Cancelled);
                 }
+                let call_seq = agent.session.append(
+                    "tool/call",
+                    json!({
+                        "turn": turn,
+                        "step": step,
+                        "callId": call_id,
+                        "name": name,
+                        "arguments": arguments,
+                    }),
+                    None,
+                    vec![assistant_seq.seq.get()],
+                )?;
                 let parsed = serde_json::from_str::<Value>(arguments).unwrap_or(Value::Null);
                 let context = ToolContext {
                     call_id: call_id.clone(),
@@ -524,7 +536,7 @@ impl<'a> AgentLoop<'a> {
                         },
                     }),
                     Some(SurfaceOp::Append),
-                    vec![assistant_seq.seq.get()],
+                    vec![call_seq.seq.get()],
                 )?;
             }
             agent.session.append(
@@ -1426,7 +1438,19 @@ mod tests {
         assert!(matches!(outcome.finish, FinishReason::Stop));
         let artifact = agent.session.snapshot();
         let events = &artifact.events;
-        assert!(events.iter().any(|event| event.event_type == "tool/result"));
+        let call_index = events
+            .iter()
+            .position(|event| event.event_type == "tool/call")
+            .expect("tool/call");
+        let result_index = events
+            .iter()
+            .position(|event| event.event_type == "tool/result")
+            .expect("tool/result");
+        assert!(call_index < result_index);
+        assert_eq!(
+            events[call_index].data["callId"],
+            events[result_index].data["message"]["toolCallId"]
+        );
         assert_eq!(
             events
                 .iter()
