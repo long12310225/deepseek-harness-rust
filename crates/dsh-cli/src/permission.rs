@@ -603,7 +603,7 @@ mod tests {
         let root = scratch();
         let extra = scratch();
         let setup = SandboxSetup::resolve_for(
-            SandboxPlatform::Linux,
+            SandboxPlatform::host(),
             preset("workspace-write"),
             &root,
             std::slice::from_ref(&extra),
