@@ -617,7 +617,7 @@ mod tests {
         let fs = setup
             .filesystem(&root, std::slice::from_ref(&extra))
             .expect("filesystem");
-        fs.resolve_write(&extra.join("granted.txt").display().to_string())
+        fs.resolve_write(&physical.join("granted.txt").display().to_string())
             .expect("the extra root is writable to both layers");
     }
 
