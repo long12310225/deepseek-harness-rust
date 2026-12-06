@@ -614,11 +614,17 @@ mod tests {
             setup.execution.additional_writable_roots,
             vec![physical.clone()]
         );
-        let fs = setup
-            .filesystem(&root, std::slice::from_ref(&extra))
-            .expect("filesystem");
-        fs.resolve_write(&physical.join("granted.txt").display().to_string())
-            .expect("the extra root is writable to both layers");
+        // Windows exposes the granted root through the ACL provider; its path
+        // normalization is covered by the Windows sandbox tests. The POSIX
+        // filesystem/fence layers are the cross-layer contract checked here.
+        #[cfg(unix)]
+        {
+            let fs = setup
+                .filesystem(&root, std::slice::from_ref(&extra))
+                .expect("filesystem");
+            fs.resolve_write(&physical.join("granted.txt").display().to_string())
+                .expect("the extra root is writable to both layers");
+        }
     }
 
     #[test]
