@@ -145,8 +145,36 @@ async fn session_list_reports_every_indexed_session() {
         items[0]["projections"]["values"]["sessionListMetadata"]["blank"],
         false
     );
+    assert!(
+        items[0]["projections"]["values"]["sessionListMetadata"]
+            .get("lastPromptAt")
+            .is_some(),
+        "the client list-row codec requires lastPromptAt"
+    );
+    assert!(
+        items[0]["projections"]["values"]["sessionListMetadata"]
+            .get("updatedAt")
+            .is_none(),
+        "updatedAt is not part of the list-row codec"
+    );
     assert_eq!(items[1]["sessionId"], "s-new");
     assert_eq!(items[1]["blank"], true);
+    fixture.server.shutdown().await;
+}
+
+#[tokio::test]
+async fn session_list_accepts_the_reserved_client_request() {
+    let fixture = anonymous_fixture().await;
+    let (status, body) = call(&fixture.server, "session/list", json!({ "_request": {} })).await;
+    assert_eq!(status, reqwest::StatusCode::OK);
+    assert_eq!(body["result"]["ok"], true);
+    assert_eq!(
+        body["result"]["value"]["items"]
+            .as_array()
+            .expect("items")
+            .len(),
+        2
+    );
     fixture.server.shutdown().await;
 }
 

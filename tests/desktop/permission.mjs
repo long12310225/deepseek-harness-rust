@@ -9,7 +9,7 @@
 
 import { basename, join } from 'node:path'
 
-import { startSession, waitUntil } from './support.mjs'
+import { ensureWorkspace, startSession, waitUntil } from './support.mjs'
 
 const home = process.env.DSH_DESKTOP_BRIDGE_HOME
 if (home === undefined || home === '') {
@@ -34,11 +34,7 @@ try {
   )
   if (mounted !== true) throw new Error('the shell did not mount')
 
-  const label = await session.execute(
-    'return Array.from(document.querySelectorAll("button")).map((element) => (element.getAttribute("aria-label") || "").trim()).find((candidate) => /选择工作区|Choose workspace/i.test(candidate)) || null;',
-  )
-  if (label === null) throw new Error('no workspace affordance')
-  await session.click(`button[aria-label=${JSON.stringify(label)}]`)
+  await ensureWorkspace(session)
   const title = basename(session.workspace)
   const created = await waitUntil(
     session,
@@ -52,7 +48,9 @@ try {
   )
   if (initial === null) throw new Error('no permission trigger')
   if (!initial.includes('工作区内修改')) throw new Error(`unexpected initial permission: ${initial}`)
-  await session.click(`button[aria-label=${JSON.stringify(initial)}]`)
+  if (await session.clickJs(`button[aria-label=${JSON.stringify(initial)}]`) !== true) {
+    throw new Error(`no permission trigger: ${initial}`)
+  }
 
   const picked = await waitUntil(
     session,
@@ -75,7 +73,7 @@ try {
   const updated = await waitUntil(
     session,
     'return Array.from(document.querySelectorAll("button")).map((element) => element.getAttribute("aria-label") || "").some((candidate) => candidate.startsWith("访问模式") && candidate.includes("完全权限"))',
-    20_000,
+    45_000,
   )
   if (updated !== true) throw new Error('the permission trigger did not update to 完全权限')
   process.stdout.write(

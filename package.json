@@ -5,5 +5,16 @@
   "packageManager": "pnpm@11.28.5",
   "engines": {
     "node": "^24.22.3 || >=26.13.1"
+  },
+  "scripts": {
+    "test": "node tests/run-all.mjs",
+    "test:quick": "node tests/run-all.mjs --quick",
+    "test:strict": "node tests/run-all.mjs --strict",
+    "test:rust": "node tests/run-all.mjs --only rust",
+    "test:sidecar": "node tests/run-all.mjs --only sidecar",
+    "test:cli": "node tests/run-all.mjs --only cli",
+    "test:web": "node tests/run-all.mjs --only web",
+    "test:desktop": "node tests/run-all.mjs --only desktop",
+    "test:packaging": "node tests/run-all.mjs --only packaging"
   }
 }

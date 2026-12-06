@@ -1029,6 +1029,11 @@ impl BackendHost for WebHost {
             }
             config = config
                 .with_settings(settings)
+                .with_default_model_path(home.join("storages/model-default.json"))
+                .with_account_probe(Arc::new({
+                    let home = home.clone();
+                    move || dsh_host::resolve_account_token(&home).is_some()
+                }))
                 .with_credentials(dsh_host::credentials_at(home)?)
                 .with_market(market)
                 .with_plugin_manager(dsh_host::plugin_manager(bridge.as_ref()))

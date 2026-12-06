@@ -11,7 +11,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 
-import { startSession, waitUntil } from './support.mjs'
+import { ensureWorkspace, startSession, waitUntil } from './support.mjs'
 
 const home = process.env.DSH_DESKTOP_BRIDGE_HOME
 if (home === undefined || home === '') {
@@ -49,11 +49,7 @@ try {
   )
   if (mounted !== true) throw new Error('the shell did not mount')
 
-  const label = await session.execute(
-    'return Array.from(document.querySelectorAll("button")).map((element) => (element.getAttribute("aria-label") || "").trim()).find((candidate) => /选择工作区|Choose workspace/i.test(candidate)) || null;',
-  )
-  if (label === null) throw new Error('no workspace affordance')
-  await session.click(`button[aria-label=${JSON.stringify(label)}]`)
+  await ensureWorkspace(session)
   const title = basename(session.workspace)
   const created = await waitUntil(
     session,

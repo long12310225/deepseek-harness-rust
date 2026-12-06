@@ -7,8 +7,7 @@
 //! to `./`. Every later request is authenticated by that cookie alone.
 //!
 //! Deliberate differences from the oracle, all documented rather than silent:
-//! the other-authority cookie trimming (a header-size hygiene rule) is not
-//! ported, and a non-browser caller may present the launch token itself as
+//! a non-browser caller may present the launch token itself as
 //! `Authorization: Bearer` or `x-dsh-token`, which the port keeps from its
 //! first loopback host so a CLI can script the same API.
 
@@ -41,6 +40,14 @@ pub const INTERACTIONS_BODY: &str = "interactions must be declared once as answe
 const DAY_MILLISECONDS: u64 = 24 * 60 * 60 * 1000;
 const SECRET_BYTES: usize = 32;
 const COOKIE_PAYLOAD_VERSION: u8 = 1;
+
+/// Other authorities' cookies a browser sign-in leaves in place.
+///
+/// Browsers send one hostname's cookies to every port, so each signed-in port
+/// adds a ~226-byte pair to every request. Node.js answers 431 once request
+/// headers pass 16 KiB (about 70 cookies). Keep the newest 16 other cookies and
+/// expire the rest on every sign-in.
+const RETAINED_OTHER_COOKIES: usize = 16;
 
 /// One authenticated browser-authorization outcome.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -168,7 +175,9 @@ impl LaunchAuth {
                 && constant_time_eq(&tokens[0], &self.token)
                 && let Some(authority) = request_audience(headers, secure)
             {
-                return IndexOutcome::Respond(Box::new(self.mint_index_cookie(&authority, secure)));
+                return IndexOutcome::Respond(Box::new(
+                    self.mint_index_cookie(&authority, headers, secure),
+                ));
             }
             if method == "GET" && path == INDEX_PATH && self.is_authenticated(headers, secure) {
                 return IndexOutcome::Respond(Box::new(
@@ -262,7 +271,12 @@ impl LaunchAuth {
         u64::from(self.max_age_days) * DAY_MILLISECONDS
     }
 
-    fn mint_index_cookie(&self, authority: &str, secure: bool) -> AuthResponse {
+    fn mint_index_cookie(
+        &self,
+        authority: &str,
+        headers: &HeaderMap,
+        secure: bool,
+    ) -> AuthResponse {
         let issued_at = now_millis();
         let expires_at = issued_at.saturating_add(self.max_age_millis());
         let payload = serde_json::json!({
@@ -272,20 +286,28 @@ impl LaunchAuth {
             "expiresAt": expires_at,
         });
         let cookie = encode_cookie(COOKIE_PAYLOAD_VERSION, &payload, &self.secret);
-        AuthResponse::new(StatusCode::SEE_OTHER)
+        let name = cookie_name(authority);
+        let mut response = AuthResponse::new(StatusCode::SEE_OTHER)
             .with_header("cache-control", "no-store")
             .with_header("location", "./")
             .with_header("referrer-policy", "no-referrer")
             .with_header(
                 "set-cookie",
                 session_cookie(
-                    &cookie_name(authority),
+                    &name,
                     &cookie,
                     expires_at,
                     self.max_age_millis() / 1000,
                     secure,
                 ),
-            )
+            );
+        let raw = headers
+            .get(header::COOKIE)
+            .and_then(|value| value.to_str().ok());
+        for other in superseded_cookie_names(raw, &name) {
+            response = response.with_header("set-cookie", session_cookie(&other, "", 0, 0, secure));
+        }
+        response
     }
 
     fn read_cookie(&self, headers: &HeaderMap, secure: bool) -> Option<serde_json::Value> {
@@ -494,6 +516,69 @@ fn decode_cookie(value: &str, secret: &[u8; SECRET_BYTES]) -> Option<serde_json:
     Some(decoded)
 }
 
+/// Split a Cookie header into name/value pairs without general Cookie decoding.
+fn cookie_pairs(header_value: &str) -> Vec<(&str, &str)> {
+    header_value
+        .split(';')
+        .filter_map(|segment| segment.split_once('='))
+        .map(|(name, value)| (name.trim(), value.trim()))
+        .collect()
+}
+
+/// Whether a name has the exact shape `cookie_name` generates.
+fn generated_cookie_name(name: &str) -> bool {
+    name.strip_prefix(COOKIE_PREFIX).is_some_and(|digest| {
+        digest.len() == 43
+            && digest
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_' || byte == b'-')
+    })
+}
+
+/// Issue time a cookie value claims, read without checking its signature.
+///
+/// Another Harness home signs with a secret this process does not hold. The
+/// result only orders cookies for expiry, never authenticates.
+fn claimed_issued_at(value: &str) -> u64 {
+    let Some(body) = value.split('.').nth(1) else {
+        return 0;
+    };
+    let Some(decoded) = base64url_decode(body) else {
+        return 0;
+    };
+    let Ok(payload) = serde_json::from_slice::<serde_json::Value>(&decoded) else {
+        return 0;
+    };
+    payload["issuedAt"].as_u64().unwrap_or(0)
+}
+
+/// Other authorities' cookies a sign-in expires.
+///
+/// Keep every generated-name cookie except `own_name` and the newest
+/// [`RETAINED_OTHER_COOKIES`]; equal times keep request order.
+fn superseded_cookie_names(header_value: Option<&str>, own_name: &str) -> Vec<String> {
+    let Some(raw) = header_value else {
+        return Vec::new();
+    };
+    let mut issued: Vec<(String, u64)> = Vec::new();
+    for (name, value) in cookie_pairs(raw) {
+        if name == own_name || !generated_cookie_name(name) {
+            continue;
+        }
+        if let Some(existing) = issued.iter_mut().find(|(candidate, _)| candidate == name) {
+            existing.1 = claimed_issued_at(value);
+        } else {
+            issued.push((name.to_owned(), claimed_issued_at(value)));
+        }
+    }
+    issued.sort_by_key(|(_, issued_at)| std::cmp::Reverse(*issued_at));
+    issued
+        .into_iter()
+        .skip(RETAINED_OTHER_COOKIES)
+        .map(|(name, _)| name)
+        .collect()
+}
+
 fn cookie_value(header_value: &str, name: &str) -> Option<String> {
     for segment in header_value.split(';') {
         if let Some((candidate, value)) = segment.split_once('=')
@@ -636,6 +721,72 @@ mod tests {
         assert_eq!(response.status, StatusCode::UNAUTHORIZED);
         assert_eq!(response.body, UNAUTHORIZED_BODY);
         assert_eq!(response.headers[1].1, "text/plain; charset=utf-8");
+    }
+
+    #[test]
+    fn trims_old_authority_cookies_on_sign_in() {
+        let auth = LaunchAuth::new("launch");
+        let own = cookie_name("127.0.0.1:9999");
+        let secret = [7_u8; SECRET_BYTES];
+        let mut pairs = Vec::new();
+        for port in 1..=20_u64 {
+            let authority = format!("127.0.0.1:{port}");
+            let name = cookie_name(&authority);
+            let value = encode_cookie(
+                COOKIE_PAYLOAD_VERSION,
+                &serde_json::json!({
+                    "version": COOKIE_PAYLOAD_VERSION,
+                    "authority": authority,
+                    "issuedAt": port,
+                    "expiresAt": port + 1,
+                }),
+                &secret,
+            );
+            pairs.push(format!("{name}={value}"));
+        }
+        let raw = pairs.join("; ");
+        let expired = superseded_cookie_names(Some(&raw), &own);
+        assert_eq!(expired.len(), 4);
+        assert!(expired.iter().all(|name| name != &own));
+
+        let request = headers(&[("host", "127.0.0.1:9999"), ("cookie", raw.as_str())]);
+        let IndexOutcome::Respond(response) =
+            auth.authorize_index("GET", "/", "token=launch", &request, false)
+        else {
+            panic!("expected a response");
+        };
+        let set_cookie: Vec<&str> = response
+            .headers
+            .iter()
+            .filter(|(name, _)| name == "set-cookie")
+            .map(|(_, value)| value.as_str())
+            .collect();
+        assert_eq!(set_cookie.len(), 1 + expired.len());
+        assert!(set_cookie[0].starts_with(&own));
+        assert!(
+            set_cookie[1..]
+                .iter()
+                .all(|value| value.contains("Max-Age=0"))
+        );
+    }
+
+    #[test]
+    fn keeps_the_newest_sixteen_other_cookies() {
+        let secret = [7_u8; SECRET_BYTES];
+        let mut pairs = Vec::new();
+        for port in 1..=18_u64 {
+            let name = cookie_name(&format!("127.0.0.1:{port}"));
+            let value = encode_cookie(
+                COOKIE_PAYLOAD_VERSION,
+                &serde_json::json!({ "issuedAt": port }),
+                &secret,
+            );
+            pairs.push(format!("{name}={value}"));
+        }
+        let expired = superseded_cookie_names(Some(&pairs.join("; ")), "dsh-auth-other");
+        assert_eq!(expired.len(), 2);
+        assert_eq!(expired[0], cookie_name("127.0.0.1:2"));
+        assert_eq!(expired[1], cookie_name("127.0.0.1:1"));
     }
 
     #[test]

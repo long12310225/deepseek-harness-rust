@@ -8,7 +8,7 @@
 
 import { basename, join } from 'node:path'
 
-import { startSession, waitUntil } from './support.mjs'
+import { ensureWorkspace, startSession, waitUntil } from './support.mjs'
 
 const home = process.env.DSH_DESKTOP_BRIDGE_HOME
 if (home === undefined || home === '') {
@@ -33,11 +33,7 @@ try {
   )
   if (mounted !== true) throw new Error('the shell did not mount')
 
-  const label = await session.execute(
-    'return Array.from(document.querySelectorAll("button")).map((element) => (element.getAttribute("aria-label") || "").trim()).find((candidate) => /选择工作区|Choose workspace/i.test(candidate)) || null;',
-  )
-  if (label === null) throw new Error('no workspace affordance')
-  await session.click(`button[aria-label=${JSON.stringify(label)}]`)
+  await ensureWorkspace(session)
   const title = basename(session.workspace)
   const created = await waitUntil(
     session,
@@ -46,7 +42,9 @@ try {
   )
   if (created !== true) throw new Error(`workspace ${JSON.stringify(title)} did not appear`)
 
-  await session.click('button[aria-label="打开右侧边栏"]')
+  if (await session.clickJs('button[aria-label="打开右侧边栏"]') !== true) {
+    throw new Error('no right-sidebar affordance')
+  }
   const opener = await session.execute(
     'return (() => { const target = Array.from(document.querySelectorAll("button,[role=button]")).find((element) => /新建终端/.test((element.getAttribute("aria-label") || "") + " " + (element.textContent || ""))); if (!target) return false; target.click(); return true })();',
   )
@@ -61,16 +59,19 @@ try {
 
   const prompt = await waitUntil(
     session,
-    'return /[$#%]\\s*$/.test((document.body.innerText || "").trim())',
+    'return /[$#%]\\s*$/.test((document.querySelector(".xterm-rows")?.textContent || "").trim())',
     20_000,
   )
   if (prompt !== true) throw new Error('the shell prompt did not render')
 
-  await session.click('.xterm-helper-textarea')
+  const focused = await session.execute(
+    'return (() => { const target = document.querySelector(".xterm-helper-textarea"); if (target === null) return false; target.focus(); return document.activeElement === target })();',
+  )
+  if (focused !== true) throw new Error('the terminal input did not take focus')
   await session.type('.xterm-helper-textarea', 'echo terminal-ok\r')
   const echoed = await waitUntil(
     session,
-    'return (document.body.innerText || "").includes("terminal-ok")',
+    'return (document.querySelector(".xterm-rows")?.textContent || "").includes("terminal-ok")',
     20_000,
   )
   if (echoed !== true) throw new Error('terminal input produced no output')

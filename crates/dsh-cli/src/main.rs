@@ -622,7 +622,11 @@ async fn run_sdk() -> i32 {
                     return 1;
                 }
                 if exit {
-                    return 0;
+                    // The SDK client asked to stop but may keep its write end
+                    // open. The stdin reader is a blocking task, so returning
+                    // from the runtime would wait for that read forever; the
+                    // response above is flushed, so leave now.
+                    std::process::exit(0);
                 }
             }
             Frame::Notification { method, params } => {
