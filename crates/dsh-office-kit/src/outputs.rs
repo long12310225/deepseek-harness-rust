@@ -584,6 +584,7 @@ mod tests {
         assert!(!third.exists());
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn sweeps_expired_leftovers_and_keeps_fresh_and_unrelated_entries() {
         let directory = tempfile::tempdir().expect("temp");

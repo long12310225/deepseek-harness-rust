@@ -35,11 +35,16 @@ fn reads_registry_names_with_an_optional_range() {
 
 #[test]
 fn reads_absolute_paths_and_local_tarballs() {
+    let absolute = if cfg!(windows) {
+        r"C:\plugins\dsh-x"
+    } else {
+        "/plugins/dsh-x"
+    };
     assert_eq!(
-        parse_install_spec("/plugins/dsh-x").expect("spec"),
+        parse_install_spec(absolute).expect("spec"),
         ParsedInstallSpec::Path {
-            spec: "/plugins/dsh-x".to_owned(),
-            path: "/plugins/dsh-x".to_owned(),
+            spec: absolute.to_owned(),
+            path: absolute.to_owned(),
         }
     );
     assert_eq!(

@@ -1,3 +1,5 @@
+#![cfg(unix)]
+
 //! Integration test: the state-carry shell backend keeps one logical shell and
 //! carries its working directory and exported environment across commands.
 

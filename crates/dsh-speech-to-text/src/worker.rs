@@ -191,7 +191,7 @@ pub async fn start_worker(
     })
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 

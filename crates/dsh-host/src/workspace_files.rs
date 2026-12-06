@@ -637,7 +637,11 @@ mod tests {
     fn stats_report_size_and_an_opaque_version() {
         let (_root, source) = fixture();
         let stat = source.stat("s-1", "src/main.rs").expect("stat");
-        assert!(stat.absolute_path.ends_with("src/main.rs"));
+        assert!(
+            stat.absolute_path
+                .replace('\\', "/")
+                .ends_with("src/main.rs")
+        );
         assert_eq!(stat.bytes, Some(14));
         assert!(stat.version.contains(':'));
         let missing = source.stat("s-1", "nope").unwrap_err();
