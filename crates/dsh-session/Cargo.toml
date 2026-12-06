@@ -9,7 +9,7 @@ authors.workspace = true
 repository.workspace = true
 
 [dependencies]
-dsh-types = { path = "../dsh-types", version = "0.1.0" }
+dsh-types = { path = "../dsh-types", version = "1.0.0" }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

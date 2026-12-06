@@ -10,8 +10,8 @@ repository.workspace = true
 
 [dependencies]
 async-trait.workspace = true
-dsh-office-kit = { path = "../dsh-office-kit", version = "0.1.0" }
-dsh-tools = { path = "../dsh-tools", version = "0.1.0" }
+dsh-office-kit = { path = "../dsh-office-kit", version = "1.0.0" }
+dsh-tools = { path = "../dsh-tools", version = "1.0.0" }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

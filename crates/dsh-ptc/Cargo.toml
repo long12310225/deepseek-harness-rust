@@ -10,8 +10,8 @@ repository.workspace = true
 
 [dependencies]
 async-trait.workspace = true
-dsh-session = { path = "../dsh-session", version = "0.1.0" }
-dsh-tools = { path = "../dsh-tools", version = "0.1.0" }
+dsh-session = { path = "../dsh-session", version = "1.0.0" }
+dsh-tools = { path = "../dsh-tools", version = "1.0.0" }
 serde.workspace = true
 serde_json.workspace = true
 tempfile.workspace = true
@@ -21,6 +21,6 @@ tokio-util.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
-dsh-types = { path = "../dsh-types", version = "0.1.0" }
+dsh-types = { path = "../dsh-types", version = "1.0.0" }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["full", "test-util"] }

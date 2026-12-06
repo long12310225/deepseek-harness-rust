@@ -11,8 +11,8 @@ repository.workspace = true
 [dependencies]
 async-trait.workspace = true
 base64 = "0.22"
-dsh-forge = { path = "../dsh-forge", version = "0.1.0" }
-dsh-subprocess = { path = "../dsh-subprocess", version = "0.1.0" }
+dsh-forge = { path = "../dsh-forge", version = "1.0.0" }
+dsh-subprocess = { path = "../dsh-subprocess", version = "1.0.0" }
 regex.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

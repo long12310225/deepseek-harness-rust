@@ -18,6 +18,7 @@ const jsonFiles = [
   'desktop/src-tauri/tauri.linux.conf.json',
   'desktop/src-tauri/tauri.windows.conf.json',
   'desktop/src-tauri/tauri.updater.conf.json',
+  'desktop/src-tauri/tauri.sidecar.conf.json',
 ]
 for (const file of jsonFiles) {
   try {
@@ -43,11 +44,30 @@ const hooks = readFileSync(join(REPO_ROOT, 'desktop/src-tauri/windows/installer-
 for (const token of ['Software\\Classes\\dsh', 'URL Protocol', '!macro NSIS_HOOK_POSTINSTALL', '!macro NSIS_HOOK_PREUNINSTALL', 'DeleteRegKey']) {
   check(`windows installer hook ${token}`, hooks.includes(token))
 }
-const shellLint = spawnSync('bash', ['-n', join(REPO_ROOT, 'scripts/verify-release.sh')], { encoding: 'utf8' })
-check('verify-release.sh parses', shellLint.status === 0, shellLint.stderr)
+for (const script of ['verify-release.sh', 'package-linux.sh', 'publish-release.sh']) {
+  const shellLint = spawnSync('bash', ['-n', join(REPO_ROOT, 'scripts', script)], { encoding: 'utf8' })
+  check(`${script} parses`, shellLint.status === 0, shellLint.stderr)
+}
+
+const base = JSON.parse(readFileSync(join(REPO_ROOT, 'desktop/src-tauri/tauri.conf.json'), 'utf8'))
+const sidecarConfig = JSON.parse(readFileSync(join(REPO_ROOT, 'desktop/src-tauri/tauri.sidecar.conf.json'), 'utf8'))
+const linux = JSON.parse(readFileSync(join(REPO_ROOT, 'desktop/src-tauri/tauri.linux.conf.json'), 'utf8'))
+const rootPackage = JSON.parse(readFileSync(join(REPO_ROOT, 'package.json'), 'utf8'))
+const sidecarPackage = JSON.parse(readFileSync(join(REPO_ROOT, 'sidecar/plugin-host/package.json'), 'utf8'))
+const cargoToml = readFileSync(join(REPO_ROOT, 'Cargo.toml'), 'utf8')
+const cargoVersion = /^\[workspace\.package\][\s\S]*?^version = "([^"]+)"/m.exec(cargoToml)?.[1]
+check(
+  'the release version agrees across manifests',
+  rootPackage.version === base.version && base.version === sidecarPackage.version && base.version === cargoVersion,
+  { root: rootPackage.version, tauri: base.version, sidecar: sidecarPackage.version, cargo: cargoVersion },
+)
+check('the deb recommends Node 24', (linux.bundle?.linux?.deb?.recommends ?? []).some((value) => /nodejs/.test(value)))
+check('the deb bundles the plugin sidecar', String(sidecarConfig.bundle?.resources?.['../../dist/sidecar'] ?? '') === 'sidecar/plugin-host')
+check('package:deb is a one-command script', rootPackage.scripts?.['package:deb'] === 'bash scripts/package-linux.sh')
+check('release:github is a one-command script', rootPackage.scripts?.['release:github'] === 'bash scripts/publish-release.sh')
 
 if (failures.length > 0) {
   for (const failure of failures) process.stderr.write(`packaging FAIL ${failure.name}: ${failure.detail ?? ''}\n`)
   process.exit(1)
 }
-process.stdout.write(`${JSON.stringify({ suite: 'packaging', checks: jsonFiles.length + 3 + 9 + 5 + 1 }, null, 2)}\n`)
+process.stdout.write(`${JSON.stringify({ suite: 'packaging', failures: failures.length }, null, 2)}\n`)

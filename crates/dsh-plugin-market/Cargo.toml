@@ -10,12 +10,12 @@ repository.workspace = true
 
 [dependencies]
 async-trait.workspace = true
-dsh-plugin-bridge = { path = "../dsh-plugin-bridge", version = "0.1.0" }
-dsh-plugin-detail = { path = "../dsh-plugin-detail", version = "0.1.0" }
-dsh-plugin-manager = { path = "../dsh-plugin-manager", version = "0.1.0" }
-dsh-plugin-market-index = { path = "../dsh-plugin-market-index", version = "0.1.0" }
-dsh-tools = { path = "../dsh-tools", version = "0.1.0" }
-dsh-subprocess = { path = "../dsh-subprocess", version = "0.1.0" }
+dsh-plugin-bridge = { path = "../dsh-plugin-bridge", version = "1.0.0" }
+dsh-plugin-detail = { path = "../dsh-plugin-detail", version = "1.0.0" }
+dsh-plugin-manager = { path = "../dsh-plugin-manager", version = "1.0.0" }
+dsh-plugin-market-index = { path = "../dsh-plugin-market-index", version = "1.0.0" }
+dsh-tools = { path = "../dsh-tools", version = "1.0.0" }
+dsh-subprocess = { path = "../dsh-subprocess", version = "1.0.0" }
 indexmap.workspace = true
 semver.workspace = true
 reqwest.workspace = true

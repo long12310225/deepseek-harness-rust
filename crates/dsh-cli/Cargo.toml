@@ -14,42 +14,42 @@ path = "src/main.rs"
 
 [dependencies]
 async-trait.workspace = true
-dsh-agent = { path = "../dsh-agent", version = "0.1.0" }
-dsh-agent-loop = { path = "../dsh-agent-loop", version = "0.1.0" }
-dsh-compaction = { path = "../dsh-compaction", version = "0.1.0" }
-dsh-fs = { path = "../dsh-fs", version = "0.1.0" }
-dsh-fs-sandbox = { path = "../dsh-fs-sandbox", version = "0.1.0" }
-dsh-goal = { path = "../dsh-goal", version = "0.1.0" }
-dsh-interaction = { path = "../dsh-interaction", version = "0.1.0" }
-dsh-model-catalog = { path = "../dsh-model-catalog", version = "0.1.0" }
-dsh-jobs = { path = "../dsh-jobs", version = "0.1.0" }
-dsh-mcp = { path = "../dsh-mcp", version = "0.1.0" }
-dsh-permissions = { path = "../dsh-permissions", version = "0.1.0" }
-dsh-plugin-bridge = { path = "../dsh-plugin-bridge", version = "0.1.0" }
-dsh-plan = { path = "../dsh-plan", version = "0.1.0" }
-dsh-llm = { path = "../dsh-llm", version = "0.1.0" }
-dsh-llm-deepseek = { path = "../dsh-llm-deepseek", version = "0.1.0" }
-dsh-office-kit = { path = "../dsh-office-kit", version = "0.1.0" }
-dsh-tool-document = { path = "../dsh-tool-document", version = "0.1.0" }
-dsh-lsp = { path = "../dsh-lsp", version = "0.1.0" }
-dsh-llm-openai = { path = "../dsh-llm-openai", version = "0.1.0" }
-dsh-sandbox = { path = "../dsh-sandbox", version = "0.1.0" }
-dsh-session = { path = "../dsh-session", version = "0.1.0" }
-dsh-spill = { path = "../dsh-spill", version = "0.1.0" }
-dsh-shell = { path = "../dsh-shell", version = "0.1.0" }
-dsh-skill = { path = "../dsh-skill", version = "0.1.0" }
-dsh-subagent = { path = "../dsh-subagent", version = "0.1.0" }
-dsh-system-prompt = { path = "../dsh-system-prompt", version = "0.1.0" }
-dsh-team = { path = "../dsh-team", version = "0.1.0" }
-dsh-tool-lsp = { path = "../dsh-tool-lsp", version = "0.1.0" }
-dsh-tools = { path = "../dsh-tools", version = "0.1.0" }
-dsh-types = { path = "../dsh-types", version = "0.1.0" }
-dsh-web = { path = "../dsh-web", version = "0.1.0" }
+dsh-agent = { path = "../dsh-agent", version = "1.0.0" }
+dsh-agent-loop = { path = "../dsh-agent-loop", version = "1.0.0" }
+dsh-compaction = { path = "../dsh-compaction", version = "1.0.0" }
+dsh-fs = { path = "../dsh-fs", version = "1.0.0" }
+dsh-fs-sandbox = { path = "../dsh-fs-sandbox", version = "1.0.0" }
+dsh-goal = { path = "../dsh-goal", version = "1.0.0" }
+dsh-interaction = { path = "../dsh-interaction", version = "1.0.0" }
+dsh-model-catalog = { path = "../dsh-model-catalog", version = "1.0.0" }
+dsh-jobs = { path = "../dsh-jobs", version = "1.0.0" }
+dsh-mcp = { path = "../dsh-mcp", version = "1.0.0" }
+dsh-permissions = { path = "../dsh-permissions", version = "1.0.0" }
+dsh-plugin-bridge = { path = "../dsh-plugin-bridge", version = "1.0.0" }
+dsh-plan = { path = "../dsh-plan", version = "1.0.0" }
+dsh-llm = { path = "../dsh-llm", version = "1.0.0" }
+dsh-llm-deepseek = { path = "../dsh-llm-deepseek", version = "1.0.0" }
+dsh-office-kit = { path = "../dsh-office-kit", version = "1.0.0" }
+dsh-tool-document = { path = "../dsh-tool-document", version = "1.0.0" }
+dsh-lsp = { path = "../dsh-lsp", version = "1.0.0" }
+dsh-llm-openai = { path = "../dsh-llm-openai", version = "1.0.0" }
+dsh-sandbox = { path = "../dsh-sandbox", version = "1.0.0" }
+dsh-session = { path = "../dsh-session", version = "1.0.0" }
+dsh-spill = { path = "../dsh-spill", version = "1.0.0" }
+dsh-shell = { path = "../dsh-shell", version = "1.0.0" }
+dsh-skill = { path = "../dsh-skill", version = "1.0.0" }
+dsh-subagent = { path = "../dsh-subagent", version = "1.0.0" }
+dsh-system-prompt = { path = "../dsh-system-prompt", version = "1.0.0" }
+dsh-team = { path = "../dsh-team", version = "1.0.0" }
+dsh-tool-lsp = { path = "../dsh-tool-lsp", version = "1.0.0" }
+dsh-tools = { path = "../dsh-tools", version = "1.0.0" }
+dsh-types = { path = "../dsh-types", version = "1.0.0" }
+dsh-web = { path = "../dsh-web", version = "1.0.0" }
 serde_json.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
-dsh-llm-replay = { path = "../dsh-llm-replay", version = "0.1.0" }
+dsh-llm-replay = { path = "../dsh-llm-replay", version = "1.0.0" }
 tempfile.workspace = true

@@ -773,7 +773,7 @@ dependencies = [
 
 [[package]]
 name = "dsh-account"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "dsh-credentials",
@@ -789,7 +789,7 @@ dependencies = [
 
 [[package]]
 name = "dsh-agent"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "dsh-session",
  "dsh-types",
@@ -798,7 +798,7 @@ dependencies = [
 
 [[package]]
 name = "dsh-agent-loop"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "dsh-agent",
@@ -817,7 +817,7 @@ dependencies = [
 
 [[package]]
 name = "dsh-browser"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "axum",
@@ -834,7 +834,7 @@ dependencies = [
 
 [[package]]
 name = "dsh-cli"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "dsh-agent",
@@ -878,7 +878,7 @@ dependencies = [
 
 [[package]]
 name = "dsh-cli-account"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "serde_json",
@@ -891,7 +891,7 @@ dependencies = [
 
 [[package]]
 name = "dsh-compaction"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "dsh-llm",
@@ -908,7 +908,7 @@ dependencies = [
 
 [[package]]
 name = "dsh-connector-feishu"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "dsh-skill",
@@ -923,7 +923,7 @@ dependencies = [
 
 [[package]]
 name = "dsh-connector-wecom"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "dsh-skill",
  "dsh-upstream-skills",
@@ -937,7 +937,7 @@ dependencies = [
 
 [[package]]
 name = "dsh-credentials"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "indexmap 2.14.2",
  "notify",
@@ -950,7 +950,7 @@ dependencies = [
 
 [[package]]
 name = "dsh-desktop"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "dsh-account",
@@ -982,7 +982,7 @@ dependencies = [
 
 [[package]]
 name = "dsh-desktop-app"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "base64 0.22.1",
  "dsh-desktop",
@@ -999,7 +999,7 @@ dependencies = [
 
 [[package]]
 name = "dsh-directory-picker"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "serde",
  "tempfile",
@@ -1007,7 +1007,7 @@ dependencies = [
 
 [[package]]
 name = "dsh-e2e-host"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "axum",
@@ -1040,7 +1040,7 @@ dependencies = [
 
 [[package]]
 name = "dsh-forge"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "serde",
@@ -1052,7 +1052,7 @@ dependencies = [
 
 [[package]]
 name = "dsh-forge-github"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -1069,7 +1069,7 @@ dependencies = [
 
 [[package]]
 name = "dsh-forge-gitlab"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "dsh-forge",
@@ -1087,7 +1087,7 @@ dependencies = [
 
 [[package]]
 name = "dsh-fs"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "dsh-tools",
@@ -1101,7 +1101,7 @@ dependencies = [
 
 [[package]]
 name = "dsh-fs-sandbox"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "dsh-fs",
  "dsh-permissions",
@@ -1112,7 +1112,7 @@ dependencies = [
 
 [[package]]
 name = "dsh-goal"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "dsh-session",
@@ -1126,7 +1126,7 @@ dependencies = [
 
 [[package]]
 name = "dsh-host"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -1162,7 +1162,7 @@ dependencies = [
 
 [[package]]
 name = "dsh-interaction"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "dsh-session",
@@ -1177,7 +1177,7 @@ dependencies = [
 
 [[package]]
 name = "dsh-jobs"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "dsh-tools",
@@ -1191,7 +1191,7 @@ dependencies = [
 
 [[package]]
 name = "dsh-llm"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "dsh-types",
@@ -1205,7 +1205,7 @@ dependencies = [
 
 [[package]]
 name = "dsh-llm-deepseek"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "dsh-llm",
@@ -1222,7 +1222,7 @@ dependencies = [
 
 [[package]]
 name = "dsh-llm-openai"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "dsh-llm",
@@ -1237,7 +1237,7 @@ dependencies = [
 
 [[package]]
 name = "dsh-llm-replay"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "dsh-llm",
@@ -1249,7 +1249,7 @@ dependencies = [
 
 [[package]]
 name = "dsh-lsp"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "dsh-subprocess",
@@ -1265,7 +1265,7 @@ dependencies = [
 
 [[package]]
 name = "dsh-mcp"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "dsh-credentials",
@@ -1282,7 +1282,7 @@ dependencies = [
 
 [[package]]
 name = "dsh-model-catalog"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -1292,7 +1292,7 @@ dependencies = [
 
 [[package]]
 name = "dsh-office-kit"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "indexmap 2.14.2",
@@ -1306,7 +1306,7 @@ dependencies = [
 
 [[package]]
 name = "dsh-permissions"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "dsh-interaction",
@@ -1321,7 +1321,7 @@ dependencies = [
 
 [[package]]
 name = "dsh-plan"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "dsh-session",
@@ -1336,7 +1336,7 @@ dependencies = [
 
 [[package]]
 name = "dsh-platform"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "serde_json",
  "thiserror 2.0.21",
@@ -1344,7 +1344,7 @@ dependencies = [
 
 [[package]]
 name = "dsh-plugin-bridge"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "axum",
@@ -1365,7 +1365,7 @@ dependencies = [
 
 [[package]]
 name = "dsh-plugin-detail"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "axum",
@@ -1382,7 +1382,7 @@ dependencies = [
 
 [[package]]
 name = "dsh-plugin-manager"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "regex",
  "semver",
@@ -1394,7 +1394,7 @@ dependencies = [
 
 [[package]]
 name = "dsh-plugin-market"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "axum",
@@ -1420,7 +1420,7 @@ dependencies = [
 
 [[package]]
 name = "dsh-plugin-market-index"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "semver",
  "serde",
@@ -1431,7 +1431,7 @@ dependencies = [
 
 [[package]]
 name = "dsh-ptc"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "dsh-session",
@@ -1448,7 +1448,7 @@ dependencies = [
 
 [[package]]
 name = "dsh-read-aloud"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
@@ -1464,7 +1464,7 @@ dependencies = [
 
 [[package]]
 name = "dsh-sandbox"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "sha2",
  "tempfile",
@@ -1474,7 +1474,7 @@ dependencies = [
 
 [[package]]
 name = "dsh-schedule"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "chrono",
@@ -1491,7 +1491,7 @@ dependencies = [
 
 [[package]]
 name = "dsh-session"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "dsh-types",
  "serde",
@@ -1502,7 +1502,7 @@ dependencies = [
 
 [[package]]
 name = "dsh-session-query"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "chrono",
@@ -1517,11 +1517,11 @@ dependencies = [
 
 [[package]]
 name = "dsh-session-title"
-version = "0.1.0"
+version = "1.0.0"
 
 [[package]]
 name = "dsh-settings"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "indexmap 2.14.2",
  "notify",
@@ -1534,7 +1534,7 @@ dependencies = [
 
 [[package]]
 name = "dsh-shell"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "dsh-interaction",
@@ -1553,7 +1553,7 @@ dependencies = [
 
 [[package]]
 name = "dsh-skill"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "dsh-tools",
@@ -1567,7 +1567,7 @@ dependencies = [
 
 [[package]]
 name = "dsh-speech-to-text"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "axum",
@@ -1586,7 +1586,7 @@ dependencies = [
 
 [[package]]
 name = "dsh-spill"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "dsh-tools",
@@ -1601,7 +1601,7 @@ dependencies = [
 
 [[package]]
 name = "dsh-subagent"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "dsh-agent",
@@ -1620,7 +1620,7 @@ dependencies = [
 
 [[package]]
 name = "dsh-subprocess"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "nix 0.30.1",
  "tempfile",
@@ -1631,11 +1631,11 @@ dependencies = [
 
 [[package]]
 name = "dsh-system-prompt"
-version = "0.1.0"
+version = "1.0.0"
 
 [[package]]
 name = "dsh-team"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "dsh-agent",
@@ -1652,7 +1652,7 @@ dependencies = [
 
 [[package]]
 name = "dsh-telemetry"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "dsh-settings",
  "regex",
@@ -1666,7 +1666,7 @@ dependencies = [
 
 [[package]]
 name = "dsh-terminal"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "dsh-subprocess",
@@ -1681,7 +1681,7 @@ dependencies = [
 
 [[package]]
 name = "dsh-text-to-speech"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "futures",
@@ -1692,7 +1692,7 @@ dependencies = [
 
 [[package]]
 name = "dsh-text-to-speech-deepseek"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "axum",
@@ -1708,7 +1708,7 @@ dependencies = [
 
 [[package]]
 name = "dsh-tool-document"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "dsh-office-kit",
@@ -1724,7 +1724,7 @@ dependencies = [
 
 [[package]]
 name = "dsh-tool-lsp"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "dsh-lsp",
@@ -1742,7 +1742,7 @@ dependencies = [
 
 [[package]]
 name = "dsh-tools"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "dsh-session",
@@ -1755,7 +1755,7 @@ dependencies = [
 
 [[package]]
 name = "dsh-types"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -1764,7 +1764,7 @@ dependencies = [
 
 [[package]]
 name = "dsh-upstream-skills"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "axum",
@@ -1785,7 +1785,7 @@ dependencies = [
 
 [[package]]
 name = "dsh-web"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "async-trait",
  "axum",
@@ -1827,7 +1827,7 @@ dependencies = [
 
 [[package]]
 name = "dsh-working-directory"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "dsh-agent",
  "dsh-session",
@@ -1841,7 +1841,7 @@ dependencies = [
 
 [[package]]
 name = "dsh-workspace-changes"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "dsh-session",
  "dsh-subprocess",
@@ -1857,7 +1857,7 @@ dependencies = [
 
 [[package]]
 name = "dsh-worktree"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "dsh-agent",
  "dsh-sandbox",

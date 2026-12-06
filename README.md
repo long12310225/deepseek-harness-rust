@@ -155,6 +155,22 @@ To produce installers instead (artifacts under `target/debug/bundle/`):
 cargo tauri build --debug
 ```
 
+### Package the Linux deb and publish a release
+
+```sh
+# Build dist/release/deepseek-harness_<version>_amd64.deb + .sha256
+pnpm package:deb
+
+# Create/update the GitHub Release for the package.json version and upload the
+# deb; PUSH_OCI=1 also publishes the deb as a GHCR OCI artifact.
+PUSH_OCI=1 pnpm release:github
+```
+
+The deb carries the plugin sidecar under
+`/usr/lib/DeepSeek Harness/sidecar/plugin-host`; Node.js 24 is recommended for
+it. The tag is `v<version>` and the release is created against `main`, so merge
+the version bump before publishing.
+
 ### Run the CLI, web, and SDK surfaces
 
 ```sh

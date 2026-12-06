@@ -115,6 +115,15 @@ jobs:
           node-version: "24"
       - name: Install the Tauri CLI
         run: cargo install tauri-cli --version "^2" --locked
+      - name: Build and stage the plugin sidecar
+        shell: bash
+        run: |
+          set -eu
+          npm install --global pnpm@11
+          pnpm install --frozen-lockfile
+          pnpm -C sidecar/plugin-host build
+          rm -rf dist/sidecar
+          pnpm --filter @dsh-rust/plugin-host deploy --prod dist/sidecar
       - name: Verify the release configuration
         run: scripts/verify-release.sh
       - name: Resolve signing availability
@@ -187,7 +196,7 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           set -eu
-          args="--target ${{ matrix.target }} --bundles app,dmg"
+          args="--target ${{ matrix.target }} --bundles app,dmg --config desktop/src-tauri/tauri.sidecar.conf.json"
           if [ "${{ steps.signing.outputs.updater }}" = true ]; then
             args="$args --config desktop/src-tauri/tauri.updater.conf.json"
           fi
@@ -196,7 +205,7 @@ jobs:
       - name: Build the unsigned bundle
         if: steps.signing.outputs.signed != 'true'
         shell: bash
-        run: cargo tauri build --target "${{ matrix.target }}" --bundles app,dmg
+        run: cargo tauri build --target "${{ matrix.target }}" --bundles app,dmg --config desktop/src-tauri/tauri.sidecar.conf.json
       - name: Verify the signature and the notarization ticket
         if: steps.signing.outputs.signed == 'true'
         shell: bash
@@ -253,6 +262,15 @@ jobs:
             libayatana-appindicator3-dev librsvg2-dev patchelf libxdo-dev
       - name: Install the Tauri CLI
         run: cargo install tauri-cli --version "^2" --locked
+      - name: Build and stage the plugin sidecar
+        shell: bash
+        run: |
+          set -eu
+          npm install --global pnpm@11
+          pnpm install --frozen-lockfile
+          pnpm -C sidecar/plugin-host build
+          rm -rf dist/sidecar
+          pnpm --filter @dsh-rust/plugin-host deploy --prod dist/sidecar
       - name: Verify the release configuration
         run: scripts/verify-release.sh
       - name: Resolve signing availability
@@ -276,9 +294,9 @@ jobs:
         run: |
           set -eu
           if [ "${{ steps.signing.outputs.updater }}" = true ]; then
-            cargo tauri build --bundles appimage,deb --config desktop/src-tauri/tauri.updater.conf.json
+            cargo tauri build --bundles appimage,deb --config desktop/src-tauri/tauri.sidecar.conf.json --config desktop/src-tauri/tauri.updater.conf.json
           else
-            cargo tauri build --bundles appimage,deb
+            cargo tauri build --bundles appimage,deb --config desktop/src-tauri/tauri.sidecar.conf.json
           fi
       - name: Stage this target's artifacts
         shell: bash
@@ -311,6 +329,15 @@ jobs:
           node-version: "24"
       - name: Install the Tauri CLI
         run: cargo install tauri-cli --version "^2" --locked
+      - name: Build and stage the plugin sidecar
+        shell: bash
+        run: |
+          set -eu
+          npm install --global pnpm@11
+          pnpm install --frozen-lockfile
+          pnpm -C sidecar/plugin-host build
+          rm -rf dist/sidecar
+          pnpm --filter @dsh-rust/plugin-host deploy --prod dist/sidecar
       - name: Verify the release configuration
         shell: bash
         run: scripts/verify-release.sh
@@ -368,13 +395,13 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
-          cargo tauri build --bundles nsis,msi --config (Join-Path $env:RUNNER_TEMP "release.conf.json")
+          cargo tauri build --bundles nsis,msi --config (Join-Path $env:RUNNER_TEMP "release.conf.json") --config desktop/src-tauri/tauri.sidecar.conf.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build the unsigned NSIS and MSI installers
         if: steps.signing.outputs.signed != 'true'
         shell: pwsh
         run: |
-          cargo tauri build --bundles nsis,msi
+          cargo tauri build --bundles nsis,msi --config desktop/src-tauri/tauri.sidecar.conf.json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify the installers
         shell: pwsh

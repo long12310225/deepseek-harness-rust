@@ -11,7 +11,7 @@ repository.workspace = true
 [dependencies]
 async-trait.workspace = true
 base64 = "0.22"
-dsh-text-to-speech = { path = "../dsh-text-to-speech", version = "0.1.0" }
+dsh-text-to-speech = { path = "../dsh-text-to-speech", version = "1.0.0" }
 futures.workspace = true
 pulldown-cmark = "0.13"
 serde.workspace = true

@@ -10,8 +10,8 @@ repository.workspace = true
 
 [dependencies]
 async-trait = { workspace = true }
-dsh-subprocess = { path = "../dsh-subprocess", version = "0.1.0" }
-dsh-tools = { path = "../dsh-tools", version = "0.1.0" }
+dsh-subprocess = { path = "../dsh-subprocess", version = "1.0.0" }
+dsh-tools = { path = "../dsh-tools", version = "1.0.0" }
 portable-pty.workspace = true
 serde_json = { workspace = true }
 thiserror.workspace = true

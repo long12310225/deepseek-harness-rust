@@ -16,27 +16,27 @@ path = "src/main.rs"
 [dependencies]
 axum.workspace = true
 base64 = "0.22"
-dsh-host = { path = "../dsh-host", version = "0.1.0" }
+dsh-host = { path = "../dsh-host", version = "1.0.0" }
 flate2 = "1"
 sha2.workspace = true
 tar = "0.4"
 async-trait.workspace = true
-dsh-agent = { path = "../dsh-agent", version = "0.1.0" }
-dsh-agent-loop = { path = "../dsh-agent-loop", version = "0.1.0" }
-dsh-credentials = { path = "../dsh-credentials", version = "0.1.0" }
-dsh-directory-picker = { path = "../dsh-directory-picker", version = "0.1.0" }
-dsh-llm = { path = "../dsh-llm", version = "0.1.0" }
-dsh-llm-deepseek = { path = "../dsh-llm-deepseek", version = "0.1.0" }
-dsh-plugin-bridge = { path = "../dsh-plugin-bridge", version = "0.1.0" }
-dsh-plugin-detail = { path = "../dsh-plugin-detail", version = "0.1.0" }
-dsh-plugin-manager = { path = "../dsh-plugin-manager", version = "0.1.0" }
-dsh-plugin-market = { path = "../dsh-plugin-market", version = "0.1.0" }
-dsh-session = { path = "../dsh-session", version = "0.1.0" }
-dsh-settings = { path = "../dsh-settings", version = "0.1.0" }
-dsh-system-prompt = { path = "../dsh-system-prompt", version = "0.1.0" }
-dsh-tools = { path = "../dsh-tools", version = "0.1.0" }
-dsh-types = { path = "../dsh-types", version = "0.1.0" }
-dsh-web = { path = "../dsh-web", version = "0.1.0" }
+dsh-agent = { path = "../dsh-agent", version = "1.0.0" }
+dsh-agent-loop = { path = "../dsh-agent-loop", version = "1.0.0" }
+dsh-credentials = { path = "../dsh-credentials", version = "1.0.0" }
+dsh-directory-picker = { path = "../dsh-directory-picker", version = "1.0.0" }
+dsh-llm = { path = "../dsh-llm", version = "1.0.0" }
+dsh-llm-deepseek = { path = "../dsh-llm-deepseek", version = "1.0.0" }
+dsh-plugin-bridge = { path = "../dsh-plugin-bridge", version = "1.0.0" }
+dsh-plugin-detail = { path = "../dsh-plugin-detail", version = "1.0.0" }
+dsh-plugin-manager = { path = "../dsh-plugin-manager", version = "1.0.0" }
+dsh-plugin-market = { path = "../dsh-plugin-market", version = "1.0.0" }
+dsh-session = { path = "../dsh-session", version = "1.0.0" }
+dsh-settings = { path = "../dsh-settings", version = "1.0.0" }
+dsh-system-prompt = { path = "../dsh-system-prompt", version = "1.0.0" }
+dsh-tools = { path = "../dsh-tools", version = "1.0.0" }
+dsh-types = { path = "../dsh-types", version = "1.0.0" }
+dsh-web = { path = "../dsh-web", version = "1.0.0" }
 serde_json.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
