@@ -302,6 +302,16 @@ mod tests {
     #[cfg(unix)]
     use std::os::unix::fs::symlink;
 
+    fn host_platform() -> &'static str {
+        if cfg!(windows) {
+            "win32"
+        } else if cfg!(target_os = "macos") {
+            "darwin"
+        } else {
+            "linux"
+        }
+    }
+
     fn candidate(name: &str) -> ListingCandidate {
         ListingCandidate {
             name: name.to_owned(),
@@ -385,7 +395,7 @@ mod tests {
         let listing = list(
             Some(&root.to_string_lossy()),
             root,
-            "linux",
+            host_platform(),
             DEFAULT_MAX_ENTRIES,
         )
         .expect("listing");
@@ -420,7 +430,7 @@ mod tests {
         fs::create_dir(root.join("a")).expect("a");
         fs::create_dir(root.join("b")).expect("b");
         let text = root.to_string_lossy();
-        let cut = list(Some(&text), root, "linux", 1).expect("cut");
+        let cut = list(Some(&text), root, host_platform(), 1).expect("cut");
         assert_eq!(cut.entries.len(), 1);
         assert_eq!(cut.entries[0].name, "a");
         assert!(cut.truncated);
@@ -428,7 +438,7 @@ mod tests {
         let exact = tempfile::tempdir().expect("temp");
         fs::create_dir(exact.path().join("only")).expect("only");
         let exact_text = exact.path().to_string_lossy();
-        let listing = list(Some(&exact_text), exact.path(), "linux", 1).expect("exact");
+        let listing = list(Some(&exact_text), exact.path(), host_platform(), 1).expect("exact");
         assert_eq!(listing.entries.len(), 1);
         assert!(!listing.truncated);
     }
@@ -436,7 +446,7 @@ mod tests {
     #[test]
     fn rejects_relative_paths_instead_of_rebasing_them() {
         for relative in ["", "projects", "./projects", ".."] {
-            let error = list(Some(relative), Path::new("/tmp"), "linux", 10).unwrap_err();
+            let error = list(Some(relative), Path::new("/tmp"), host_platform(), 10).unwrap_err();
             assert_eq!(error.code, DirectoryPickerErrorCode::Unreadable);
             assert_eq!(error.path, relative);
         }
@@ -449,7 +459,7 @@ mod tests {
         let error = list(
             Some(&missing.to_string_lossy()),
             directory.path(),
-            "linux",
+            host_platform(),
             10,
         )
         .unwrap_err();
@@ -460,7 +470,7 @@ mod tests {
     #[test]
     fn lists_home_when_no_path_is_given() {
         let directory = tempfile::tempdir().expect("temp");
-        let listing = list(None, directory.path(), "linux", 10).expect("home");
+        let listing = list(None, directory.path(), host_platform(), 10).expect("home");
         assert_eq!(listing.path, directory.path().to_string_lossy());
         assert_eq!(listing.home, directory.path().to_string_lossy());
     }
@@ -469,20 +479,20 @@ mod tests {
     fn creates_one_child_and_classifies_failures() {
         let directory = tempfile::tempdir().expect("temp");
         let root = directory.path().to_string_lossy().into_owned();
-        let created = create_directory(&root, "fresh", "linux").expect("create");
+        let created = create_directory(&root, "fresh", host_platform()).expect("create");
         assert_eq!(created, directory.path().join("fresh").to_string_lossy());
         assert!(directory.path().join("fresh").is_dir());
 
-        let exists = create_directory(&root, "fresh", "linux").unwrap_err();
+        let exists = create_directory(&root, "fresh", host_platform()).unwrap_err();
         assert_eq!(exists.code, DirectoryPickerErrorCode::Exists);
 
         for name in ["", " ", ".", "..", "a/b", "a\\b"] {
-            let error = create_directory(&root, name, "linux").unwrap_err();
+            let error = create_directory(&root, name, host_platform()).unwrap_err();
             assert_eq!(error.code, DirectoryPickerErrorCode::CreateFailed);
             assert!(error.message.contains("not a single path segment"));
         }
 
-        let error = create_directory("relative", "x", "linux").unwrap_err();
+        let error = create_directory("relative", "x", host_platform()).unwrap_err();
         assert_eq!(error.code, DirectoryPickerErrorCode::CreateFailed);
         assert!(error.message.contains("not a fully qualified parent path"));
     }
