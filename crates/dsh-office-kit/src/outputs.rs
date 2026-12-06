@@ -427,7 +427,9 @@ fn is_output_directory(name: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use std::time::{Duration, SystemTime};
+    use std::time::Duration;
+    #[cfg(unix)]
+    use std::time::SystemTime;
 
     use super::*;
 
