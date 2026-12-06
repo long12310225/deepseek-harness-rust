@@ -488,7 +488,8 @@ test("reads a bundle's detail document", async () => {
     try {
         await sidecar.initialize();
         const detail = await sidecar.call("plugins/bundle-detail", { name: "fixture-bundle" });
-        assert.deepEqual(detail.result, {
+        const result = detail.result;
+        assert.deepEqual({ ...result, markdown: result.markdown.replace(/\r\n/g, "\n") }, {
             status: "found",
             origin: "readme",
             path: "README.md",
