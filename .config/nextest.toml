@@ -1,0 +1,12 @@
+[profile.default]
+retries = 0
+
+# The sidecar protocol tests each boot the same fixture profile and home; running
+# several in parallel makes them contend for the sidecar's temp state and ports.
+[test-groups.serial-sidecar]
+max-threads = 1
+
+[[profile.default.overrides]]
+filter = 'package(dsh-plugin-bridge) and binary(sidecar)'
+test-group = 'serial-sidecar'
+retries = 1

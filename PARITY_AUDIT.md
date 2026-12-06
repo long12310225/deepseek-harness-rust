@@ -62,8 +62,8 @@ transliteration; the meaningful gate is the RPC and behaviour surface.
 | Session log & persistence | 25 `dsh-session-*` packages (format v0-v4, JSONL/SQLite persistence, projection, query, title, turn-outline, stats, telemetry, export) | `dsh-session`, `dsh-session-query`, `dsh-session-title` | partial Format/migration/query/export done. Desktop persistence now flat Rust JSONL and the sidecar cannot read it as its own catalog; `sessionController`/`sessionProjections` are unavailable in the sidecar, which blocks plugin host halves that need live Sessions. |
 | Tools | 29 `dsh-tool-*` packages | `dsh-tools`, `dsh-shell`, `dsh-fs`, `dsh-fs-sandbox`, `dsh-jobs`, `dsh-schedule`, `dsh-goal`, `dsh-plan`, `dsh-skill`, `dsh-subagent`, `dsh-team`, `dsh-office-kit`, `dsh-tool-document`, `dsh-tool-lsp`, `dsh-ptc`, `dsh-browser`, `dsh-mcp` | partial Core tools done. Still need a per-tool audit for ask_user/present/ralph/workflow, persistent pwsh, call-timeout policy, full session-control/query and workspace-dependencies semantics. |
 | LLM providers | `dsh-llm-deepseek`, `-deepseek-account`, `-deepseek-api-key`, `-pi-ai`, `-retry`, `dsh-deepseek-auth/account`, `dsh-model-catalog` | `dsh-llm-deepseek`, `dsh-llm-openai`, `dsh-llm-replay`, `dsh-llm`, `dsh-account`, `dsh-model-catalog` | partial DeepSeek account/API-key/OpenAI-compatible routes and catalog default work. No separate "Auto" model in the pinned catalog; `pi-ai` exact behavior and some account flows need audit. |
-| MCP | `dsh-mcp-account`, `-client`, `-manager`, `-resources` | `dsh-mcp` | partial stdio + Streamable HTTP transport, client dispatch, registry, sessions, reconnect done (D-204/205/206). OAuth dynamic flow and on-demand tool loading remain. |
-| Compaction / pruning / spill | `dsh-compaction*`, `dsh-compaction-basic/image-offload/tool-result-pruner`, `dsh-spill*`, `dsh-output-retention`, `dsh-token-meter` | `dsh-compaction`, `dsh-spill` | wired Core done; PTC-specific value replacement / nested-call skip still needs the oracle-specific pass. |
+| MCP | `dsh-mcp-account`, `-client`, `-manager`, `-resources` | `dsh-mcp` | stdio + Streamable HTTP transport, client dispatch, registry, sessions, reconnect, and on-demand `load_tools` loading done (D-204/205/206/219). Dynamic OAuth remains. |
+| Compaction / pruning / spill | `dsh-compaction*`, `dsh-compaction-basic/image-offload/tool-result-pruner`, `dsh-spill*`, `dsh-output-retention`, `dsh-token-meter` | `dsh-compaction`, `dsh-spill` | wired Core done, including PTC nested-call skip and dispatch-log retention (D-220); canonical values remain intact. |
 | Permissions / sandbox / approval | `dsh-sandbox*`, `-policy*`, `-windows-acl`, `dsh-permission-presets`, `dsh-user-approval`, `dsh-authorization` | `dsh-sandbox`, `dsh-fs-sandbox`, `dsh-permissions`, `dsh-interaction` | wired Linux bubblewrap/landlock, macOS sandbox-exec and Windows ACL are ported; platform-specific runtime testing remains. |
 | Workspace / files | `dsh-workspace`, `-changes`, `-dependencies`, `dsh-working-directory`, `dsh-fs*`, `dsh-file-reference*`, `dsh-deliverable-file-references` | `dsh-workspace-changes`, `dsh-working-directory`, `dsh-fs`, `dsh-fs-sandbox` | wired/partial Workspace files, terminal, changes and file actions are wired; deliverables/file-reference parity and some file actions need a pass. |
 | Forge / change requests / worktrees | `dsh-forge-github`, `-gitlab`, `dsh-experimental-forge*`, `-forge-session`, `-forge-bundle`, `dsh-experimental-worktree`, `-tool-worktree` | `dsh-forge`, `dsh-forge-github`, `dsh-forge-gitlab`, `dsh-worktree` | partial Local panel follow/diff/text/write/commits/bases done in Rust and the stale status is fixed. Change-request reads/actions, checks, reviews and worktree panel methods are not Rust-hosted; the sidecar session controller cannot resolve a Rust Session, so those buttons fail. |
@@ -182,11 +182,9 @@ host bundle/service to exist in the Rust/sidecar composition.
   File/Edit/Window menus per platform, Windows tray (Linux has no tray by
   design), deep links, updater, window state, fullscreen, native directory
   picker, single instance. Code is present in `desktop/src-tauri`.
-- **Desktop gaps**: `cargo-tauri` is unavailable in this environment, so the
-  bundle gate (`cargo tauri build --debug`) cannot run; Windows packaging and
-  native menu/tray behaviour are untested; `workspace.mjs` is click-blocked by a
-  profile overlay in the test copy; native-feature manual display smoke was not
-  completed here.
+- **Desktop gaps**: Linux `cargo tauri build --debug` now produces AppImage and
+  deb bundles; Windows packaging/native menu/tray behaviour is still untested;
+  the workspace picker e2e now passes.
 
 ## 6. Prioritized gap list
 
@@ -201,10 +199,13 @@ mounts and plugin menus load.
    `localWrite`, `diffBases`, `localCommits`, `refresh` work; CR/worktree/review
    actions still fall through to a sidecar session controller that cannot
    resolve a Rust Session.
-2. **Session/plugin host services**: plugin HTTP routes now mount through
-   `connection.fetch.register`, and the Context panel renders balance/usage.
-   Its session list is still 0 because the sidecar's session query has no Rust
-   Sessions; a session/agent bridge remains.
+2. **Session/plugin host services**: plugin HTTP routes mount through
+   `connection.fetch.register`; the file-upload plugin now activates through the
+   `commands` shim, which activates the session controller. The Rust host
+   mirrors sessions into the official JSONL project layout and the web-profile
+   patch sets `session-persistence-jsonl` to raw encoding, so the Context panel
+   lists the Rust sessions. Per-session token/context projections still read
+   zero in the test turn and need a projection/query refresh pass.
 3. **Settings namespace mismatch**: the bridge exposed `include:ui-theme`
    while the client theme reads `ui-theme`. Fixed by public-namespace aliases
    (D-212); panel-by-panel verification remains.
@@ -212,13 +213,14 @@ mounts and plugin menus load.
    office-frame-forwarding, stats, cot-translation, voice-input, auto-review,
    liveshare, inspector. Some Rust services exist; their host/client bundles are
    not fully wired or enabled.
-5. **Desktop packaging/Windows**: `cargo-tauri` missing in this environment;
-   Windows native/menu/packaging untested; Linux tray intentionally absent.
+5. **Desktop packaging/Windows**: Linux `cargo tauri build --debug` now produces
+   AppImage and deb bundles; Windows packaging and native/menu behaviour remain
+   untested; Linux tray is intentionally absent.
 
 
 ### P1 - parity details
 
-1. MCP OAuth dynamic flow and on-demand tool loading.
+1. MCP dynamic OAuth flow (static bearer headers are already accepted).
 2. Forge provider (GitHub/GitLab) host RPC wiring and credentials.
 3. Speech/read-aloud/voice-input production inference and host joins.
 4. Browser/CUA platform matrix and office/LibreOffice conversion paths.

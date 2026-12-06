@@ -299,6 +299,7 @@ impl DirectoryBrowser for Browser {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     use std::os::unix::fs::symlink;
 
     fn candidate(name: &str) -> ListingCandidate {
@@ -371,6 +372,7 @@ mod tests {
         assert_eq!(crumbs[crumbs.len() - 2].path, "/tmp");
     }
 
+    #[cfg(unix)]
     #[test]
     fn lists_directories_only_flags_hidden_and_follows_symlinks() {
         let directory = tempfile::tempdir().expect("temp");

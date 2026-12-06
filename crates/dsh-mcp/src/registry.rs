@@ -11,6 +11,7 @@ use crate::config::{McpServerConfig, ToolLoading};
 use crate::error::{MCP_TIMEOUT, McpError};
 use crate::resources::resource_servers_section;
 use crate::tool::{DiscoveredTool, McpTool};
+use crate::tool_loading::{McpToolLoader, on_demand_catalog};
 use dsh_tools::{Tool, ToolRegistry};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -206,9 +207,27 @@ impl McpServer {
     }
 
     /// Attributed server instructions (`""` when none are active).
+    ///
+    /// An on-demand server appends its current tool catalog, which names the
+    /// `load_tools` loader the agent calls before using those tools.
     #[must_use]
     pub fn instructions(&self) -> String {
-        self.state_read().instructions.clone()
+        let state = self.state_read();
+        let mut text = state.instructions.clone();
+        if self.config.tool_loading == ToolLoading::OnDemand {
+            let catalog = on_demand_catalog(
+                &self.name,
+                &state.tools,
+                self.config.catalog_description_max_length,
+            );
+            if !catalog.is_empty() {
+                if !text.is_empty() {
+                    text.push_str("\n\n");
+                }
+                text.push_str(&catalog);
+            }
+        }
+        text
     }
 
     /// Capabilities the current connection advertised.
@@ -568,11 +587,6 @@ impl McpRegistry {
     /// `fail_on_startup_error` to decide whether to remove it.
     pub async fn register(&self, config: McpServerConfig) -> Result<Arc<McpServer>, McpError> {
         config.validate().map_err(McpError::Config)?;
-        if config.tool_loading == ToolLoading::OnDemand {
-            return Err(McpError::UnsupportedToolLoading {
-                server: config.server_name.clone(),
-            });
-        }
         if self
             .servers()
             .iter()
@@ -668,11 +682,18 @@ impl McpRegistry {
             .cloned()
     }
 
-    /// Every live tool across every server.
+    /// Every live eagerly loaded tool across every server.
+    ///
+    /// On-demand servers expose only their `load_tools` loader through
+    /// [`McpRegistry::register_tools`]; their tools become live when the loader
+    /// registers them.
     #[must_use]
     pub fn tools(&self) -> Vec<Arc<dyn Tool>> {
         let mut tools: Vec<Arc<dyn Tool>> = Vec::new();
         for server in self.servers() {
+            if server.config().tool_loading != ToolLoading::Eager {
+                continue;
+            }
             for discovered in server.discovered_tools() {
                 tools.push(Arc::new(McpTool::new(Arc::clone(&server), discovered)));
             }
@@ -712,6 +733,22 @@ impl McpRegistry {
     pub fn register_tools(&self, registry: &mut ToolRegistry) -> Result<Vec<String>, String> {
         let mut registered: Vec<String> = Vec::new();
         for server in self.servers() {
+            if server.config().tool_loading == ToolLoading::OnDemand {
+                let loader: Arc<dyn Tool> =
+                    Arc::new(McpToolLoader::new(Arc::clone(&server), registry.clone()));
+                let name = loader.name().to_owned();
+                if let Err(error) = registry.register(loader) {
+                    for name in &registered {
+                        registry.remove(name);
+                    }
+                    return Err(format!(
+                        "mcp-client({}): tool registration failed, no tools registered: {error}",
+                        server.name()
+                    ));
+                }
+                registered.push(name);
+                continue;
+            }
             let mut server_names: Vec<String> = Vec::new();
             for discovered in server.discovered_tools() {
                 let tool: Arc<dyn Tool> = Arc::new(McpTool::new(Arc::clone(&server), discovered));

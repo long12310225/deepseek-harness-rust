@@ -4368,3 +4368,126 @@ view remains flat (`GoalSnapshot` fields + rounds/timestamps/activation).
 - **Remaining.** The Context panel's session list is still 0 because the
   sidecar's session query has no Rust Sessions (session bridge remains). Forge
   CR needs `gh`/`glab` (or a non-CLI provider) in the environment.
+
+## D-216 - File-upload and session-controller activation
+
+- **Gap.** `include:file-upload` failed to load because the sidecar's
+  `CommandsService` shim lacked `registerFileReceiptResolver`, leaving
+  `fileUploads` unprovided and `include:session-controller` pending forever.
+- **Fix.** Added an idempotent `registerFileReceiptResolver` shim (the Rust host
+  handles receipts itself). `file-upload` is now active, `session-controller`
+  no longer waits on `fileUploads`, and the session/agent/query stack can run.
+- **Evidence.** Pipeline probe: `include:file-upload state=active`; the
+  session-controller pending diagnostic is gone.
+
+## D-217 - Rust sessions visible to the sidecar
+
+- **Implementation.** `DirectoryPersist` mirrors every session to the official
+  `session-persistence-jsonl` project layout
+  (`$DSH_HOME/sessions/--<project>--/<encoded-id>/session.v4.jsonl`) in addition
+  to the Rust flat catalog. The web-profile bootstrap appends
+  `session-persistence-jsonl` config with `compression: none` and the same root
+  (idempotent; a user row is preserved).
+- **Evidence.** Unit test `mirrors_a_session_into_the_official_jsonl_layout`
+  passes. A live desktop turn makes the Context panel report **全部会话 2** and
+  list `workspace` sessions instead of 0/“会话列表暂不可用”.
+- **Remaining.** The panel's per-session token/context projections still show
+  zero in the test turn; a projection/query refresh pass and model-token event
+  visibility remain.
+
+## D-218 - Defer the official mirror until a session has events
+
+- **Gap.** `session/create` wrote a header-only `session.v4.jsonl` into the
+  official project layout. The sidecar's session query therefore listed the
+  Rust placeholder and the sidecar's own session for one conversation, and the
+  Context panel opened the empty placeholder with zero token/context data.
+- **Fix.** `DirectoryPersist::write_full` writes the flat Rust catalog always,
+  but the official layout only when the artifact already has events. The first
+  later event seeds the official file with its header plus that event, so the
+  sidecar only sees sessions with content and the flat host catalog is
+  unchanged.
+- **Evidence.** `crates/dsh-host` tests
+  `a_session_without_events_does_not_appear_in_the_official_layout`,
+  `mirrors_a_session_into_the_official_jsonl_layout`, and
+  `persists_and_reloads_a_session_log`, and
+  `removes_legacy_empty_official_mirrors` pass. A live desktop turn with a real
+  DeepSeek key now leaves the empty placeholder only in the flat Rust catalog;
+  the official layout contains just the content session and the Context panel
+  reports `实际 10.1k`, `10.1k tokens（估算）`, and the full timeline/catalog
+  for that session (no empty session to select).
+- **Cleanup.** `LiveSessions::persistent` removes old header-only official
+  project sessions that still have a matching header-only flat catalog (the
+  pre-D-218 duplicate). Sidecar-owned empty sessions have no flat catalog and
+  are preserved, as are sessions with events. The flat host catalog is never
+  deleted.
+
+## D-219 - MCP on-demand tool loading
+
+- **Gap.** `toolLoading: on-demand` was refused at registration even though the
+  config and catalog cap were parsed. The oracle keeps the server's tools out of
+  the registry, lists them in a prompt catalog, and registers a `load_tools`
+  loader in the server namespace.
+- **Implementation.** `ToolRegistry` clones now share one `Arc<RwLock<…>>`, so
+  the loader registers tools into the same registry the running agent reads.
+  `McpToolLoader` registers `mcp__<server>__load_tools`; its execute validates
+  the requested raw names against the server's current generation, reports
+  unknown names like the oracle, registers the selected `McpTool`s, and reports
+  `Loaded:`/`Already loaded:`. `McpServer::instructions` appends the on-demand
+  catalog (first description line, whitespace collapsed, capped by
+  `catalogDescriptionMaxLength`). `McpRegistry::tools` excludes on-demand tools
+  until loaded; `register_tools` installs one loader per on-demand server.
+- **Evidence.** `crates/dsh-mcp/tests/contract.rs`
+  `on_demand_tools_load_through_the_loader` covers catalog, unknown name, first
+  load, executing the loaded tool, and already-loaded reporting. All 27 unit and
+  34 contract MCP tests pass; clippy is clean; affected crates
+  (dsh-tools/agent-loop/ptc/cli/plugin-bridge/host) pass except the known
+  parallel `sidecar::contains_a_crashing_plugin_process` flake.
+- **Product boundary.** Dynamic OAuth (authorization-code/refresh) stays in
+  the active official sidecar profile, which owns the browser callback,
+  credentials provider, and authorization service; the alternate Rust CLI MCP
+  client supports static bearer headers through the streamable-http `headers`
+  config. Loaded tools live in the shared registry rather than a per-agent
+  scope in that CLI client, so subagents in one composition see tools another
+  agent loaded; the product path uses the official sidecar client and its
+  per-agent scopes. Single-agent Rust CLI behavior matches the oracle.
+
+## D-220 - PTC dispatch-log retention and nested-call skip
+
+- **Gap.** W4.7 still skipped nested PTC results with the ordinary result
+  policy and stored the full nested content in `tool/ptc-dispatch`, while the
+  oracle leaves text-only nested results to a separate dispatch-log retention
+  path.
+- **Implementation.** `ToolContext` now carries `parent_call_id`; `dispatch.rs`
+  sets it for every nested call. `SpillToolPolicy` skips nested results in the
+  ordinary post-execute path. `dsh-tools` adds `PtcDispatchPolicy` and
+  `ToolPipeline::ptc_dispatch`; `dispatch.rs` bounds both successful and failed
+  `tool/ptc-dispatch` event content through it, while the program's canonical
+  value and inspection text remain complete. `SpillToolPolicy` implements the
+  dispatch policy with the oracle's `dispatch` spill source label; the CLI
+  mounts one shared policy in both `async_post` and `ptc_dispatch`.
+- **Evidence.** `dsh-spill` 5 adapter tests (including
+  `leaves_ptc_nested_results_to_the_dispatch_log_path` and
+  `bounds_a_ptc_dispatch_log_copy`) and 30 lib tests pass; `dsh-ptc`
+  `dispatch_events_use_the_bounded_log_copy` passes; `dsh-tools` 31 tests pass.
+
+## D-221 - Proxy arbitrary plugin HTTP routes through the app origin
+
+- **Gap.** The browser-facing Rust web host only proxied `/dsh-market` and
+  `/api/dsh-context` to the sidecar's loopback plugin web server. Routes owned
+  by other installed plugins, such as `dsh-windows-mcp`'s
+  `/dsh-windows-mcp/state`, `/prepare`, and `/settings`, fell through to the
+  client-asset/SPA handler. The Computer Use panel's state request therefore
+  failed and the pill reported `连不上宿主 — The string did not match the
+  expected pattern.`
+- **Fix.** The web router now has a generic fallback handler that serves real
+  client assets (index, `/assets`, `/plugins`, existing static files) and
+  proxies every other non-API path, method, headers, and body to the sidecar's
+  plugin web server. Unknown plugin paths still return the sidecar's 404; when
+  no plugin web server is mounted, the original API-404/SPA behavior is kept.
+  Unknown `/api/...` paths are proxied only when a plugin server exists.
+- **Evidence.** New `dsh-web` test
+  `arbitrary_plugin_routes_are_proxied_to_the_sidecar` covers GET state, POST
+  body forwarding, and a missing plugin path; all 259 lib + 108 integration
+  `dsh-web` tests pass. In the real desktop profile,
+  `fetch('/dsh-windows-mcp/state')` and `/settings` return 200 through the app
+  origin; `/dsh-market` still returns the sidecar's no-route 404.

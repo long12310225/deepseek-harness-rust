@@ -225,6 +225,17 @@ export class CommandsService extends Service {
             };
         }, "commands.register()");
     }
+    /**
+     * Register the Host receipt resolver used by prompt file attachments.
+     *
+     * The Rust host resolves file receipts itself; the shim accepts the
+     * registration so the file-upload service can activate.
+     * @param _resolver - plugin resolver, ignored by the sidecar.
+     * @returns an idempotent disposer.
+     */
+    registerFileReceiptResolver(_resolver) {
+        return () => { };
+    }
     list() {
         return [...this.definitions.entries()].map(([name, entry]) => ({
             name,

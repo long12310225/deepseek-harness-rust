@@ -384,7 +384,7 @@ impl RemoteEvents {
                 .pending
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
-            let abandoned = pending
+            let abandoned: Vec<String> = pending
                 .values_mut()
                 .filter_map(|pending| {
                     pending.client_ids.retain(|id| id != client_id);

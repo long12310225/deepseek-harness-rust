@@ -25,10 +25,10 @@
 //!
 //! - Route image token pricing: request images need the routed adapter's
 //!   calculator, so an image-bearing result keeps its inline content here.
-//! - Tool-registry integration: the `read` skip, value replacements, PTC
-//!   dispatch-log copies, nested-call skips, and image `additionalContexts`
-//!   belong to the tool registry in the Rust port; [`SpillPolicy`] exposes the
-//!   single replacement helper those call sites need.
+//! - Tool-registry integration: the `read` skip, PTC text-only nested-call
+//!   skip, and PTC dispatch-log content retention live in [`SpillToolPolicy`]
+//!   and `dsh-tools`; canonical values stay intact. Image `additionalContexts`
+//!   are not ported because request images have no token calculator here.
 //! - POSIX ownership and ancestor-mode checks in the startup sweep (the Rust
 //!   sweep relies on the private root's own permissions and never follows
 //!   symlinks).

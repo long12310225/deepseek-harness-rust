@@ -155,8 +155,13 @@ impl ToolBindings {
                     if let Some(limit) = allowance.filter(|limit| number > *limit) {
                         let message =
                             tool_call_limit_message(&entry, limit, number, calls_per_minute);
-                        abort.cancel(message.clone());
-                        return Err(message);
+                        abort.cancel(message);
+                        // Do not race the abort signal with a JS exception:
+                        // the oracle reports an aborted program, not an
+                        // exception. The run loop observes the cancelled
+                        // token and aborts the worker.
+                        return std::future::pending::<Result<PtcBindingResolution, String>>()
+                            .await;
                     }
                     bridge.call(&name, number, args).await
                 })
@@ -184,6 +189,7 @@ impl ToolBindings {
         let call = dsh_tools::ToolCall::new(sub_call_id.clone(), name, args.clone());
         let mut context = self.context.clone();
         context.call_id = sub_call_id.clone();
+        context.parent_call_id = Some(self.context.call_id.clone());
         let start = json!({
             "rootCallId": self.context.call_id,
             "parentCallId": self.context.call_id,
@@ -193,6 +199,14 @@ impl ToolBindings {
         });
         self.append("tool/ptc-dispatch-start", start);
         let result = self.registry.execute(call, &context, &self.pipeline).await;
+        let dispatch_content = self
+            .pipeline
+            .bound_ptc_dispatch(
+                &dsh_tools::ToolCall::new(sub_call_id.clone(), name.to_owned(), args.clone()),
+                &result_content(&result),
+                &context,
+            )
+            .await;
         let outcome = match &result {
             ToolExecutionResult::Success(success) => {
                 let content = success.content.clone();
@@ -216,7 +230,7 @@ impl ToolBindings {
                             "name": failure.error.code,
                             "code": failure.error.code,
                         },
-                        "content": failure.content,
+                        "content": dispatch_content,
                     }),
                 );
                 return Err(failure.error.message.clone());
@@ -231,7 +245,7 @@ impl ToolBindings {
                 "name": name,
                 "arguments": args,
                 "isError": false,
-                "content": result_content(&result),
+                "content": dispatch_content,
             }),
         );
         Ok(outcome)
@@ -276,4 +290,90 @@ where
     Fut: std::future::Future<Output = Result<PtcBindingResolution, String>> + Send + 'static,
 {
     Arc::new(move |args: Value| -> PtcBindingFuture { Box::pin(function(args)) })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dsh_session::{SessionHandle, SessionHeader, SessionStore};
+    use dsh_tools::{PtcDispatchPolicy, Tool, ToolError, ToolOutput, object_schema};
+    use dsh_types::SessionId;
+
+    struct Big;
+
+    #[async_trait::async_trait]
+    impl Tool for Big {
+        fn name(&self) -> &str {
+            "big"
+        }
+
+        fn description(&self) -> &str {
+            "big"
+        }
+
+        fn parameters(&self) -> Value {
+            object_schema(&[], &[])
+        }
+
+        fn output_schema(&self) -> Value {
+            json!({"type": "string"})
+        }
+
+        async fn execute(
+            &self,
+            _arguments: &Value,
+            _context: &ToolContext,
+        ) -> Result<ToolOutput, ToolError> {
+            let text = "x".repeat(400);
+            Ok(ToolOutput::new(
+                Value::String(text.clone()),
+                vec![json!({"type": "text", "text": text})],
+            ))
+        }
+    }
+
+    struct Bound;
+
+    #[async_trait::async_trait]
+    impl PtcDispatchPolicy for Bound {
+        async fn bound(
+            &self,
+            _call: &dsh_tools::ToolCall,
+            _content: &[Value],
+            _context: &ToolContext,
+        ) -> Option<Vec<Value>> {
+            Some(vec![json!({"type": "text", "text": "bounded"})])
+        }
+    }
+
+    #[tokio::test]
+    async fn dispatch_events_use_the_bounded_log_copy() {
+        let session = SessionHandle::new(SessionStore::new(SessionHeader::new(
+            SessionId::new("ptc-dispatch-bound"),
+            1,
+        )));
+        let registry = ToolRegistry::new();
+        registry.register(Arc::new(Big)).expect("big");
+        let mut pipeline = ToolPipeline::default();
+        pipeline.ptc_dispatch.push(Arc::new(Bound));
+        let bindings = ToolBindings::new(
+            Arc::new(registry),
+            Arc::new(pipeline),
+            ToolContext::new("call-1", "/tmp").with_session(session.clone()),
+            "run_code",
+        );
+        let namespace = bindings.namespace("run_code", None, 1024, PtcAbortSignal::new());
+        let big = namespace.functions.get("big").expect("big binding");
+        let resolution = big(json!({})).await.expect("dispatch");
+        assert_eq!(resolution.value, Value::String("x".repeat(400)));
+        let events = session.snapshot().events;
+        let dispatch = events
+            .iter()
+            .find(|event| event.event_type == "tool/ptc-dispatch")
+            .expect("dispatch event");
+        assert_eq!(
+            dispatch.data["content"],
+            json!([{"type": "text", "text": "bounded"}])
+        );
+    }
 }

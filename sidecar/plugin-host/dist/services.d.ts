@@ -145,6 +145,15 @@ export declare class CommandsService extends Service {
      * @returns the idempotent disposer removing it.
      */
     register(definition: CommandDefinition): () => void;
+    /**
+     * Register the Host receipt resolver used by prompt file attachments.
+     *
+     * The Rust host resolves file receipts itself; the shim accepts the
+     * registration so the file-upload service can activate.
+     * @param _resolver - plugin resolver, ignored by the sidecar.
+     * @returns an idempotent disposer.
+     */
+    registerFileReceiptResolver(_resolver: (...args: unknown[]) => unknown): () => void;
     list(): CommandDescriptor[];
     /**
      * Dispatch one command invocation.
