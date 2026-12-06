@@ -158,6 +158,11 @@ async fn run(args: args::Args) -> Result<(), String> {
             dsh_host::BridgeCommands::new(bridge.as_ref()),
         )))
         .with_credentials(fixture::credentials(&args)?)
+        .with_default_model_path(args.home_dir().join("storages/model-default.json"))
+        .with_account_probe(Arc::new({
+            let home = args.home.clone();
+            move || dsh_host::resolve_account_token(&home).is_some()
+        }))
         .with_directory_picker(
             dsh_web::DirectoryPickerApi::unavailable().with_browse(Arc::new(
                 dsh_directory_picker::Browser::new(dsh_directory_picker::process_platform())

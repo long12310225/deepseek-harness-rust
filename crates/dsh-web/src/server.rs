@@ -111,6 +111,10 @@ pub struct WebServerConfig {
     pub session_status: crate::session_status::SessionStatusApi,
     /// Shipped agent-preset patch directory for `agentPresets/read`.
     pub agent_preset_dir: Option<std::path::PathBuf>,
+    /// Host-private file carrying the default model selection.
+    pub default_model_path: Option<std::path::PathBuf>,
+    /// Probe for the DeepSeek account route's signed-in state.
+    pub account_probe: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
     /// Loopback port of the sidecar's plugin HTTP route server.
     pub plugin_http_port: Option<u16>,
     /// Host-wide schedule namespace.
@@ -225,6 +229,8 @@ impl WebServerConfig {
             skills: crate::skills::SkillsApi::unavailable(),
             session_status: crate::session_status::SessionStatusApi::new(),
             agent_preset_dir: None,
+            default_model_path: None,
+            account_probe: None,
             schedule: crate::schedule_api::ScheduleApi::unavailable(),
             terminal: crate::terminal_api::TerminalApi::new(),
             read_aloud: crate::read_aloud::ReadAloudApi::unavailable(),
@@ -389,6 +395,20 @@ impl WebServerConfig {
     #[must_use]
     pub fn with_agent_preset_dir(mut self, dir: impl Into<std::path::PathBuf>) -> Self {
         self.agent_preset_dir = Some(dir.into());
+        self
+    }
+
+    /// Persist the default model selection in one host-private file.
+    #[must_use]
+    pub fn with_default_model_path(mut self, path: impl Into<std::path::PathBuf>) -> Self {
+        self.default_model_path = Some(path.into());
+        self
+    }
+
+    /// Probe whether the DeepSeek account route is signed in.
+    #[must_use]
+    pub fn with_account_probe(mut self, probe: Arc<dyn Fn() -> bool + Send + Sync>) -> Self {
+        self.account_probe = Some(probe);
         self
     }
 
@@ -800,6 +820,12 @@ pub async fn start_server(config: WebServerConfig) -> Result<WebServerHandle, St
     }
     if let Some(dir) = config.agent_preset_dir.clone() {
         dispatcher = dispatcher.with_agent_preset_dir(dir);
+    }
+    if let Some(path) = config.default_model_path.clone() {
+        dispatcher = dispatcher.with_default_model_path(path);
+    }
+    if let Some(probe) = config.account_probe.clone() {
+        dispatcher = dispatcher.with_account_probe(probe);
     }
     dispatcher = dispatcher
         .with_schedule(config.schedule.clone())
@@ -1367,10 +1393,15 @@ async fn plugin_http_proxy(
         .body(bytes);
     for (name, value) in &parts.headers {
         if name == header::HOST
+            || name == header::COOKIE
             || name == header::CONTENT_LENGTH
             || name == header::CONNECTION
             || name == header::TRANSFER_ENCODING
         {
+            // The Rust host already authenticated the browser request. The
+            // plugin route table never reads the browser's `dsh-auth-*`
+            // cookies, and forwarding a large accumulated cookie jar would
+            // make the sidecar answer 431 for every plugin route.
             continue;
         }
         builder = builder.header(name, value);
@@ -2066,9 +2097,8 @@ fn apply_frame(
             if streams.contains_key(&stream_id) {
                 return Err(());
             }
-            let plugin_stream = (crate::rpc::find_method(&endpoint).is_none()
-                || crate::rpc::delegates_to_plugin_host(&endpoint))
-                && state.remote_streams.is_some();
+            let plugin_stream =
+                crate::rpc::find_method(&endpoint).is_none() && state.remote_streams.is_some();
             if !plugin_stream
                 && let Err(failure) = state.dispatcher.open_stream(&endpoint, payload.as_ref())
             {
@@ -3108,6 +3138,19 @@ mod tests {
                 post(|body: String| async move { (StatusCode::OK, body) }),
             )
             .route(
+                "/dsh-windows-mcp/cookie",
+                get(|headers: HeaderMap| async move {
+                    (
+                        StatusCode::OK,
+                        headers
+                            .get(header::COOKIE)
+                            .and_then(|value| value.to_str().ok())
+                            .unwrap_or("")
+                            .to_owned(),
+                    )
+                }),
+            )
+            .route(
                 "/plugins/lingshu/meta",
                 get(|| async { (StatusCode::OK, "{\"ready\":true}") }),
             );
@@ -3137,6 +3180,17 @@ mod tests {
             .expect("prepare");
         assert_eq!(prepare.status(), StatusCode::OK);
         assert_eq!(prepare.text().await.expect("body"), "install");
+        // The host authenticated the browser already; a large accumulated
+        // dsh-auth jar must not reach (and 431) the sidecar route table.
+        let large_cookie = format!("dsh-auth-{}={}", "a".repeat(43), "b".repeat(180));
+        let cookie = client
+            .get(format!("{}/dsh-windows-mcp/cookie", server.url()))
+            .header(header::COOKIE, large_cookie)
+            .send()
+            .await
+            .expect("cookie");
+        assert_eq!(cookie.status(), StatusCode::OK);
+        assert_eq!(cookie.text().await.expect("body"), "");
         let plugin_namespaced = client
             .get(format!("{}/plugins/lingshu/meta", server.url()))
             .send()

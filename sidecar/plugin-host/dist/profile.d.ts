@@ -47,7 +47,7 @@ export declare class ProfileError extends Error {
  * @throws {ProfileError} When the manifest cannot be read or parsed.
  */
 export declare function fingerprintProfile(dir: string, files: readonly string[]): string;
-/** Read the bundle list a profile selects. */
+/** Read the bundle list a profile selects, including required plugin bundles. */
 export declare function readProfileBundles(profileDir: string): string[];
 /** Compose one profile: bundle layers, user layer, home layer, overlays. */
 export declare function composeProfile(request: ProfileRequest): ComposedProfile;

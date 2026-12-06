@@ -33,15 +33,35 @@ try {
   )
   if (mounted !== true) throw new Error('the shell did not mount')
 
-  await session.execute(
-    `(() => { const options = { key: ',', code: 'Comma', ctrlKey: true, bubbles: true }; document.dispatchEvent(new KeyboardEvent('keydown', options)); document.dispatchEvent(new KeyboardEvent('keyup', options)); return true })()`,
+  let opened = false
+  const labels = await session.execute(
+    'return Array.from(document.querySelectorAll("[aria-label]")).map((element) => (element.getAttribute("aria-label") || "").trim());',
   )
-  const opened = await waitUntil(
-    session,
-    'return (document.body.innerText || "").includes("版本与更新")',
-    20_000,
-  )
-  if (opened !== true) throw new Error('the settings updates section did not open')
+  const account = labels.find((label) => /账号菜单|account menu/i.test(label))
+  if (account !== undefined) {
+    await session.clickJs(`[aria-label=${JSON.stringify(account)}]`)
+    const settingsItem =
+      '//*[@role="menuitem" and (contains(normalize-space(.), "设置") or contains(normalize-space(.), "Settings"))]'
+    if ((await session.elementXpath(settingsItem)) !== undefined) {
+      await session.clickXpath(settingsItem)
+      opened = (await waitUntil(
+        session,
+        'return (document.body.innerText || "").includes("版本与更新")',
+        15_000,
+      )) === true
+    }
+  }
+  for (let attempt = 0; attempt < 5 && !opened; attempt += 1) {
+    await session.execute(
+      `return (() => { const options = { key: ',', code: 'Comma', ctrlKey: true, bubbles: true }; document.dispatchEvent(new KeyboardEvent('keydown', options)); document.dispatchEvent(new KeyboardEvent('keyup', options)); return true })()`,
+    )
+    opened = (await waitUntil(
+      session,
+      'return (document.body.innerText || "").includes("版本与更新")',
+      2_000,
+    )) === true
+  }
+  if (!opened) throw new Error('the settings updates section did not open')
 
   const state = await session.execute(
     'return { updates: typeof globalThis.dshDesktop?.updates, protocolVersion: globalThis.dshDesktop?.protocolVersion, text: (document.body.innerText || "").slice(-2000) };',

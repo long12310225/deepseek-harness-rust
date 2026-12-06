@@ -82,15 +82,38 @@ impl ProcessExecutor {
         if let Some(home) = home_directory() {
             command.current_dir(home);
         }
-        let mut child = command.spawn().map_err(|error| {
-            CliAccountError::new(
-                "CLI_ACCOUNT_SPAWN",
-                format!(
-                    "could not start {}: {error}",
-                    self.options.executable.display()
-                ),
-            )
-        })?;
+        // Process creation can transiently fail with EAGAIN under a loaded
+        // host. Retry the few retryable kinds briefly instead of reporting a
+        // spawn failure for a command that never ran.
+        let mut child = {
+            let mut attempts = 0_u32;
+            loop {
+                match command.spawn() {
+                    Ok(child) => break child,
+                    Err(error)
+                        if attempts < 5
+                            && matches!(
+                                error.kind(),
+                                std::io::ErrorKind::Interrupted
+                                    | std::io::ErrorKind::WouldBlock
+                                    | std::io::ErrorKind::ExecutableFileBusy
+                            ) =>
+                    {
+                        attempts += 1;
+                        tokio::time::sleep(Duration::from_millis(20)).await;
+                    }
+                    Err(error) => {
+                        return Err(CliAccountError::new(
+                            "CLI_ACCOUNT_SPAWN",
+                            format!(
+                                "could not start {}: {error}",
+                                self.options.executable.display()
+                            ),
+                        ));
+                    }
+                }
+            }
+        };
         let Some(stdout) = child.stdout.take() else {
             return Err(CliAccountError::new(
                 "CLI_ACCOUNT_SPAWN",

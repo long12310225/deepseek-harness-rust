@@ -274,13 +274,43 @@ impl WorkspaceSource for WorkspaceStore {
     }
 
     fn initialize_default(&self) -> Result<Option<WorkspaceView>, WorkspaceFailure> {
-        let Some(documents) = &self.documents else {
-            return Ok(None);
+        // The desktop's first-use Workspace lives under the user's Documents
+        // directory, matching the oracle's `deepseek-harness/default-workspace`.
+        // `DSH_DEFAULT_WORKSPACE` pins an absolute path for isolated tests.
+        let path = match std::env::var_os("DSH_DEFAULT_WORKSPACE") {
+            Some(path) => PathBuf::from(path),
+            None => {
+                let Some(documents) = &self.documents else {
+                    return Ok(None);
+                };
+                documents.join("deepseek-harness").join("default-workspace")
+            }
         };
-        if !documents.is_dir() {
-            return Ok(None);
+        let canonical = std::fs::canonicalize(&path).ok();
+        {
+            let state = self.lock();
+            if let Some(record) = state.items.iter().find(|record| {
+                canonical
+                    .as_ref()
+                    .is_some_and(|canonical| record.path == canonical.to_string_lossy())
+            }) {
+                return Ok(Some(Self::view(record)));
+            }
+            if !state.items.is_empty() {
+                return Ok(None);
+            }
         }
-        let (workspace, _) = self.create(&documents.to_string_lossy())?;
+        std::fs::create_dir_all(&path).map_err(|error| {
+            WorkspaceFailure::new(
+                "gateway/internal",
+                format!(
+                    "cannot create default Workspace {}: {error}",
+                    path.display()
+                ),
+                json!({}),
+            )
+        })?;
+        let (workspace, _) = self.create(&path.to_string_lossy())?;
         Ok(Some(workspace))
     }
 
@@ -699,10 +729,9 @@ mod tests {
     }
 
     #[test]
-    fn initializes_the_documents_workspace_when_it_exists() {
+    fn initializes_the_default_workspace_under_documents() {
         let directory = tempfile::tempdir().expect("dir");
         let documents = directory.path().join("Documents");
-        std::fs::create_dir(&documents).expect("documents");
         let home = tempfile::tempdir().expect("home");
         let store = WorkspaceStore::at_home(home.path())
             .expect("store")
@@ -711,10 +740,14 @@ mod tests {
             .initialize_default()
             .expect("init")
             .expect("workspace");
-        assert_eq!(first.title, "Documents");
+        assert_eq!(first.title, "default-workspace");
         assert_eq!(
             first.path,
-            documents.canonicalize().unwrap().to_string_lossy()
+            documents
+                .join("deepseek-harness/default-workspace")
+                .canonicalize()
+                .unwrap()
+                .to_string_lossy()
         );
         let second = store
             .initialize_default()
@@ -725,13 +758,16 @@ mod tests {
     }
 
     #[test]
-    fn no_documents_directory_means_no_default_workspace() {
+    fn a_missing_documents_directory_is_created_for_the_default_workspace() {
         let home = tempfile::tempdir().expect("home");
         let store = WorkspaceStore::at_home(home.path())
             .expect("store")
             .with_documents(home.path().join("missing"));
-        assert!(store.initialize_default().expect("init").is_none());
-        assert!(store.baseline().items.is_empty());
+        let first = store
+            .initialize_default()
+            .expect("init")
+            .expect("workspace");
+        assert_eq!(first.title, "default-workspace");
     }
 
     #[test]

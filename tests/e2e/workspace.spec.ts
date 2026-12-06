@@ -52,8 +52,8 @@ test.describe('workspace and session creation', () => {
     const first = (await rpcValue(page, 'workspace/initializeDefault', {})) as {
       workspace: WorkspaceView
     }
-    expect(first.workspace.title).toBe('Documents')
-    expect(first.workspace.path).toBe(await realpath(documents))
+    expect(first.workspace.title).toBe('default-workspace')
+    expect(first.workspace.path).toBe(await realpath(join(documents, 'deepseek-harness/default-workspace')))
     const again = (await rpcValue(page, 'workspace/initializeDefault', {})) as {
       workspace: WorkspaceView
     }
@@ -1201,7 +1201,7 @@ test.describe('workspace and session creation', () => {
       expect(selected.selected.provider).toBe(group.id)
       expect(selected.selected.model).toBe(model.id)
 
-      expect(await rpcValue(page, 'session/initializeDefaultModel', {})).toBeNull()
+      expect(await rpcValue(page, 'session/initializeDefaultModel', {})).toBeUndefined()
       const unknown = await rpcFailure(page, 'session/selectModel', {
         request: { sessionId: session.sessionId, provider: 'nope', model: 'x' },
       })

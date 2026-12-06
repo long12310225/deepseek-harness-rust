@@ -31,21 +31,31 @@ try {
   )
   if (mounted !== true) throw new Error('the shell did not mount')
 
+  await waitUntil(
+    session,
+    'return Array.from(document.querySelectorAll("[aria-label]")).some((element) => /账号菜单|account menu/i.test((element.getAttribute("aria-label") || "").trim()))',
+    15_000,
+  )
   const labels = await session.execute(
     'return Array.from(document.querySelectorAll("[aria-label]")).map((element) => (element.getAttribute("aria-label") || "").trim());',
   )
   const account = labels.find((label) => /账号菜单|account menu/i.test(label))
   if (account === undefined) throw new Error(`no account menu: ${JSON.stringify(labels)}`)
-  await session.click(`[aria-label=${JSON.stringify(account)}]`)
-
+  if ((await session.clickJs(`[aria-label=${JSON.stringify(account)}]`)) !== true) {
+    throw new Error('the account menu did not open')
+  }
   const settingsItem =
-    '//*[@role="menuitem" and (contains(normalize-space(.), "设置") or contains(normalize-space(.), "Settings"))]'
-  const settingsItemId = await session.elementXpath(settingsItem)
-  if (settingsItemId === undefined) {
+    'return (() => { const item = Array.from(document.querySelectorAll("[role=menuitem]")).find((element) => /设置|Settings/.test(element.textContent || "")); if (item === undefined) return false; item.click(); return true })()'
+  const menuReady = await waitUntil(
+    session,
+    'return Array.from(document.querySelectorAll("[role=menuitem]")).some((element) => /设置|Settings/.test(element.textContent || ""))',
+    10_000,
+  )
+  if (menuReady !== true) {
     const text = await session.execute('return (document.body.innerText || "").slice(0, 800);')
     throw new Error(`settings menu item not found: ${JSON.stringify(text)}`)
   }
-  await session.clickXpath(settingsItem)
+  if ((await session.execute(settingsItem)) !== true) throw new Error('the settings item did not open')
 
   const opened = await waitUntil(
     session,

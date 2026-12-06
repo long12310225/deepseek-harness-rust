@@ -106,6 +106,13 @@ test.describe('onboarding and settings', () => {
       expect(group.models.length).toBeGreaterThan(0)
     }
     expect(catalog.routableProviders).toContain(catalog.default.provider)
+    // The picker offers the two DeepSeek models; the OpenAI-compatible
+    // `deepseek` twin is not shipped (the oracle registers it only when a
+    // settings section supplies providers).
+    const offered = catalog.groups.flatMap((group) => group.models)
+    expect(offered).toHaveLength(2)
+    expect(catalog.default.model).toBe('deepseek-flash')
+    expect(catalog.routableProviders).not.toContain('deepseek')
     const selected = catalog.groups
       .flatMap((group) => group.models)
       .find((model) => model.provider === catalog.default.provider && model.id === catalog.default.model)

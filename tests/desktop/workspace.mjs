@@ -7,9 +7,10 @@
 //   DSH_DESKTOP_NODE=/path/node \
 //   xvfb-run -a node tests/desktop/workspace.mjs
 
+import { realpathSync } from 'node:fs'
 import { basename, join } from 'node:path'
 
-import { startSession, waitUntil } from './support.mjs'
+import { ensureWorkspace, rpcValue, startSession, waitUntil } from './support.mjs'
 
 const home = process.env.DSH_DESKTOP_BRIDGE_HOME
 if (home === undefined || home === '') {
@@ -44,13 +45,12 @@ try {
     throw new Error('native directory-picker client surface was not served')
   }
 
-  const labels = await session.execute(
-    'return Array.from(document.querySelectorAll("button")).map((element) => (element.getAttribute("aria-label") || "").trim()).filter(Boolean);',
-  )
-  const label = labels.find((candidate) => /workspace|工作区/i.test(candidate))
-  if (label === undefined) throw new Error(`no workspace affordance: ${JSON.stringify(labels)}`)
-  await session.click(`button[aria-label=${JSON.stringify(label)}]`)
+  await ensureWorkspace(session)
 
+  const picked = await rpcValue(session, 'directoryPicker/pick', {})
+  if (picked !== realpathSync(session.workspace)) {
+    throw new Error(`the native picker returned ${JSON.stringify(picked)}`)
+  }
   const title = basename(session.workspace)
   const created = await waitUntil(
     session,
