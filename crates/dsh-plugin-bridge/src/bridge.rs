@@ -15,9 +15,10 @@ use crate::client::{SidecarClient, SidecarConfig};
 use crate::error::BridgeError;
 use crate::preflight::{self, CompatibilityVerdict, Exemptions, PreflightError};
 use crate::protocol::{
-    self, ClientModuleRow, CommandDescriptor, InitializeParams, InitializeResult, InstallParams,
-    PluginFailure, PluginNotification, PluginRow, ProfileInfo, ProfileRef, RepairParams,
-    RepairReport, SettingsNamespace, ToolDescriptor, UninstallParams, UninstallReport,
+    self, ClientModuleRow, CommandDescriptor, IndexInjectionRow, InitializeParams,
+    InitializeResult, InstallParams, PluginFailure, PluginNotification, PluginRow, ProfileInfo,
+    ProfileRef, RemoteStreamFrame, RepairParams, RepairReport, SettingsNamespace, ToolDescriptor,
+    UninstallParams, UninstallReport,
 };
 use crate::service::{NoServices, ServiceHost};
 use crate::tool::{ToolInstallation, ToolSet};
@@ -271,6 +272,7 @@ pub struct PluginBridge {
     result: InitializeResult,
     harness_version: String,
     reloads: broadcast::Sender<ReloadEvent>,
+    remote_streams: broadcast::Sender<RemoteStreamFrame>,
     pump: Mutex<Option<JoinHandle<()>>>,
     profile_override: Mutex<Option<ProfileInfo>>,
 }
@@ -376,11 +378,13 @@ impl PluginBridge {
         let state = Arc::new(Mutex::new(LiveState::from_initialize(&result)));
         let previous = InventoryView::from_initialize(&result);
         let (reloads, _) = broadcast::channel(64);
+        let (remote_streams, _) = broadcast::channel(256);
         let pump = spawn_pump(
             Arc::clone(&tools),
             Arc::clone(&state),
             previous,
             reloads.clone(),
+            remote_streams.clone(),
             receiver,
         );
         Ok(Self {
@@ -390,6 +394,7 @@ impl PluginBridge {
             result,
             harness_version: config.harness_version.clone(),
             reloads,
+            remote_streams,
             pump: Mutex::new(Some(pump)),
             profile_override: Mutex::new(None),
         })
@@ -514,10 +519,147 @@ impl PluginBridge {
         &self.result.client_modules
     }
 
+    /// The official client build release from the sidecar's client-modules service.
+    ///
+    /// # Errors
+    ///
+    /// Returns the bridge failure when the sidecar is closed.
+    pub async fn client_release(&self) -> Result<Value, BridgeError> {
+        self.client
+            .request("client/release", serde_json::json!({}))
+            .await
+    }
+
+    /// The sidecar's current `webserver/index-inject` rows.
+    ///
+    /// # Errors
+    ///
+    /// Returns the bridge failure or when a row is not a known injection.
+    pub async fn client_index_injections(&self) -> Result<Vec<IndexInjectionRow>, BridgeError> {
+        let value = self
+            .client
+            .request("index/injections", serde_json::json!({}))
+            .await?;
+        serde_json::from_value(value).map_err(|error| BridgeError::Protocol {
+            message: format!("index injections: {error}"),
+        })
+    }
+
+    /// The official client-modules graph from the sidecar.
+    ///
+    /// # Errors
+    ///
+    /// Returns the bridge failure when the sidecar is closed.
+    pub async fn client_graph(&self) -> Result<Value, BridgeError> {
+        self.client
+            .request("client/graph", serde_json::json!({}))
+            .await
+    }
+
+    /// One official `/plugins` asset response from the sidecar.
+    ///
+    /// # Errors
+    ///
+    /// Returns the bridge failure when the sidecar is closed or rejects it.
+    pub async fn client_asset(
+        &self,
+        method: &str,
+        url: &str,
+        if_none_match: Option<&str>,
+    ) -> Result<Value, BridgeError> {
+        self.client
+            .request(
+                "client/asset",
+                serde_json::json!({
+                    "method": method,
+                    "url": url,
+                    "ifNoneMatch": if_none_match,
+                }),
+            )
+            .await
+    }
+
+    /// Structured index rows the plugins contributed at handshake time.
+    #[must_use]
+    pub fn index_injections(&self) -> &[IndexInjectionRow] {
+        &self.result.index_injections
+    }
+
+    /// Invoke one unary Remote method through the sidecar's Typert gateway.
+    ///
+    /// # Errors
+    ///
+    /// Returns the bridge failure when the sidecar is closed or the plugin's
+    /// Remote method rejects the call.
+    pub async fn invoke_remote(
+        &self,
+        namespace: &str,
+        method: &str,
+        args: &Value,
+    ) -> Result<Value, BridgeError> {
+        self.client
+            .request(
+                "remote/invoke",
+                serde_json::json!({
+                    "namespace": namespace,
+                    "method": method,
+                    "args": args,
+                }),
+            )
+            .await
+    }
+
     /// Every notification the sidecar sends from now on.
     #[must_use]
     pub fn notifications(&self) -> broadcast::Receiver<PluginNotification> {
         self.client.subscribe()
+    }
+
+    /// Streaming Remote frames from now on.
+    #[must_use]
+    pub fn remote_streams(&self) -> broadcast::Receiver<RemoteStreamFrame> {
+        self.remote_streams.subscribe()
+    }
+
+    /// Open one streaming Remote method in the sidecar.
+    ///
+    /// # Errors
+    ///
+    /// Returns the bridge failure when the sidecar rejects the open request.
+    pub async fn open_remote_stream(
+        &self,
+        stream_id: &str,
+        namespace: &str,
+        method: &str,
+        args: &Value,
+    ) -> Result<(), BridgeError> {
+        self.client
+            .request(
+                "remote/stream/open",
+                serde_json::json!({
+                    "streamId": stream_id,
+                    "namespace": namespace,
+                    "method": method,
+                    "args": args,
+                }),
+            )
+            .await
+            .map(|_| ())
+    }
+
+    /// Cancel one streaming Remote method in the sidecar.
+    ///
+    /// # Errors
+    ///
+    /// Returns the bridge failure when the sidecar is closed.
+    pub async fn cancel_remote_stream(&self, stream_id: &str) -> Result<(), BridgeError> {
+        self.client
+            .request(
+                "remote/stream/cancel",
+                serde_json::json!({ "streamId": stream_id }),
+            )
+            .await
+            .map(|_| ())
     }
 
     /// Reloads from now on, each with the inventory change it produced.
@@ -1227,6 +1369,7 @@ fn spawn_pump(
     state: Arc<Mutex<LiveState>>,
     mut previous: InventoryView,
     reloads: broadcast::Sender<ReloadEvent>,
+    remote_streams: broadcast::Sender<RemoteStreamFrame>,
     mut receiver: broadcast::Receiver<PluginNotification>,
 ) -> JoinHandle<()> {
     tokio::spawn(async move {
@@ -1239,6 +1382,9 @@ fn spawn_pump(
                         live.apply(&notification);
                     }
                     match &notification {
+                        PluginNotification::RemoteStream(frame) => {
+                            let _ = remote_streams.send(frame.clone());
+                        }
                         // The sidecar emits this event last, after every frame the
                         // reload changed, so the delta is complete here.
                         PluginNotification::Event(event)

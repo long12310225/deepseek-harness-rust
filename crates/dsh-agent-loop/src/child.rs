@@ -233,7 +233,10 @@ mod tests {
             .expect("child turn");
         assert_eq!(outcome.turn, 1);
         let events = child.session.snapshot().events;
-        assert_eq!(events.first().expect("user").event_type, "user/message");
+        assert_eq!(
+            events.first().expect("inbox").event_type,
+            "agent/inbox/spliced"
+        );
         let assistant = events
             .iter()
             .find(|event| event.event_type == "assistant/message")
@@ -295,8 +298,8 @@ mod tests {
         )
         .await
         .expect("first child turn");
-        assert_eq!(first.session.snapshot().events.len(), 7);
-        assert_eq!(second.session.snapshot().events.len(), 7);
+        assert_eq!(first.session.snapshot().events.len(), 10);
+        assert_eq!(second.session.snapshot().events.len(), 10);
     }
 
     #[tokio::test]
@@ -341,6 +344,6 @@ mod tests {
             deps.tools().expect("published").names(),
             vec!["todo_write".to_owned()]
         );
-        assert_eq!(child.session.snapshot().events.len(), 7);
+        assert_eq!(child.session.snapshot().events.len(), 10);
     }
 }

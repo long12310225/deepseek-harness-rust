@@ -101,6 +101,14 @@ function stripTypes(program) {
   try {
     const stripped = stripTypeScriptTypes(prefix + program + suffix)
     return stripped.slice(prefix.length, stripped.length - suffix.length)
+  } catch (error) {
+    // Some Node builds compile out the TypeScript stripper. Plain JavaScript
+    // programs still run there; a program that really needs stripping then
+    // fails with the parser's syntax error instead of ERR_NO_TYPESCRIPT.
+    if (error !== null && typeof error === 'object' && error.code === 'ERR_NO_TYPESCRIPT') {
+      return program
+    }
+    throw error
   } finally {
     process.emitWarning = original
   }

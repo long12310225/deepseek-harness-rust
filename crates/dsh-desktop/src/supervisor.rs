@@ -128,6 +128,7 @@ async fn start_bridge(
     }
     config.harness_version = sidecar.version.clone();
     config = config.with_home(sidecar.home.clone());
+    prepend_profile_bin(&mut config, &profile.dir);
     let reference = dsh_plugin_bridge::ProfileRef {
         name: dsh_host::profile::WEB_PROFILE_NAME.to_owned(),
         home: Some(sidecar.home.to_string_lossy().into_owned()),
@@ -138,6 +139,55 @@ async fn start_bridge(
         .await
         .map(|bridge| Some(Arc::new(bridge)))
         .map_err(|error| format!("plugins: {error}"))
+}
+
+/// The wrapped DeepSeek base URL the billion-context proxy advertises.
+///
+/// billion-context starts a compression proxy and points `bili dsh` at
+/// `${origin}/bili/https://api.deepseek.com`. Applying the same base to the
+/// product runner keeps context compaction and the Context panel in sync.
+fn billion_context_base(rows: &[dsh_plugin_bridge::IndexInjectionRow]) -> Option<String> {
+    let origin = rows.iter().find_map(|row| match row {
+        dsh_plugin_bridge::IndexInjectionRow::Global { name, value } if name == "__BILI__" => value
+            .get("origin")
+            .and_then(serde_json::Value::as_str)
+            .filter(|origin| !origin.is_empty()),
+        _ => None,
+    })?;
+    let upstream = dsh_llm_deepseek::DEFAULT_BASE_URL.trim_end_matches('/');
+    Some(format!("{origin}/bili/{upstream}"))
+}
+
+/// Convert the sidecar's index rows into the web host's injection type.
+fn web_index_injections(bridge: &dsh_plugin_bridge::PluginBridge) -> Vec<dsh_web::IndexInjection> {
+    dsh_host::index_injections(bridge.index_injections())
+}
+
+/// Put the web profile's local bins ahead of the inherited PATH.
+///
+/// Profile plugins re-invoke the CLI (`dsh plugin ...`) during an install; on
+/// the desktop the sidecar's PATH is the launcher's PATH, which has no `dsh`
+/// binary. The profile installs the CLI as `node_modules/.bin/dsh`, so leading
+/// with that directory makes the market's install child resolve it.
+fn prepend_profile_bin(
+    config: &mut dsh_plugin_bridge::SidecarConfig,
+    profile_dir: &std::path::Path,
+) {
+    let bin_dir = profile_dir.join("node_modules").join(".bin");
+    let has_cli = ["dsh", "dsh.cmd", "dsh.ps1", "dsh.exe"]
+        .iter()
+        .any(|name| bin_dir.join(name).is_file());
+    if !has_cli {
+        return;
+    }
+    let existing = std::env::var_os("PATH").unwrap_or_default();
+    let joined =
+        std::env::join_paths(std::iter::once(bin_dir).chain(std::env::split_paths(&existing)));
+    if let Ok(path) = joined {
+        config
+            .env
+            .push(("PATH".to_owned(), path.to_string_lossy().into_owned()));
+    }
 }
 
 /// The per-user Harness home (`$DSH_HOME`, else `~/.dsh`).
@@ -347,11 +397,35 @@ struct ProductTurnRunner {
     provider: String,
     model: String,
     system: String,
+    /// Model base URL, when a plugin such as billion-context rewrote it.
+    base_url: Option<String>,
     bridge: Option<Arc<dsh_plugin_bridge::PluginBridge>>,
     hub: std::sync::OnceLock<Arc<EventHub>>,
     cancellations: std::sync::Arc<
         std::sync::Mutex<std::collections::HashMap<String, tokio_util::sync::CancellationToken>>,
     >,
+    active: std::sync::Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
+}
+
+struct ActiveTurnGuard {
+    active: std::sync::Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
+    cancellations: std::sync::Arc<
+        std::sync::Mutex<std::collections::HashMap<String, tokio_util::sync::CancellationToken>>,
+    >,
+    session: String,
+}
+
+impl Drop for ActiveTurnGuard {
+    fn drop(&mut self) {
+        self.active
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&self.session);
+        self.cancellations
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(&self.session);
+    }
 }
 
 fn selected_model(handle: &dsh_session::SessionHandle) -> Option<(String, String)> {
@@ -375,6 +449,36 @@ impl ProductTurnRunner {
         cursor: u64,
         prompt: Option<(Vec<serde_json::Value>, serde_json::Value)>,
     ) {
+        let session_key = handle.header().id.to_string();
+        {
+            let mut active = self
+                .active
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if active.contains(&session_key) {
+                drop(active);
+                if let Some((input, source)) = prompt {
+                    let id = source
+                        .get("rpcId")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or("queued")
+                        .to_owned();
+                    let message = serde_json::json!({
+                        "role": "user",
+                        "id": id,
+                        "content": input,
+                        "source": source,
+                    });
+                    if let Ok(mut inbox) = dsh_host::Inbox::from_handle(handle)
+                        && let Err(error) = inbox.append(dsh_host::InboxTarget::NextTurn, message)
+                    {
+                        eprintln!("[host] inbox: {error}");
+                    }
+                }
+                return;
+            }
+            active.insert(session_key.clone());
+        }
         let home = self.home.clone();
         let reference = self.reference.clone();
         // The Session header owns the chosen workspace; the process cwd is only
@@ -400,6 +504,7 @@ impl ProductTurnRunner {
             ),
         };
         let bridge = self.bridge.clone();
+        let base_url = self.base_url.clone();
         let hub = self.hub.get().cloned();
         let session_id = handle.header().id.to_string();
         let cancel = tokio_util::sync::CancellationToken::new();
@@ -408,17 +513,29 @@ impl ProductTurnRunner {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert(session_id.clone(), cancel.clone());
         let cancellations = std::sync::Arc::clone(&self.cancellations);
+        let active = std::sync::Arc::clone(&self.active);
         tokio::spawn(async move {
+            let _guard = ActiveTurnGuard {
+                active,
+                cancellations: std::sync::Arc::clone(&cancellations),
+                session: session_id.clone(),
+            };
             // Resolve the key per turn: the Models page can store a credential
             // after the host started, and the oracle uses it without a restart.
-            let adapter: Arc<dyn dsh_llm::LlmAdapter> =
-                match runner_adapter(&home, &reference, &provider) {
-                    Ok(adapter) => adapter,
-                    Err(failure) => Arc::new(MissingCredentialAdapter {
-                        provider: provider.clone(),
-                        failure,
-                    }),
-                };
+            let adapter: Arc<dyn dsh_llm::LlmAdapter> = match runner_adapter(
+                &home,
+                &reference,
+                &provider,
+                base_url.as_deref(),
+                Some(&session_id),
+                &model,
+            ) {
+                Ok(adapter) => adapter,
+                Err(failure) => Arc::new(MissingCredentialAdapter {
+                    provider: provider.clone(),
+                    failure,
+                }),
+            };
             let permission = handle
                 .latest_event_data("permission/preset")
                 .and_then(|data| {
@@ -504,32 +621,47 @@ impl ProductTurnRunner {
                 Some((input, source)) => (input, source),
                 None => (Vec::new(), serde_json::Value::Null),
             };
-            let context = dsh_host::runner::TurnContext {
-                adapter,
-                provider,
-                model,
-                system: Some(surface.system.clone()),
-                registry: Arc::clone(&surface.registry),
-                pipeline: Arc::clone(&surface.pipeline),
-                working_dir: cwd.clone(),
-                handle,
-                cursor,
-                input,
-                source,
-                cancel,
-                hub,
-                manager: Some(Arc::clone(&surface.manager)),
-            };
-            if is_prompt {
-                dsh_host::run_turn(context).await;
-            } else {
-                dsh_host::run_continuation(context).await;
+            let handle_for_turns = handle.clone();
+            let mut first = true;
+            loop {
+                let context = dsh_host::runner::TurnContext {
+                    adapter: Arc::clone(&adapter),
+                    provider: provider.clone(),
+                    model: model.clone(),
+                    system: Some(surface.system.clone()),
+                    registry: Arc::clone(&surface.registry),
+                    pipeline: Arc::clone(&surface.pipeline),
+                    working_dir: cwd.clone(),
+                    handle: handle_for_turns.clone(),
+                    cursor: if first {
+                        cursor
+                    } else {
+                        dsh_host::cursor_of(&handle_for_turns)
+                    },
+                    input: if first { input.clone() } else { Vec::new() },
+                    source: if first {
+                        source.clone()
+                    } else {
+                        serde_json::Value::Null
+                    },
+                    cancel: cancel.clone(),
+                    hub: hub.clone(),
+                    manager: Some(Arc::clone(&surface.manager)),
+                };
+                if first && is_prompt {
+                    dsh_host::run_turn(context).await;
+                } else {
+                    dsh_host::run_continuation(context).await;
+                }
+                first = false;
+                let pending = dsh_host::Inbox::from_handle(handle_for_turns.clone())
+                    .map(|inbox| inbox.has_pending())
+                    .unwrap_or(false);
+                if !pending {
+                    break;
+                }
             }
             surface.dispose().await;
-            cancellations
-                .lock()
-                .unwrap_or_else(std::sync::PoisonError::into_inner)
-                .remove(&session_id);
         });
     }
 }
@@ -597,6 +729,26 @@ fn runner_route(described: &serde_json::Value) -> (String, String, String) {
     (provider, model, reference)
 }
 
+/// Headers billion-context needs to bind a model request to a DSH session.
+fn bili_plugin_headers(
+    plugin_base_url: Option<&str>,
+    conversation: Option<&str>,
+    model: &str,
+) -> std::collections::BTreeMap<String, String> {
+    let mut headers = std::collections::BTreeMap::new();
+    if let Some(conversation) = conversation
+        && plugin_base_url.is_some()
+    {
+        headers.insert("x-bili-plugin".to_owned(), "dsh".to_owned());
+        headers.insert(
+            "x-bili-plugin-conversation".to_owned(),
+            conversation.to_owned(),
+        );
+        headers.insert("x-bili-plugin-model".to_owned(), model.to_owned());
+    }
+    headers
+}
+
 /// Build the request-time adapter for one turn from the current credential
 /// store, falling back to the launch environment. Omission is the oracle's
 /// request-time `MISSING_CREDENTIAL` refusal, not a host-startup refusal.
@@ -609,15 +761,21 @@ fn runner_adapter(
     home: &std::path::Path,
     reference: &str,
     provider: &str,
+    plugin_base_url: Option<&str>,
+    conversation: Option<&str>,
+    model: &str,
 ) -> Result<Arc<dyn dsh_llm::LlmAdapter>, dsh_types::LlmFailure> {
     let stored_key = dsh_host::resolve_credential(home, reference);
     let env_key = std::env::var("DEEPSEEK_API_KEY").ok();
     let account_token = dsh_host::resolve_account_token(home);
     let account_route = provider == "deepseek-account";
     let base_url = || {
-        std::env::var("DEEPSEEK_BASE_URL")
-            .unwrap_or_else(|_| dsh_llm_deepseek::DEFAULT_BASE_URL.to_owned())
+        plugin_base_url
+            .map(ToOwned::to_owned)
+            .or_else(|| std::env::var("DEEPSEEK_BASE_URL").ok())
+            .unwrap_or_else(|| dsh_llm_deepseek::DEFAULT_BASE_URL.to_owned())
     };
+    let plugin_headers = || bili_plugin_headers(plugin_base_url, conversation, model);
     if let Some(token) = account_token
         && (account_route || (stored_key.is_none() && env_key.is_none()))
     {
@@ -631,36 +789,45 @@ fn runner_adapter(
             user_id: None,
             extensions: dsh_llm_deepseek::DshExtensions::default(),
         };
-        let mut headers = std::collections::BTreeMap::new();
+        let mut headers = plugin_headers();
         headers.insert(dsh_account::ACCOUNT_TOKEN_HEADER.to_owned(), token);
         return Ok(Arc::new(
             dsh_llm_deepseek::DeepSeekAdapter::with_auth_headers(config, provider, headers),
         ));
     }
-    let config = match stored_key.or(env_key) {
-        Some(api_key) => dsh_llm_deepseek::DeepSeekConfig {
-            base_url: base_url(),
-            api_key,
-            max_tokens: 256_000,
-            thinking: true,
-            effort: None,
-            product: "deepseek-harness-rust/0.1.0".to_owned(),
-            user_id: None,
-            extensions: dsh_llm_deepseek::DshExtensions::default(),
-        },
-        None => {
-            let failure = dsh_web::missing_credential(reference);
-            return Err(dsh_types::LlmFailure {
-                message: failure.message,
-                code: failure.code,
-                status: None,
-                provider_retry_after_ms: None,
-                request_id: None,
-                offload_images: None,
-            });
-        }
+    let Some(api_key) = stored_key.or(env_key) else {
+        let failure = dsh_web::missing_credential(reference);
+        return Err(dsh_types::LlmFailure {
+            message: failure.message,
+            code: failure.code,
+            status: None,
+            provider_retry_after_ms: None,
+            request_id: None,
+            offload_images: None,
+        });
     };
-    Ok(Arc::new(dsh_llm_deepseek::DeepSeekAdapter::new(config)))
+    let config = dsh_llm_deepseek::DeepSeekConfig {
+        base_url: base_url(),
+        api_key,
+        max_tokens: 256_000,
+        thinking: true,
+        effort: None,
+        product: "deepseek-harness-rust/0.1.0".to_owned(),
+        user_id: None,
+        extensions: dsh_llm_deepseek::DshExtensions::default(),
+    };
+    let mut headers = plugin_headers();
+    if headers.is_empty() {
+        return Ok(Arc::new(dsh_llm_deepseek::DeepSeekAdapter::new(config)));
+    }
+    headers.insert(
+        "authorization".to_owned(),
+        format!("Bearer {}", config.api_key),
+    );
+    headers.insert("x-api-key".to_owned(), config.api_key.clone());
+    Ok(Arc::new(
+        dsh_llm_deepseek::DeepSeekAdapter::with_auth_headers(config, provider, headers),
+    ))
 }
 
 /// Build the desktop runner from the profile route and credential store. It is
@@ -670,6 +837,7 @@ fn product_runner(
     home: &std::path::Path,
     settings: &dsh_web::SettingsView,
     bridge: Option<&Arc<dsh_plugin_bridge::PluginBridge>>,
+    base_url: Option<String>,
 ) -> Arc<ProductTurnRunner> {
     let (provider, model, reference) = runner_route(&settings.describe());
     let cwd = std::env::current_dir().unwrap_or_default();
@@ -683,9 +851,11 @@ fn product_runner(
         provider,
         model,
         system,
+        base_url,
         bridge: bridge.cloned(),
         hub: std::sync::OnceLock::new(),
         cancellations: std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+        active: std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashSet::new())),
     })
 }
 
@@ -805,6 +975,9 @@ impl BackendHost for WebHost {
                     None
                 }
             };
+            if let Some(bridge) = &bridge {
+                config = config.with_index_injections(web_index_injections(bridge));
+            }
             let settings = match &bridge {
                 Some(bridge) => {
                     let descriptors = bridge
@@ -815,8 +988,25 @@ impl BackendHost for WebHost {
                 }
                 None => dsh_host::settings_at(home)?,
             };
-            let runner = product_runner(home, &settings, bridge.as_ref());
-            match dsh_host::LiveSessions::new(Some(runner), None) {
+            let base_url = bridge.as_ref().and_then(|bridge| {
+                billion_context_base(bridge.index_injections())
+                    .filter(|_| std::env::var_os("DEEPSEEK_BASE_URL").is_none())
+            });
+            let runner: Arc<dyn dsh_host::TurnRunner> =
+                product_runner(home, &settings, bridge.as_ref(), base_url);
+            let sessions = match dsh_host::LiveSessions::persistent(
+                Some(Arc::clone(&runner)),
+                None,
+                home.join("sessions"),
+            ) {
+                Ok(sessions) => Ok(sessions),
+                Err(error) => {
+                    // A malformed log must not disable chatting entirely.
+                    eprintln!("[host] persisted sessions: {error}");
+                    dsh_host::LiveSessions::new(Some(runner), None)
+                }
+            };
+            match sessions {
                 Ok(sessions) => live_sessions = Some(Arc::new(sessions)),
                 Err(error) => eprintln!("[host] sessions: {error}"),
             }
@@ -847,6 +1037,68 @@ impl BackendHost for WebHost {
                     dsh_host::LiveFileUploads::new(Arc::clone(&attachments)),
                 )))
                 .with_uploads(Arc::new(dsh_host::LiveUploadRoute::new(attachments)));
+            if let Some(bridge) = &bridge {
+                let mut version = bridge
+                    .profile()
+                    .installed
+                    .iter()
+                    .find(|package| package.name == "@deepseek-ai/dsh-web-app")
+                    .and_then(|package| package.version.clone());
+                if let Ok(release) = bridge.client_release().await {
+                    if let Some(value) = release.get("version").and_then(serde_json::Value::as_str)
+                    {
+                        version = Some(value.to_owned());
+                    }
+                    if let Some(commit) = release.get("commit").and_then(serde_json::Value::as_str)
+                    {
+                        config = config.with_release_commit(commit);
+                    }
+                }
+                if let Some(version) = version {
+                    config = config.with_release(version);
+                }
+            }
+            if let Some(bridge) = &bridge {
+                let fallback: Arc<dyn dsh_web::RemoteFallback> = match live_sessions.as_ref() {
+                    Some(sessions) => Arc::new(dsh_host::CompositeRemoteFallback::new(
+                        dsh_host::ForgePanelRemotes::new(Arc::clone(sessions)),
+                        dsh_host::BridgeRemotes::new(Arc::clone(bridge)),
+                    )),
+                    None => Arc::new(dsh_host::BridgeRemotes::new(Arc::clone(bridge))),
+                };
+                config = config
+                    .with_remote_fallback(fallback)
+                    .with_client_assets(Arc::new(dsh_host::BridgeClientAssets::new(Arc::clone(
+                        bridge,
+                    ))))
+                    .with_index_injection_source(Arc::new(dsh_host::BridgeIndexInjections::new(
+                        Arc::clone(bridge),
+                    )))
+                    .with_boot_revision_source(Arc::new(dsh_host::BridgeBootRevision::new(
+                        Arc::clone(bridge),
+                    )));
+            }
+            match (live_sessions.as_ref(), &bridge) {
+                (Some(sessions), Some(bridge)) => {
+                    config = config.with_remote_streams(Arc::new(
+                        dsh_host::CompositeRemoteStreams::new(
+                            dsh_host::ForgePanelStreams::new(Arc::clone(sessions)),
+                            dsh_host::BridgeRemoteStreams::new(Arc::clone(bridge)),
+                        ),
+                    ));
+                }
+                (Some(sessions), None) => {
+                    config = config.with_remote_streams(Arc::new(
+                        dsh_host::ForgePanelStreams::new(Arc::clone(sessions)),
+                    ));
+                }
+                (None, Some(bridge)) => {
+                    config = config.with_remote_streams(Arc::new(
+                        dsh_host::BridgeRemoteStreams::new(Arc::clone(bridge)),
+                    ));
+                }
+                (None, None) => {}
+            }
             let account = match dsh_host::compose_account(home) {
                 Ok(account) => account,
                 Err(error) => {
@@ -1155,6 +1407,42 @@ mod tests {
         assert_eq!(reference, "MY_DEEPSEEK_KEY");
     }
 
+    #[test]
+    fn wraps_the_billion_context_proxy_base() {
+        let rows = vec![dsh_plugin_bridge::IndexInjectionRow::Global {
+            name: "__BILI__".to_owned(),
+            value: serde_json::json!({"origin": "http://127.0.0.1:18788"}),
+        }];
+        assert_eq!(
+            billion_context_base(&rows).as_deref(),
+            Some("http://127.0.0.1:18788/bili/https://api.deepseek.com/anthropic")
+        );
+    }
+
+    #[test]
+    fn tags_model_requests_for_the_bili_proxy() {
+        let headers = bili_plugin_headers(
+            Some("http://127.0.0.1:18788/bili/https://api.deepseek.com/anthropic"),
+            Some("session-1"),
+            "deepseek-chat",
+        );
+        assert_eq!(
+            headers.get("x-bili-plugin").map(String::as_str),
+            Some("dsh")
+        );
+        assert_eq!(
+            headers
+                .get("x-bili-plugin-conversation")
+                .map(String::as_str),
+            Some("session-1")
+        );
+        assert_eq!(
+            headers.get("x-bili-plugin-model").map(String::as_str),
+            Some("deepseek-chat")
+        );
+        assert!(bili_plugin_headers(None, Some("session-1"), "deepseek-chat").is_empty());
+    }
+
     fn static_dir() -> tempfile::TempDir {
         let directory = tempfile::tempdir().expect("temp dir");
         std::fs::write(directory.path().join("index.html"), "<!doctype html>").expect("index");
@@ -1296,7 +1584,14 @@ mod tests {
     #[test]
     fn a_missing_key_is_a_request_time_failure() {
         let home = tempfile::tempdir().expect("home");
-        let failure = match runner_adapter(home.path(), "DSH_TEST_MISSING_KEY_XYZ", "deepseek") {
+        let failure = match runner_adapter(
+            home.path(),
+            "DSH_TEST_MISSING_KEY_XYZ",
+            "deepseek",
+            None,
+            None,
+            "deepseek-chat",
+        ) {
             Ok(_) => panic!("a missing credential must not build an adapter"),
             Err(failure) => failure,
         };
@@ -1377,6 +1672,33 @@ mod tests {
         assert!(error.contains("missing packages"), "{error}");
         assert!(home.path().join("profiles/web/package.json").is_file());
     }
+    #[test]
+    fn prepends_the_profile_bin_for_plugin_installs() {
+        let profile = tempfile::tempdir().expect("profile");
+        let bin = profile.path().join("node_modules/.bin");
+        std::fs::create_dir_all(&bin).expect("bin");
+        for name in ["dsh", "dsh.cmd", "dsh.ps1", "dsh.exe"] {
+            std::fs::write(bin.join(name), "test").expect("cli");
+        }
+        let mut config = dsh_plugin_bridge::SidecarConfig::new("index.js");
+        prepend_profile_bin(&mut config, profile.path());
+        let (_, path) = config
+            .env
+            .iter()
+            .find(|(key, _)| key == "PATH")
+            .expect("PATH override");
+        let first = std::env::split_paths(std::ffi::OsStr::new(path)).next();
+        assert_eq!(first.as_deref(), Some(bin.as_path()));
+    }
+
+    #[test]
+    fn leaves_a_profile_without_the_cli_alone() {
+        let profile = tempfile::tempdir().expect("profile");
+        let mut config = dsh_plugin_bridge::SidecarConfig::new("index.js");
+        prepend_profile_bin(&mut config, profile.path());
+        assert!(config.env.is_empty());
+    }
+
     #[test]
     fn only_a_missing_package_bootstrap_is_degraded() {
         assert!(!bootstrap_is_fatal(

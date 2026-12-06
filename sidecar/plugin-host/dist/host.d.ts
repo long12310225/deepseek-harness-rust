@@ -1,5 +1,5 @@
 import { type WatchInputs, type WatchSettings } from "./hot-reload.js";
-import { type ClientModuleRow, type CommandDescriptor, type InitializeResult, type PluginRow, type ProfileInfo, type SettingsNamespace, type ToolDescriptor } from "./protocol.js";
+import { type ClientModuleRow, type CommandDescriptor, type IndexInjection, type InitializeResult, type PluginRow, type ProfileInfo, type SettingsNamespace, type ToolDescriptor } from "./protocol.js";
 import { type ProfileRequest } from "./profile.js";
 /** Protocol metadata reported by `initialize`. */
 export declare const SERVER_NAME = "@dsh-rust/plugin-host";
@@ -17,7 +17,7 @@ declare module "@deepseek-ai/cordis" {
 /** What the host needs from its transport. */
 export interface HostTransport {
     /** Send one sidecar notification to the Rust host. */
-    notify(method: "event" | "tool/registered" | "tool/disposed" | "command/registered" | "command/disposed" | "settings/changed" | "plugin/failed" | "plugins/changed", params: unknown): void;
+    notify(method: "event" | "tool/registered" | "tool/disposed" | "command/registered" | "command/disposed" | "settings/changed" | "plugin/failed" | "plugins/changed" | "remote/stream", params: unknown): void;
     /** Send one request to the Rust host and await its answer. */
     request(method: "service/invoke", params: unknown): Promise<unknown>;
 }
@@ -65,6 +65,7 @@ export declare class PluginHost {
     private disposed;
     private disposedEntries;
     private readonly subscriptions;
+    private readonly remoteStreams;
     private readonly revisions;
     private readonly diagnostics;
     private readonly reportedFailures;
@@ -109,6 +110,46 @@ export declare class PluginHost {
     updateSettings(ns: string, patch: Record<string, unknown>, replace?: boolean): Promise<void>;
     /** Settings namespaces contributed by active entries' Config schemas. */
     settings(): SettingsNamespace[];
+    /**
+     * Structured index rows the active plugins contribute.
+     *
+     * The Rust host owns the browser-facing index, so the sidecar collects the
+     * same `webserver/index-inject` table the oracle's web server would render.
+     */
+    indexInjections(): IndexInjection[];
+    /**
+     * Dispatch one unary Remote method through the sidecar's Typert gateway.
+     *
+     * The Rust host owns the browser transport; this bridge lets a plugin's Host
+     * half serve namespaces the Rust gateway does not implement itself.
+     */
+    invokeRemote(params: unknown): Promise<unknown>;
+    /**
+     * Open one streaming Remote method and forward its values as notifications.
+     *
+     * The Rust stream mux supplies the stream id; each value is relayed as a
+     * `remote/stream` frame until the iterable ends, fails, or is cancelled.
+     */
+    openRemoteStream(params: unknown): {
+        ok: true;
+    };
+    /** Stop one stream opened with {@link openRemoteStream}. */
+    cancelRemoteStream(params: unknown): {
+        ok: true;
+    };
+    private ownerPeer;
+    private pumpRemoteStream;
+    /** The official client build release published by the client-modules service. */
+    clientRelease(): unknown;
+    /** The official client-modules boot graph (entries, batches, release). */
+    clientGraph(): unknown;
+    /**
+     * Answer one `/plugins` request through the official client-modules service.
+     *
+     * This is the route that carries combo batches, package-local chunks, and the
+     * shared rolldown runtime chunk that the raw package files do not contain.
+     */
+    clientAsset(params: unknown): Promise<unknown>;
     /** Client-module rows contributed by packages the active tree imports. */
     clientModules(): ClientModuleRow[];
     private packageInfo;

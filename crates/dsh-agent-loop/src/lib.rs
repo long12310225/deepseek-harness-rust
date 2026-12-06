@@ -3,9 +3,11 @@
 #![forbid(unsafe_code)]
 
 mod child;
+mod inbox;
 mod pre_step;
 
 pub use child::{LoopDependencies, ToolRegistrySlot};
+pub use inbox::{Inbox, InboxState, InboxTarget};
 pub use pre_step::{PreStepContext, PreStepHook};
 
 use dsh_agent::Agent;
@@ -37,9 +39,21 @@ pub enum LoopError {
     /// The loop exceeded its step budget.
     #[error("turn exceeded {0} steps")]
     StepLimit(u32),
+    /// The durable inbox rejected a splice.
+    #[error("inbox: {0}")]
+    Inbox(String),
     /// Owned dependencies were built over a registry slot nobody published.
     #[error("tool registry is not published")]
     ToolsUnavailable,
+}
+
+/// One named contribution to the dynamic runtime-context snapshot.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RuntimeSection {
+    /// Stable section name.
+    pub name: String,
+    /// Model-facing section text.
+    pub text: String,
 }
 
 /// Loop configuration.
@@ -55,6 +69,8 @@ pub struct LoopConfig {
     pub max_steps: u32,
     /// Working directory for tool calls.
     pub working_dir: std::path::PathBuf,
+    /// Named runtime-context sections for the snapshot projection.
+    pub runtime_context: Vec<RuntimeSection>,
     /// Service run at every step boundary before the next model request.
     ///
     /// `None` (the default) leaves the loop exactly as it was.
@@ -70,6 +86,7 @@ impl std::fmt::Debug for LoopConfig {
             .field("system", &self.system)
             .field("max_steps", &self.max_steps)
             .field("working_dir", &self.working_dir)
+            .field("runtime_context", &self.runtime_context.len())
             .field("pre_step", &self.pre_step.is_some())
             .finish()
     }
@@ -85,6 +102,7 @@ impl LoopConfig {
             system: None,
             max_steps: 256,
             working_dir: std::env::current_dir().unwrap_or_else(|_| ".".into()),
+            runtime_context: Vec::new(),
             pre_step: None,
         }
     }
@@ -108,6 +126,7 @@ pub struct AgentLoop<'a> {
     pipeline: &'a ToolPipeline,
     config: LoopConfig,
     request_header_logged: AtomicBool,
+    request_surface_generation: std::sync::atomic::AtomicU64,
 }
 
 impl<'a> AgentLoop<'a> {
@@ -125,6 +144,7 @@ impl<'a> AgentLoop<'a> {
             pipeline,
             config,
             request_header_logged: AtomicBool::new(false),
+            request_surface_generation: std::sync::atomic::AtomicU64::new(u64::MAX),
         }
     }
 
@@ -157,19 +177,21 @@ impl<'a> AgentLoop<'a> {
         input: Option<(Vec<Value>, Value)>,
         signal: CancellationToken,
     ) -> Result<TurnOutcome, LoopError> {
-        let user_message_id = match input {
-            Some((input, source)) => {
+        let mut user_message_id = match input {
+            Some((content, source)) => {
                 let user_id = uuid::Uuid::new_v4().to_string();
-                let user_event =
-                    agent
-                        .session
-                        .append_user_message(user_id.clone(), input, source)?;
-                user_event
-                    .data
-                    .get("id")
-                    .and_then(Value::as_str)
-                    .unwrap_or(&user_id)
-                    .to_owned()
+                let message = json!({
+                    "role": "user",
+                    "id": user_id,
+                    "content": content,
+                    "source": source,
+                });
+                let mut inbox =
+                    Inbox::from_handle(agent.session.clone()).map_err(LoopError::Inbox)?;
+                inbox
+                    .append(InboxTarget::NextTurn, message)
+                    .map_err(LoopError::Inbox)?;
+                user_id
             }
             None => agent
                 .session
@@ -210,26 +232,91 @@ impl<'a> AgentLoop<'a> {
                     eprintln!("dsh: pre-step: {diagnostic}");
                 }
             }
+            let claimed = match Inbox::from_handle(agent.session.clone()) {
+                Ok(mut inbox) => {
+                    let target = if step == 1 {
+                        InboxTarget::NextTurn
+                    } else {
+                        InboxTarget::NextStep
+                    };
+                    match inbox.claim(target, turn) {
+                        Ok(claimed) => claimed,
+                        Err(diagnostic) => {
+                            eprintln!("dsh: inbox: {diagnostic}");
+                            Vec::new()
+                        }
+                    }
+                }
+                Err(diagnostic) => {
+                    eprintln!("dsh: inbox: {diagnostic}");
+                    Vec::new()
+                }
+            };
             agent.session.append(
                 "step/start",
                 json!({"turn": turn, "step": step}),
                 None,
                 Vec::new(),
             )?;
+            if let Some(system) = &self.config.system {
+                agent.session.append(
+                    "system/message",
+                    json!({
+                        "turn": turn,
+                        "step": step,
+                        "message": {
+                            "role": "system",
+                            "content": [{"type": "text", "text": system}],
+                            "source": {"kind": "system-prompt"},
+                            "id": uuid::Uuid::new_v4().to_string(),
+                        },
+                    }),
+                    Some(SurfaceOp::Append),
+                    Vec::new(),
+                )?;
+            }
+            for message in claimed {
+                if let Some(id) = message.get("id").and_then(Value::as_str) {
+                    user_message_id = id.to_owned();
+                }
+                agent.session.append(
+                    "user/message",
+                    message,
+                    Some(SurfaceOp::Append),
+                    Vec::new(),
+                )?;
+            }
+            if step == 1 {
+                append_runtime_context(agent, &self.config.runtime_context, turn, step)?;
+            }
 
-            let messages: Vec<RequestMessage> = agent
-                .session
-                .derive_messages()
-                .into_iter()
-                .map(RequestMessage::Durable)
-                .collect();
+            let mut derived = agent.session.derive_messages();
+            let latest_system = derived
+                .iter()
+                .rposition(|message| matches!(message, dsh_types::Message::System(_)))
+                .map(|index| derived.remove(index));
+            if let Some(system) = latest_system {
+                derived.insert(0, system);
+            }
+            let messages: Vec<RequestMessage> =
+                derived.into_iter().map(RequestMessage::Durable).collect();
             let mut options = GenerateOptions::new(
                 self.config.provider.clone(),
                 self.config.model.clone(),
                 messages,
             );
             options.tools = self.tools.schemas();
-            options.system = self.config.system.clone();
+            options.system = if self.config.system.is_some()
+                && !agent
+                    .session
+                    .derive_messages()
+                    .iter()
+                    .any(|message| matches!(message, dsh_types::Message::System(_)))
+            {
+                self.config.system.clone()
+            } else {
+                None
+            };
             options.signal = Some(signal.clone());
             options.session_id = Some(agent.session_id().clone());
 
@@ -238,6 +325,12 @@ impl<'a> AgentLoop<'a> {
                 .session
                 .latest_event_data("request/header")
                 .and_then(|data| data.get("header").cloned());
+            let generation = agent.session.surface_generation();
+            let previous_generation = self.request_surface_generation.load(Ordering::Acquire);
+            let surface_changed =
+                previous_generation != u64::MAX && previous_generation != generation;
+            self.request_surface_generation
+                .store(generation, Ordering::Release);
             let reason = if !self.request_header_logged.swap(true, Ordering::AcqRel) {
                 if baseline.is_none() {
                     Some("initial")
@@ -246,19 +339,77 @@ impl<'a> AgentLoop<'a> {
                 }
             } else if baseline.as_ref() != Some(&header) {
                 Some("change")
-            } else if step == 1 {
+            } else if step == 1 || surface_changed {
                 Some("series")
             } else {
                 None
             };
+            let mut header_seq = None;
             if let Some(reason) = reason {
-                let mut data = json!({"header": header, "reason": reason});
-                if step == 1 && reason != "series" {
+                let mut data = json!({"header": header.clone(), "reason": reason});
+                if reason != "series" && (step == 1 || surface_changed) {
                     data["startsSeries"] = json!(true);
                 }
-                agent
+                let event = agent
                     .session
                     .append("request/header", data, None, Vec::new())?;
+                header_seq = Some(event.seq.get());
+                agent.session.append(
+                    "request/context",
+                    json!({
+                        "provider": self.config.provider,
+                        "model": self.config.model,
+                        "systemPromptUpdate": if self.config.system.is_some() {
+                            "in-history"
+                        } else {
+                            "none"
+                        },
+                    }),
+                    None,
+                    Vec::new(),
+                )?;
+            }
+            if let (Some(baseline), Some(header_seq)) = (&baseline, header_seq) {
+                let previous = tool_names(baseline);
+                let current = tool_names(&header);
+                let additions = current
+                    .iter()
+                    .filter(|name| !previous.contains(*name))
+                    .collect::<Vec<_>>();
+                let removals = previous
+                    .iter()
+                    .filter(|name| !current.contains(*name))
+                    .collect::<Vec<_>>();
+                if !additions.is_empty() || !removals.is_empty() {
+                    let mut content = additions
+                        .iter()
+                        .map(|name| json!({"type": "tool-addition", "toolName": name}))
+                        .collect::<Vec<_>>();
+                    content.extend(
+                        removals
+                            .iter()
+                            .map(|name| json!({"type": "tool-removal", "toolName": name})),
+                    );
+                    let mut data = json!({
+                        "turn": turn,
+                        "step": step,
+                        "message": {
+                            "role": "developer",
+                            "id": uuid::Uuid::new_v4().to_string(),
+                            "content": content,
+                            "source": {"kind": "tool-registry"},
+                        },
+                    });
+                    if !additions.is_empty() {
+                        data["headerSeq"] = json!(header_seq);
+                    }
+                    agent.session.append(
+                        "developer/message",
+                        data,
+                        Some(SurfaceOp::Append),
+                        Vec::new(),
+                    )?;
+                }
             }
 
             let mut stream = match self.adapter.stream(options).await {
@@ -479,6 +630,86 @@ fn tool_calls(content: &[Value]) -> Vec<(String, String, String)> {
 }
 
 /// Canonical request envelope the session logs and pressure pricing folds.
+fn append_runtime_context(
+    agent: &mut Agent,
+    sections: &[RuntimeSection],
+    turn: u64,
+    step: u32,
+) -> Result<(), LoopError> {
+    let current = Value::Array(
+        sections
+            .iter()
+            .map(|section| json!({"name": section.name, "text": section.text}))
+            .collect(),
+    );
+    let previous = agent.session.derive_messages().iter().find_map(|message| {
+        let dsh_types::Message::User(user) = message else {
+            return None;
+        };
+        if user.base.source.get("kind").and_then(Value::as_str) != Some("runtime-context")
+            || user.base.source.get("form").and_then(Value::as_str) != Some("snapshot")
+        {
+            return None;
+        }
+        Some(
+            user.base
+                .source
+                .get("sections")
+                .cloned()
+                .unwrap_or_else(|| json!([])),
+        )
+    });
+    if previous.as_ref() == Some(&current) || (previous.is_none() && sections.is_empty()) {
+        return Ok(());
+    }
+    let intro = if previous.is_some() {
+        "Current runtime context. This snapshot supersedes earlier runtime-context snapshots."
+    } else {
+        "The following information describes your current session:"
+    };
+    let body = sections
+        .iter()
+        .map(|section| section.text.as_str())
+        .collect::<Vec<_>>()
+        .join("\n\n");
+    let text = if sections.is_empty() {
+        "<system-reminder>\nCurrent runtime context: none. Earlier runtime-context snapshots no longer apply.\n</system-reminder>".to_owned()
+    } else {
+        format!("{intro}\n\n{body}")
+    };
+    agent.session.append(
+        "user/message",
+        json!({
+            "content": [{"type": "text", "text": text}],
+            "source": {
+                "kind": "runtime-context",
+                "form": "snapshot",
+                "sections": current,
+            },
+            "role": "user",
+            "id": uuid::Uuid::new_v4().to_string(),
+            "turn": turn,
+            "step": step,
+        }),
+        Some(SurfaceOp::Append),
+        Vec::new(),
+    )?;
+    Ok(())
+}
+
+fn tool_names(header: &Value) -> Vec<String> {
+    header
+        .get("tools")
+        .and_then(Value::as_array)
+        .map(|tools| {
+            tools
+                .iter()
+                .filter_map(|tool| tool.get("name").and_then(Value::as_str).map(str::to_owned))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 fn request_header(options: &GenerateOptions) -> Value {
     let mut config = json!({
         "provider": options.provider,
@@ -655,16 +886,165 @@ mod tests {
         assert_eq!(
             types,
             vec![
-                "user/message",
+                "agent/inbox/spliced",
                 "turn/start",
+                "agent/inbox/spliced",
                 "step/start",
+                "user/message",
                 "request/header",
+                "request/context",
                 "assistant/message",
                 "step/end",
                 "turn/end",
             ]
         );
         assert_eq!(agent.session.derive_messages().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn logs_the_oracle_prompt_sequence() {
+        let adapter = ReplayAdapter::new("replay", text_script());
+        let registry = ToolRegistry::new();
+        let pipeline = ToolPipeline::default();
+        let mut config = LoopConfig::new("replay", "model");
+        config.system = Some("SYS".to_owned());
+        let agent_loop = AgentLoop::new(&adapter, &registry, &pipeline, config);
+        let mut agent = Agent::new(
+            AgentId::new("a1"),
+            SessionStore::new(SessionHeader::new(SessionId::new("s1"), 1)),
+        );
+        agent_loop
+            .run_turn(
+                &mut agent,
+                vec![json!({"type": "text", "text": "hi"})],
+                json!({"kind": "user"}),
+                CancellationToken::new(),
+            )
+            .await
+            .expect("turn");
+        let artifact = agent.session.snapshot();
+        let types: Vec<&str> = artifact
+            .events
+            .iter()
+            .map(|event| event.event_type.as_str())
+            .collect();
+        assert_eq!(
+            types,
+            vec![
+                "agent/inbox/spliced",
+                "turn/start",
+                "agent/inbox/spliced",
+                "step/start",
+                "system/message",
+                "user/message",
+                "request/header",
+                "request/context",
+                "assistant/message",
+                "step/end",
+                "turn/end",
+            ]
+        );
+        let system = artifact
+            .events
+            .iter()
+            .find(|event| event.event_type == "system/message")
+            .expect("system message");
+        assert_eq!(system.data["message"]["content"][0]["text"], json!("SYS"));
+        assert!(
+            agent
+                .session
+                .derive_messages()
+                .iter()
+                .any(|message| { matches!(message, dsh_types::Message::System(_)) })
+        );
+    }
+
+    #[tokio::test]
+    async fn projects_runtime_context_only_when_it_changes() {
+        let registry = ToolRegistry::new();
+        let pipeline = ToolPipeline::default();
+        let mut agent = Agent::new(
+            AgentId::new("a1"),
+            SessionStore::new(SessionHeader::new(SessionId::new("s1"), 1)),
+        );
+        let sections = vec![RuntimeSection {
+            name: "sandbox:policy".to_owned(),
+            text: "Current DSH file policy: danger-full-access.".to_owned(),
+        }];
+        for (input, expected) in [("hi", 1_usize), ("again", 1_usize)] {
+            let adapter = ReplayAdapter::new("replay", text_script());
+            let mut config = LoopConfig::new("replay", "model");
+            config.runtime_context = sections.clone();
+            let agent_loop = AgentLoop::new(&adapter, &registry, &pipeline, config);
+            agent_loop
+                .run_turn(
+                    &mut agent,
+                    vec![json!({"type": "text", "text": input})],
+                    json!({"kind": "user"}),
+                    CancellationToken::new(),
+                )
+                .await
+                .expect("turn");
+            let count = agent
+                .session
+                .snapshot()
+                .events
+                .iter()
+                .filter(|event| {
+                    event.event_type == "user/message"
+                        && event.data["source"]["kind"] == json!("runtime-context")
+                })
+                .count();
+            assert_eq!(count, expected);
+        }
+        let snapshot = agent
+            .session
+            .snapshot()
+            .events
+            .into_iter()
+            .find(|event| {
+                event.event_type == "user/message"
+                    && event.data["source"]["kind"] == json!("runtime-context")
+            })
+            .expect("runtime context");
+        assert_eq!(
+            snapshot.data["source"]["sections"][0]["name"],
+            json!("sandbox:policy")
+        );
+        assert!(
+            snapshot.data["content"][0]["text"]
+                .as_str()
+                .expect("text")
+                .contains("danger-full-access")
+        );
+
+        let adapter = ReplayAdapter::new("replay", text_script());
+        let mut config = LoopConfig::new("replay", "model");
+        config.runtime_context = vec![RuntimeSection {
+            name: "sandbox:policy".to_owned(),
+            text: "changed policy".to_owned(),
+        }];
+        let agent_loop = AgentLoop::new(&adapter, &registry, &pipeline, config);
+        agent_loop
+            .run_turn(
+                &mut agent,
+                vec![json!({"type": "text", "text": "more"})],
+                json!({"kind": "user"}),
+                CancellationToken::new(),
+            )
+            .await
+            .expect("turn");
+        assert_eq!(
+            agent
+                .session
+                .snapshot()
+                .events
+                .iter()
+                .filter(|event| event.event_type == "user/message"
+                    && event.data["source"]["kind"] == json!("runtime-context"))
+                .count(),
+            2
+        );
     }
 
     #[tokio::test]
@@ -757,6 +1137,189 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn records_tool_changes_as_developer_messages() {
+        let pipeline = ToolPipeline::default();
+        let empty = ToolRegistry::new();
+        let first_adapter = ReplayAdapter::new("replay", text_script());
+        let first = AgentLoop::new(
+            &first_adapter,
+            &empty,
+            &pipeline,
+            LoopConfig::new("replay", "model"),
+        );
+        let mut agent = Agent::new(
+            AgentId::new("a1"),
+            SessionStore::new(SessionHeader::new(SessionId::new("s1"), 1)),
+        );
+        first
+            .run_turn(
+                &mut agent,
+                vec![json!({"type": "text", "text": "hi"})],
+                json!({"kind": "user"}),
+                CancellationToken::new(),
+            )
+            .await
+            .expect("first turn");
+
+        let full = ToolRegistry::new();
+        full.register(Arc::new(Echo)).expect("register");
+        let second_adapter = ReplayAdapter::new("replay", text_script());
+        let second = AgentLoop::new(
+            &second_adapter,
+            &full,
+            &pipeline,
+            LoopConfig::new("replay", "model"),
+        );
+        second
+            .run_turn(
+                &mut agent,
+                vec![json!({"type": "text", "text": "again"})],
+                json!({"kind": "user"}),
+                CancellationToken::new(),
+            )
+            .await
+            .expect("second turn");
+
+        let artifact = agent.session.snapshot();
+        let developer = artifact
+            .events
+            .iter()
+            .find(|event| event.event_type == "developer/message")
+            .expect("tool change message");
+        assert_eq!(
+            developer.data["message"]["source"]["kind"],
+            json!("tool-registry")
+        );
+        assert_eq!(
+            developer.data["message"]["content"][0]["type"],
+            json!("tool-addition")
+        );
+        assert_eq!(
+            developer.data["message"]["content"][0]["toolName"],
+            json!("echo")
+        );
+        assert_eq!(developer.data["turn"], json!(2));
+        assert!(developer.data["headerSeq"].as_u64().is_some());
+        assert!(
+            agent
+                .session
+                .derive_messages()
+                .iter()
+                .any(|message| matches!(message, dsh_types::Message::Developer(_)))
+        );
+    }
+
+    struct ReplaceSurfaceOnSecondStep;
+
+    #[async_trait::async_trait]
+    impl PreStepHook for ReplaceSurfaceOnSecondStep {
+        async fn pre_step(&self, context: PreStepContext<'_>) -> Result<(), String> {
+            if context.step == 2 {
+                context
+                    .session
+                    .append(
+                        "user/message",
+                        json!({
+                            "role": "user",
+                            "id": "m-replaced",
+                            "content": [{"type": "text", "text": "after replace"}],
+                            "source": {"kind": "user"},
+                        }),
+                        Some(SurfaceOp::Replace {
+                            start: dsh_types::SessionSeq::new(0),
+                            end: dsh_types::SessionSeq::new(0),
+                        }),
+                        Vec::new(),
+                    )
+                    .map_err(|error| error.to_string())?;
+            }
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn a_surface_replacement_starts_a_series_mid_turn() {
+        let adapter = ReplayAdapter::sequence("replay", vec![text_script(), tool_script()]);
+        let registry = ToolRegistry::new();
+        registry.register(Arc::new(Echo)).expect("register");
+        let pipeline = ToolPipeline::default();
+        let mut config = LoopConfig::new("replay", "model");
+        config.pre_step = Some(Arc::new(ReplaceSurfaceOnSecondStep));
+        let agent_loop = AgentLoop::new(&adapter, &registry, &pipeline, config);
+        let mut agent = Agent::new(
+            AgentId::new("a1"),
+            SessionStore::new(SessionHeader::new(SessionId::new("s1"), 1)),
+        );
+        agent_loop
+            .run_turn(
+                &mut agent,
+                vec![json!({"type": "text", "text": "hi"})],
+                json!({"kind": "user"}),
+                CancellationToken::new(),
+            )
+            .await
+            .expect("turn");
+        let artifact = agent.session.snapshot();
+        let headers = artifact
+            .events
+            .iter()
+            .filter(|event| event.event_type == "request/header")
+            .collect::<Vec<_>>();
+        assert_eq!(headers.len(), 2);
+        assert_eq!(headers[0].data["reason"], "initial");
+        assert_eq!(headers[0].data["startsSeries"], true);
+        assert_eq!(headers[1].data["reason"], "series");
+        assert!(headers[1].data.get("startsSeries").is_none());
+        assert_eq!(agent.session.surface_generation(), 1);
+    }
+
+    #[tokio::test]
+    async fn claims_next_step_input_at_the_step_boundary() {
+        let adapter = ReplayAdapter::new("replay", text_script());
+        let registry = ToolRegistry::new();
+        let pipeline = ToolPipeline::default();
+        let agent_loop = AgentLoop::new(
+            &adapter,
+            &registry,
+            &pipeline,
+            LoopConfig::new("replay", "model"),
+        );
+        let mut agent = Agent::new(
+            AgentId::new("a1"),
+            SessionStore::new(SessionHeader::new(SessionId::new("s1"), 1)),
+        );
+        let mut inbox = Inbox::from_handle(agent.session.clone()).expect("inbox");
+        inbox
+            .append(
+                InboxTarget::NextStep,
+                json!({
+                    "role": "user",
+                    "id": "queued",
+                    "content": [{"type": "text", "text": "steer"}],
+                    "source": {"kind": "user"},
+                }),
+            )
+            .expect("queue");
+        drop(inbox);
+        agent_loop
+            .run_turn(
+                &mut agent,
+                vec![json!({"type": "text", "text": "hi"})],
+                json!({"kind": "user"}),
+                CancellationToken::new(),
+            )
+            .await
+            .expect("turn");
+        let artifact = agent.session.snapshot();
+        assert!(artifact.events.iter().any(|event| {
+            event.event_type == "user/message"
+                && event.data.get("id").and_then(Value::as_str) == Some("queued")
+        }));
+        let restored = Inbox::from_artifact(&artifact).expect("inbox");
+        assert!(restored.state().next_step.is_empty());
+    }
+
+    #[tokio::test]
     async fn resumes_an_existing_request_header() {
         let adapter = ReplayAdapter::new("replay", text_script());
         let registry = ToolRegistry::new();
@@ -797,6 +1360,40 @@ mod tests {
             .find(|event| event.event_type == "request/header")
             .expect("header");
         assert_eq!(last.data["reason"], "resume");
+    }
+
+    #[tokio::test]
+    async fn logs_a_system_message_at_every_step() {
+        let adapter = ReplayAdapter::sequence("replay", vec![text_script(), tool_script()]);
+        let registry = ToolRegistry::new();
+        registry.register(Arc::new(Echo)).expect("register");
+        let pipeline = ToolPipeline::default();
+        let mut config = LoopConfig::new("replay", "model");
+        config.system = Some("SYS".to_owned());
+        let agent_loop = AgentLoop::new(&adapter, &registry, &pipeline, config);
+        let mut agent = Agent::new(
+            AgentId::new("a1"),
+            SessionStore::new(SessionHeader::new(SessionId::new("s1"), 1)),
+        );
+        agent_loop
+            .run_turn(
+                &mut agent,
+                vec![json!({"type": "text", "text": "hi"})],
+                json!({"kind": "user"}),
+                CancellationToken::new(),
+            )
+            .await
+            .expect("turn");
+        assert_eq!(
+            agent
+                .session
+                .snapshot()
+                .events
+                .iter()
+                .filter(|event| event.event_type == "system/message")
+                .count(),
+            2
+        );
     }
 
     #[tokio::test]
@@ -955,7 +1552,10 @@ mod tests {
             .iter()
             .map(|event| event.event_type.as_str())
             .collect();
-        assert_eq!(&types[2..4], &["compaction/prune", "step/start"]);
+        assert_eq!(
+            &types[2..5],
+            &["compaction/prune", "agent/inbox/spliced", "step/start"]
+        );
         assert_eq!(artifact.events[2].data["step"], json!(1));
     }
 }

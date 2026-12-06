@@ -355,6 +355,53 @@ pub struct PluginRow {
     pub missing: Vec<String>,
 }
 
+/// Placement region of one structured index row.
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum IndexInjectionPlacement {
+    /// Immediately after the opening `<head>` tag.
+    Head,
+    /// Immediately after the opening `<body>` tag.
+    Body,
+}
+
+/// One structured index row the sidecar's plugins contributed.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(tag = "kind", rename_all = "kebab-case")]
+pub enum IndexInjectionRow {
+    /// Assign a JSON value to a `globalThis` property.
+    Global {
+        /// Property name.
+        name: String,
+        /// JSON value assigned to it.
+        value: Value,
+    },
+    /// Inline classic script.
+    Script {
+        /// Placement region.
+        placement: IndexInjectionPlacement,
+        /// Script text.
+        text: String,
+    },
+    /// External classic script.
+    ScriptSrc {
+        /// Placement region.
+        placement: IndexInjectionPlacement,
+        /// Script URL.
+        src: String,
+    },
+    /// Advisory preload for an external classic script.
+    ScriptPreload {
+        /// Script URL.
+        src: String,
+    },
+    /// A `<style>` element in the head.
+    Style {
+        /// Stylesheet text.
+        text: String,
+    },
+}
+
 /// Result of `initialize`.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -376,6 +423,9 @@ pub struct InitializeResult {
     /// Client-module rows.
     #[serde(rename = "clientModules")]
     pub client_modules: Vec<ClientModuleRow>,
+    /// Structured index rows plugins contributed for the served page.
+    #[serde(default)]
+    pub index_injections: Vec<IndexInjectionRow>,
     /// Loader entries.
     pub plugins: Vec<PluginRow>,
     /// Loopback host for plugin HTTP routes.
@@ -824,9 +874,28 @@ pub struct RepairReport {
     pub bundles: Vec<String>,
 }
 
+/// One frame of a streaming Remote method running in the sidecar.
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct RemoteStreamFrame {
+    /// Rust-side stream identity.
+    pub stream_id: String,
+    /// One business value.
+    #[serde(default)]
+    pub value: Option<Value>,
+    /// Terminal success marker.
+    #[serde(default)]
+    pub done: bool,
+    /// Terminal failure payload.
+    #[serde(default)]
+    pub error: Option<Value>,
+}
+
 /// What a plugin surface change was about.
 #[derive(Debug, Clone, PartialEq)]
 pub enum PluginNotification {
+    /// A streaming Remote method produced a frame.
+    RemoteStream(RemoteStreamFrame),
     /// A plugin published an event.
     Event(EventFrame),
     /// A tool was registered.

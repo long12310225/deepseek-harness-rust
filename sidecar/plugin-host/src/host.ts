@@ -7,6 +7,7 @@
  * `config` validation, `inject` waiting, and disposal are the framework's, not
  * a reimplementation.
  */
+import { randomUUID } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
@@ -27,6 +28,7 @@ import {
   PROTOCOL_VERSION,
   type ClientModuleRow,
   type CommandDescriptor,
+  type IndexInjection,
   type InitializeResult,
   type PluginRow,
   type ProfileInfo,
@@ -72,7 +74,8 @@ export interface HostTransport {
       | "command/disposed"
       | "settings/changed"
       | "plugin/failed"
-      | "plugins/changed",
+      | "plugins/changed"
+      | "remote/stream",
     params: unknown,
   ): void;
   /** Send one request to the Rust host and await its answer. */
@@ -185,6 +188,7 @@ export class PluginHost {
   private disposed = false;
   private disposedEntries = 0;
   private readonly subscriptions = new Map<string, () => void>();
+  private readonly remoteStreams = new Map<string, AbortController>();
   private readonly revisions = new Map<string, number>();
   private readonly diagnostics: string[] = [];
   private readonly reportedFailures = new Set<string>();
@@ -255,6 +259,58 @@ export class PluginHost {
     ctx.provide("connection", {
       trustedHosts: ["127.0.0.1", "localhost"],
       admit: (_facts: unknown) => ({ peer: { kind: "browser", label: "dsh-rust" } }),
+      fetch: {
+        register: (route: {
+          path: string;
+          kind?: string;
+          methods?: string[];
+          requestBody?: string;
+          fetch: (request: Request) => Response | Promise<Response>;
+        }) => web.register({
+          kind: route.kind ?? "exact",
+          path: route.path,
+          handler: async (request, response) => {
+            if (
+              route.methods !== undefined
+              && !route.methods.includes(request.method ?? "GET")
+            ) {
+              response.writeHead(405, { "content-type": "application/json; charset=utf-8" });
+              response.end(JSON.stringify({ error: "method not allowed" }));
+              return;
+            }
+            const headers = new Headers();
+            for (const [name, value] of Object.entries(request.headers)) {
+              if (value !== undefined) {
+                headers.set(name, Array.isArray(value) ? value.join(",") : value);
+              }
+            }
+            let body: Buffer | undefined;
+            if (request.method !== "GET" && request.method !== "HEAD") {
+              const chunks: Buffer[] = [];
+              for await (const chunk of request) {
+                chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+              }
+              body = Buffer.concat(chunks);
+            }
+            const webRequest = new Request(
+              new URL(request.url ?? "/", `http://${request.headers.host ?? "127.0.0.1"}`),
+              {
+                method: request.method ?? "GET",
+                headers,
+                ...(body === undefined ? {} : { body }),
+              },
+            );
+            const webResponse = await route.fetch(webRequest);
+            const responseHeaders: Record<string, string> = {};
+            webResponse.headers.forEach((value, name) => {
+              responseHeaders[name] = value;
+            });
+            const responseBody = Buffer.from(await webResponse.arrayBuffer());
+            response.writeHead(webResponse.status, responseHeaders);
+            response.end(responseBody);
+          },
+        }),
+      },
     });
     ctx.provide("connection.authentication", {});
     await ctx.plugin(Loader);
@@ -297,6 +353,7 @@ export class PluginHost {
       webHost: this.web?.host ?? "127.0.0.1",
       webPort: this.web?.port ?? 0,
       ...inventory,
+      indexInjections: this.indexInjections(),
     };
   }
 
@@ -509,6 +566,254 @@ export class PluginHost {
       });
     }
     return namespaces;
+  }
+
+  /**
+   * Structured index rows the active plugins contribute.
+   *
+   * The Rust host owns the browser-facing index, so the sidecar collects the
+   * same `webserver/index-inject` table the oracle's web server would render.
+   */
+  indexInjections(): IndexInjection[] {
+    const table: IndexInjection[] = [];
+    // The Rust host serves the owner page; listeners such as
+    // `api-remote-access` read `peer.principal`, so name the owner explicitly.
+    this.ctx?.emit("webserver/index-inject", table, { principal: { kind: "owner" } });
+    return table;
+  }
+
+  /**
+   * Dispatch one unary Remote method through the sidecar's Typert gateway.
+   *
+   * The Rust host owns the browser transport; this bridge lets a plugin's Host
+   * half serve namespaces the Rust gateway does not implement itself.
+   */
+  async invokeRemote(params: unknown): Promise<unknown> {
+    const namespace = isRecord(params) ? params["namespace"] : undefined;
+    const method = isRecord(params) ? params["method"] : undefined;
+    const args = isRecord(params) ? params["args"] : undefined;
+    if (typeof namespace !== "string" || typeof method !== "string" || !isRecord(args)) {
+      throw new RpcError(ErrorCodes.invalidParams, "remote/invoke needs namespace, method, and args");
+    }
+    const gateway = this.ctx?.get("typertGateway") as
+      | { invoke?: (request: unknown) => Promise<unknown> }
+      | undefined;
+    if (gateway?.invoke === undefined) {
+      throw new RpcError(ErrorCodes.serviceFailed, "typertGateway is unavailable");
+    }
+    const controller = new AbortController();
+    try {
+      return await gateway.invoke({
+        namespace,
+        method,
+        args,
+        peer: this.ownerPeer(controller),
+        signal: controller.signal,
+      });
+    } finally {
+      controller.abort();
+    }
+  }
+
+  /**
+   * Open one streaming Remote method and forward its values as notifications.
+   *
+   * The Rust stream mux supplies the stream id; each value is relayed as a
+   * `remote/stream` frame until the iterable ends, fails, or is cancelled.
+   */
+  openRemoteStream(params: unknown): { ok: true } {
+    const streamId = isRecord(params) ? params["streamId"] : undefined;
+    const namespace = isRecord(params) ? params["namespace"] : undefined;
+    const method = isRecord(params) ? params["method"] : undefined;
+    const args = isRecord(params) ? params["args"] : undefined;
+    if (
+      typeof streamId !== "string"
+      || typeof namespace !== "string"
+      || typeof method !== "string"
+      || !isRecord(args)
+    ) {
+      throw new RpcError(
+        ErrorCodes.invalidParams,
+        "remote/stream/open needs streamId, namespace, method, and args",
+      );
+    }
+    const gateway = this.ctx?.get("typertGateway") as
+      | { stream?: (request: unknown) => Promise<AsyncIterable<unknown>> }
+      | undefined;
+    const streamer = gateway?.stream?.bind(gateway);
+    if (streamer === undefined) {
+      throw new RpcError(ErrorCodes.serviceFailed, "typertGateway is unavailable");
+    }
+    this.remoteStreams.get(streamId)?.abort();
+    const controller = new AbortController();
+    this.remoteStreams.set(streamId, controller);
+    const request = {
+      namespace,
+      method,
+      args,
+      peer: this.ownerPeer(controller),
+      signal: controller.signal,
+    };
+    void this.pumpRemoteStream({ stream: streamer }, streamId, request, controller);
+    return { ok: true };
+  }
+
+  /** Stop one stream opened with {@link openRemoteStream}. */
+  cancelRemoteStream(params: unknown): { ok: true } {
+    const streamId = isRecord(params) ? params["streamId"] : undefined;
+    if (typeof streamId !== "string") {
+      throw new RpcError(ErrorCodes.invalidParams, "remote/stream/cancel needs streamId");
+    }
+    const controller = this.remoteStreams.get(streamId);
+    if (controller !== undefined) {
+      this.remoteStreams.delete(streamId);
+      controller.abort();
+    }
+    return { ok: true };
+  }
+
+  private ownerPeer(controller: AbortController): {
+    id: string;
+    ctx: Context | undefined;
+    principal: { kind: "owner" };
+    signal: AbortSignal;
+    interactions: "answer";
+    dispose: () => Promise<void>;
+  } {
+    return {
+      id: randomUUID(),
+      ctx: this.ctx,
+      principal: { kind: "owner" as const },
+      signal: controller.signal,
+      interactions: "answer" as const,
+      dispose: async (): Promise<void> => {},
+    };
+  }
+
+  private async pumpRemoteStream(
+    gateway: { stream: (request: unknown) => Promise<AsyncIterable<unknown>> },
+    streamId: string,
+    request: unknown,
+    controller: AbortController,
+  ): Promise<void> {
+    try {
+      const stream = await gateway.stream(request);
+      for await (const value of stream) {
+        if (controller.signal.aborted) break;
+        this.transport.notify("remote/stream", { streamId, value });
+      }
+      if (!controller.signal.aborted) {
+        this.transport.notify("remote/stream", { streamId, done: true });
+      }
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        const record = isRecord(error) ? error : {};
+        this.transport.notify("remote/stream", {
+          streamId,
+          error: {
+            code: typeof record["code"] === "string" ? record["code"] : "gateway/internal",
+            message: error instanceof Error ? error.message : String(error),
+            details: isRecord(record["details"]) ? record["details"] : {},
+          },
+        });
+      }
+    } finally {
+      if (this.remoteStreams.get(streamId) === controller) {
+        this.remoteStreams.delete(streamId);
+      }
+      controller.abort();
+    }
+  }
+
+  /** The official client build release published by the client-modules service. */
+  clientRelease(): unknown {
+    const service = this.ctx?.get("clientModules") as
+      | { graph?: () => { release?: unknown } }
+      | undefined;
+    return service?.graph?.().release ?? null;
+  }
+
+  /** The official client-modules boot graph (entries, batches, release). */
+  clientGraph(): unknown {
+    const service = this.ctx?.get("clientModules") as
+      | { graph?: () => unknown }
+      | undefined;
+    return service?.graph?.() ?? null;
+  }
+
+  /**
+   * Answer one `/plugins` request through the official client-modules service.
+   *
+   * This is the route that carries combo batches, package-local chunks, and the
+   * shared rolldown runtime chunk that the raw package files do not contain.
+   */
+  async clientAsset(params: unknown): Promise<unknown> {
+    const service = this.ctx?.get("clientModules") as
+      | {
+          bundleResource?: (
+            method: string | undefined,
+            url: string,
+            ifNoneMatch: string | undefined,
+          ) => Promise<{
+            status: number;
+            headers?: Record<string, string>;
+            body?: Buffer | string | AsyncIterable<Uint8Array | string>;
+          }>;
+        }
+      | undefined;
+    if (service?.bundleResource === undefined) {
+      throw new RpcError(ErrorCodes.serviceFailed, "clientModules asset route is unavailable");
+    }
+    const method = isRecord(params) && typeof params["method"] === "string" ? params["method"] : "GET";
+    const url = isRecord(params) && typeof params["url"] === "string" ? params["url"] : "";
+    const ifNoneMatch =
+      isRecord(params) && typeof params["ifNoneMatch"] === "string"
+        ? params["ifNoneMatch"]
+        : undefined;
+    if (url.length === 0) {
+      throw new RpcError(ErrorCodes.invalidParams, "client/asset needs a url");
+    }
+    let response = await service.bundleResource(method, url, ifNoneMatch);
+    if (
+      response.status === 404
+      && url.includes("@deepseek-ai/dsh-client-modules/client.js")
+    ) {
+      const dir = this.composed?.info.dir;
+      if (dir !== undefined) {
+        const file = join(dir, "node_modules/@deepseek-ai/dsh-client-modules/lib/client.js");
+        try {
+          response = {
+            status: 200,
+            headers: {
+              "content-type": "text/javascript; charset=utf-8",
+              "cache-control": "public, max-age=31536000, immutable",
+            },
+            body: readFileSync(file),
+          };
+        } catch {
+          // Fall through to the official 404 when the bootstrap file is absent.
+        }
+      }
+    }
+    let body: string | undefined;
+    if (response.body !== undefined) {
+      if (Buffer.isBuffer(response.body)) {
+        body = response.body.toString("base64");
+      } else if (typeof response.body === "string") {
+        body = Buffer.from(response.body).toString("base64");
+      } else {
+        const chunks: Buffer[] = [];
+        for await (const chunk of response.body) {
+          chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : Buffer.from(chunk));
+        }
+        body = Buffer.concat(chunks).toString("base64");
+      }
+    }
+    return {
+      status: response.status,
+      headers: response.headers ?? {},
+      ...(body === undefined ? {} : { body }),
+    };
   }
 
   /** Client-module rows contributed by packages the active tree imports. */
@@ -853,11 +1158,31 @@ function stringArray(value: unknown): string[] {
   return value.filter((item): item is string => typeof item === "string");
 }
 
+/** The cross-copy marker created by `@deepseek-ai/cosmokit` volatile references. */
+const VOLATILE_WRITE = Symbol.for("cosmokit.volatile.write");
+
+/** Whether one config node is a volatile reference rather than plain data. */
+function isVolatileRef(value: unknown): value is { get(): unknown } {
+  return typeof value === "object" && value !== null && VOLATILE_WRITE in value;
+}
+
+/** Replace volatile references with their current snapshots, recursively. */
+function unwrapVolatile(value: unknown): unknown {
+  if (isVolatileRef(value)) return unwrapVolatile(value.get());
+  if (Array.isArray(value)) return value.map(unwrapVolatile);
+  if (isPlainObject(value)) {
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [key, unwrapVolatile(item)]),
+    );
+  }
+  return value;
+}
+
 /** JSON-safe projection of a validated config value. */
 function plainJson(value: unknown): unknown {
   if (value === undefined) return null;
   try {
-    return JSON.parse(JSON.stringify(value));
+    return JSON.parse(JSON.stringify(unwrapVolatile(value)));
   } catch {
     return null;
   }

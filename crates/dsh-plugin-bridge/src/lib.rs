@@ -104,11 +104,11 @@ pub use preflight::{
     set_version_exemption, validate_version_exemption, verdict,
 };
 pub use protocol::{
-    BundleChange, Capabilities, ClientModuleRow, CommandDescriptor, EventFrame, InitializeParams,
-    InitializeResult, InstallParams, InstalledProfilePackage, PatchLayer, PluginChange,
-    PluginFailure, PluginNotification, PluginRow, ProfileInfo, ProfileRef, RepairParams,
-    RepairReport, ServerInfo, SettingsNamespace, SkippedBundle, ToolDescriptor, UninstallParams,
-    UninstallReport, WatchOptions,
+    BundleChange, Capabilities, ClientModuleRow, CommandDescriptor, EventFrame,
+    IndexInjectionPlacement, IndexInjectionRow, InitializeParams, InitializeResult, InstallParams,
+    InstalledProfilePackage, PatchLayer, PluginChange, PluginFailure, PluginNotification,
+    PluginRow, ProfileInfo, ProfileRef, RepairParams, RepairReport, ServerInfo, SettingsNamespace,
+    SkippedBundle, ToolDescriptor, UninstallParams, UninstallReport, WatchOptions,
 };
 pub use service::{NoServices, ServiceHost};
 pub use startup::{

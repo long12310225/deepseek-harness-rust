@@ -1294,6 +1294,43 @@ impl CallOutcome {
 }
 
 /// Everything one dispatcher needs.
+/// Last-chance dispatcher for Remote namespaces provided by the sidecar.
+#[async_trait::async_trait]
+pub trait RemoteFallback: Send + Sync + std::fmt::Debug {
+    /// Invoke one unary method the Rust gateway does not declare itself.
+    ///
+    /// # Errors
+    ///
+    /// Returns the gateway failure when the plugin rejects or cannot serve it.
+    async fn invoke(
+        &self,
+        namespace: &str,
+        method: &str,
+        args: &Value,
+    ) -> Result<Value, RpcFailure>;
+}
+
+/// Streaming Remote fallback backed by the sidecar's Typert gateway.
+#[async_trait::async_trait]
+pub trait RemoteStreams: Send + Sync + std::fmt::Debug {
+    /// Open one sidecar stream and forward its frames to `sender`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the gateway failure when the stream cannot be opened.
+    fn open(
+        &self,
+        stream_id: &str,
+        namespace: &str,
+        method: &str,
+        args: &Value,
+        sender: tokio::sync::mpsc::UnboundedSender<Value>,
+    ) -> Result<tokio_util::sync::CancellationToken, RpcFailure>;
+
+    /// Ask the sidecar to stop one stream.
+    fn cancel(&self, stream_id: &str);
+}
+
 pub struct Dispatcher {
     sessions: Arc<dyn SessionSource>,
     settings: SettingsView,
@@ -1316,6 +1353,7 @@ pub struct Dispatcher {
     workspace: crate::workspace::WorkspaceApi,
     workspace_files: crate::workspace_files::WorkspaceFilesApi,
     workspace_bytes: Option<Arc<dyn WorkspaceBytes>>,
+    remote_fallback: Option<Arc<dyn RemoteFallback>>,
 }
 
 impl std::fmt::Debug for Dispatcher {
@@ -1341,6 +1379,7 @@ impl std::fmt::Debug for Dispatcher {
             .field("workspace", &self.workspace)
             .field("workspace_files", &self.workspace_files)
             .field("workspace_bytes", &self.workspace_bytes.is_some())
+            .field("remote_fallback", &self.remote_fallback.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -1371,7 +1410,15 @@ impl Dispatcher {
             workspace: crate::workspace::WorkspaceApi::unavailable(),
             workspace_files: crate::workspace_files::WorkspaceFilesApi::unavailable(),
             workspace_bytes: None,
+            remote_fallback: None,
         }
+    }
+
+    /// Route undeclared Remote namespaces to the sidecar gateway.
+    #[must_use]
+    pub fn with_remote_fallback(mut self, fallback: Arc<dyn RemoteFallback>) -> Self {
+        self.remote_fallback = Some(fallback);
+        self
     }
 
     /// Mount the `terminal` namespace over one PTY service.
@@ -1695,13 +1742,26 @@ impl Dispatcher {
         endpoint: &str,
         payload: Option<&Value>,
     ) -> Result<Value, RpcFailure> {
-        let spec = find_method(endpoint).ok_or_else(|| {
-            RpcFailure::gateway(
-                "gateway/invocation-unavailable",
-                endpoint,
-                "no active Remote method exports this endpoint",
-            )
-        })?;
+        let Some(spec) = find_method(endpoint) else {
+            let Some(fallback) = &self.remote_fallback else {
+                return Err(RpcFailure::gateway(
+                    "gateway/invocation-unavailable",
+                    endpoint,
+                    "no active Remote method exports this endpoint",
+                ));
+            };
+            let Some((namespace, method)) = endpoint.split_once('/') else {
+                return Err(RpcFailure::gateway(
+                    "gateway/invocation-unavailable",
+                    endpoint,
+                    "no active Remote method exports this endpoint",
+                ));
+            };
+            let args = decode_payload(payload)?;
+            return fallback
+                .invoke(namespace, method, &Value::Object(args))
+                .await;
+        };
         if spec.stream {
             return Err(RpcFailure::gateway(
                 "gateway/signature-invalid",
@@ -2640,6 +2700,42 @@ mod tests {
             "typert gateway: nope/nothing: no active Remote method exports this endpoint"
         );
         assert_eq!(failure.details["endpoint"], "nope/nothing");
+    }
+
+    #[derive(Debug)]
+    struct EchoFallback;
+
+    #[async_trait::async_trait]
+    impl RemoteFallback for EchoFallback {
+        async fn invoke(
+            &self,
+            namespace: &str,
+            method: &str,
+            args: &Value,
+        ) -> Result<Value, RpcFailure> {
+            Ok(json!({
+                "namespace": namespace,
+                "method": method,
+                "args": args,
+            }))
+        }
+    }
+
+    #[tokio::test]
+    async fn unknown_endpoints_reach_the_sidecar_fallback() {
+        let outcome = dispatcher()
+            .with_remote_fallback(Arc::new(EchoFallback))
+            .call(
+                "forgePanel/changesLens",
+                Some(&json!({ "args": { "sessionId": "s1" } })),
+            )
+            .await;
+        let CallOutcome::Value(value) = outcome else {
+            panic!("expected the fallback value");
+        };
+        assert_eq!(value["namespace"], json!("forgePanel"));
+        assert_eq!(value["method"], json!("changesLens"));
+        assert_eq!(value["args"]["sessionId"], json!("s1"));
     }
 
     #[test]

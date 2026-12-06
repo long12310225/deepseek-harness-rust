@@ -297,6 +297,7 @@ fn startup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
             .recovery
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
+        eprintln!("dsh desktop: host start failed: {error}");
         let outcome = recovery.report(&Failure::message(error));
         render_recovery(&outcome, state.locale);
         return Err("dsh desktop: the web host did not start".into());
@@ -418,14 +419,16 @@ fn create_window(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         String::new()
     };
     let script = format!(
-        "{}\n{}\n{}\n{}\n{}\n{}\n{}",
+        "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
         desktop_api,
         boot::onboarding_script(),
         boot::directory_picker_script("directory_pick"),
         boot::platform_marker_script(state.platform.as_str()),
         terminal_appearance,
+        boot::client_module_reload_script(),
         boot::fullscreen_script(false),
         boot::windows_metrics_script(WINDOWS_TITLEBAR_HEIGHT),
+        boot::release_prompt_dismiss_script(),
     );
     let parsed = url::Url::parse(&entry)?;
     let window = WebviewWindowBuilder::new(app, MAIN_WINDOW, WebviewUrl::External(parsed))

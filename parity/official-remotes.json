@@ -1,0 +1,83 @@
+{
+  "dsh-api-gateway": [],
+  "dsh-api-job-controller": [
+    "follow",
+    "kill",
+    "list"
+  ],
+  "dsh-api-remote-access": [
+    "follow"
+  ],
+  "dsh-api-remotes": [],
+  "dsh-api-session-controller": [
+    "attachment",
+    "canOpenWorkspacePath",
+    "cancel",
+    "control",
+    "create",
+    "events",
+    "follow",
+    "fork",
+    "initializeDefaultModel",
+    "list",
+    "modelCatalog",
+    "observeEvent",
+    "observeProjections",
+    "observeState",
+    "openWorkspacePath",
+    "page",
+    "projections",
+    "prompt",
+    "rename",
+    "search",
+    "selectModel",
+    "state",
+    "updateQueue",
+    "wait",
+    "workspacePathApplications"
+  ],
+  "dsh-api-settings-controller": [
+    "describe",
+    "mutate",
+    "openSettingsDocument",
+    "replace",
+    "set",
+    "unset",
+    "update"
+  ],
+  "dsh-api-terminal-controller": [
+    "attach",
+    "close",
+    "create",
+    "environment",
+    "list",
+    "rename",
+    "retain",
+    "shells",
+    "watch"
+  ],
+  "dsh-api-workspace-controller": [
+    "archiveSession",
+    "create",
+    "createDirectory",
+    "delete",
+    "follow",
+    "initializeDefault",
+    "insertBefore",
+    "insertSessionBefore",
+    "list",
+    "pick",
+    "pinSession",
+    "rename",
+    "unarchiveSession",
+    "unpinSession"
+  ],
+  "dsh-api-workspace-files": [
+    "changes",
+    "list",
+    "read",
+    "readBytes",
+    "search",
+    "stat"
+  ]
+}

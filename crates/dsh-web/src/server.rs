@@ -15,10 +15,10 @@
 
 use crate::auth::{AuthResponse, CONNECT_PATH, IndexOutcome, LaunchAuth};
 use crate::binary::render_multipart;
-use crate::boot::{BootRelease, owner_injections, render_index};
+use crate::boot::{BootRelease, IndexInjection, owner_injections, render_index};
 use crate::client_modules::{
-    CLIENT_MODULE_MANIFEST, ClientModuleSource, ClientModuleTable, ManifestClientModules,
-    PLUGIN_ROUTE, PluginResponse,
+    CLIENT_MODULE_MANIFEST, ClientModuleRow, ClientModuleSource, ClientModuleTable,
+    ManifestClientModules, PLUGIN_ROUTE, PluginResponse,
 };
 use crate::market::MarketApi;
 use crate::media::{MediaResponse, serve_file};
@@ -46,9 +46,11 @@ use axum::{
 use dsh_plugin_detail::{DetailImageOutcome, DetailImageResponse, detail_image_response};
 use serde_json::{Value, json};
 use std::collections::HashMap;
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio_util::sync::CancellationToken;
 
@@ -146,6 +148,21 @@ pub struct WebServerConfig {
     /// `None` serves `client-modules.json` beside the document when that file
     /// exists, and the empty graph otherwise.
     pub client_modules: Option<Arc<dyn ClientModuleSource>>,
+    /// Structured index rows plugins contributed (the sidecar's
+    /// `webserver/index-inject` table).
+    pub index_injections: Vec<IndexInjection>,
+    /// Last-chance dispatcher for Remote namespaces the sidecar provides.
+    pub remote_fallback: Option<Arc<dyn crate::rpc::RemoteFallback>>,
+    /// Last-chance stream source for Remote streams the sidecar provides.
+    pub remote_streams: Option<Arc<dyn crate::rpc::RemoteStreams>>,
+    /// Runtime client release commit, when the Host learned it from the client build.
+    pub release_commit: Option<String>,
+    /// Official client-modules `/plugins` assets, when the sidecar provides them.
+    pub client_assets: Option<Arc<dyn crate::ClientAssetSource>>,
+    /// Live structured index rows from the sidecar.
+    pub index_injection_source: Option<Arc<dyn IndexInjectionSource>>,
+    /// Live boot-graph revision from the sidecar.
+    pub boot_revision_source: Option<Arc<dyn BootRevisionSource>>,
 }
 
 impl std::fmt::Debug for WebServerConfig {
@@ -172,6 +189,16 @@ impl std::fmt::Debug for WebServerConfig {
             .field("media_files", &self.media_files.is_some())
             .field("media_max_bytes", &self.media_max_bytes)
             .field("client_modules", &self.client_modules.is_some())
+            .field("index_injections", &self.index_injections.len())
+            .field("remote_fallback", &self.remote_fallback.is_some())
+            .field("remote_streams", &self.remote_streams.is_some())
+            .field("release_commit", &self.release_commit.is_some())
+            .field("client_assets", &self.client_assets.is_some())
+            .field(
+                "index_injection_source",
+                &self.index_injection_source.is_some(),
+            )
+            .field("boot_revision_source", &self.boot_revision_source.is_some())
             .finish()
     }
 }
@@ -212,7 +239,63 @@ impl WebServerConfig {
             media_max_bytes: crate::upload::DEFAULT_MAX_IMAGE_BYTES,
             plugin_http_port: None,
             client_modules: None,
+            index_injections: Vec::new(),
+            remote_fallback: None,
+            remote_streams: None,
+            release_commit: None,
+            client_assets: None,
+            index_injection_source: None,
+            boot_revision_source: None,
         }
+    }
+
+    /// Use the official client-modules service for `/plugins` assets.
+    #[must_use]
+    pub fn with_client_assets(mut self, assets: Arc<dyn crate::ClientAssetSource>) -> Self {
+        self.client_assets = Some(assets);
+        self
+    }
+
+    /// Fetch live structured index rows from the sidecar.
+    #[must_use]
+    pub fn with_index_injection_source(mut self, source: Arc<dyn IndexInjectionSource>) -> Self {
+        self.index_injection_source = Some(source);
+        self
+    }
+
+    /// Fetch the live boot-graph revision from the sidecar.
+    #[must_use]
+    pub fn with_boot_revision_source(mut self, source: Arc<dyn BootRevisionSource>) -> Self {
+        self.boot_revision_source = Some(source);
+        self
+    }
+
+    /// Set the runtime client release commit for the boot graph.
+    #[must_use]
+    pub fn with_release_commit(mut self, commit: impl Into<String>) -> Self {
+        self.release_commit = Some(commit.into());
+        self
+    }
+
+    /// Route undeclared Remote namespaces to the sidecar gateway.
+    #[must_use]
+    pub fn with_remote_fallback(mut self, fallback: Arc<dyn crate::rpc::RemoteFallback>) -> Self {
+        self.remote_fallback = Some(fallback);
+        self
+    }
+
+    /// Route undeclared stream endpoints to the sidecar gateway.
+    #[must_use]
+    pub fn with_remote_streams(mut self, streams: Arc<dyn crate::rpc::RemoteStreams>) -> Self {
+        self.remote_streams = Some(streams);
+        self
+    }
+
+    /// Include the sidecar's structured index rows in the served document.
+    #[must_use]
+    pub fn with_index_injections(mut self, rows: Vec<IndexInjection>) -> Self {
+        self.index_injections = rows;
+        self
     }
 
     /// Proxy plugin-registered HTTP routes to the sidecar's loopback server.
@@ -492,6 +575,140 @@ impl WebServerHandle {
     }
 }
 
+/// The live client-module table and the source it was built from.
+///
+/// The table used to be fixed at startup, so a plugin installed while the app
+/// ran needed a full host restart. Product plugins install client modules at
+/// runtime; rebuilding when the source's row fingerprint changes lets a page
+/// reload pick them up.
+struct ClientModules {
+    source: Option<Arc<dyn ClientModuleSource>>,
+    release: Option<BootRelease>,
+    cached: Mutex<CachedClientModules>,
+}
+
+struct CachedClientModules {
+    fingerprint: u64,
+    table: Arc<ClientModuleTable>,
+    rows: Vec<ClientModuleRow>,
+}
+
+impl ClientModules {
+    fn new(
+        source: Option<Arc<dyn ClientModuleSource>>,
+        release: Option<BootRelease>,
+        table: Arc<ClientModuleTable>,
+        fingerprint: u64,
+        rows: Vec<ClientModuleRow>,
+    ) -> Self {
+        Self {
+            source,
+            release,
+            cached: Mutex::new(CachedClientModules {
+                fingerprint,
+                table,
+                rows,
+            }),
+        }
+    }
+
+    /// The current table, rebuilt when the source's rows changed.
+    fn current(&self) -> Arc<ClientModuleTable> {
+        let Some(source) = &self.source else {
+            return self.cached.lock().expect("client modules").table.clone();
+        };
+        let rows = match source.rows() {
+            Ok(rows) => rows,
+            Err(_) => return self.cached.lock().expect("client modules").table.clone(),
+        };
+        let fingerprint = client_module_fingerprint(&rows);
+        let mut cached = self.cached.lock().expect("client modules");
+        if cached.fingerprint == fingerprint {
+            return cached.table.clone();
+        }
+        // The sidecar's live client-module scan can transiently omit an
+        // already-booted module (for example the lazy terminal body). Treat the
+        // cached rows as a floor: source rows win by id, but a booted module is
+        // not dropped by a later scan.
+        let mut merged = rows;
+        let known = merged
+            .iter()
+            .map(|row| row.id.clone())
+            .collect::<std::collections::HashSet<_>>();
+        for row in &cached.rows {
+            if !known.contains(&row.id) {
+                merged.push(row.clone());
+            }
+        }
+        match ClientModuleTable::build(self.release.clone(), merged.clone()) {
+            Ok(table) => {
+                let table = Arc::new(table);
+                *cached = CachedClientModules {
+                    fingerprint,
+                    table: Arc::clone(&table),
+                    rows: merged,
+                };
+                table
+            }
+            Err(_) => cached.table.clone(),
+        }
+    }
+}
+
+impl std::fmt::Debug for ClientModules {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let revision = self
+            .cached
+            .lock()
+            .ok()
+            .map(|cached| cached.table.graph().rev.clone());
+        formatter
+            .debug_struct("ClientModules")
+            .field("source", &self.source.is_some())
+            .field("cached", &revision)
+            .finish()
+    }
+}
+
+/// A stable fingerprint over every field that changes the boot graph.
+fn client_module_fingerprint(rows: &[ClientModuleRow]) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    rows.len().hash(&mut hasher);
+    for row in rows {
+        row.id.hash(&mut hasher);
+        row.bundle.hash(&mut hasher);
+        row.rev.hash(&mut hasher);
+        row.inject.hash(&mut hasher);
+        row.external.hash(&mut hasher);
+        row.immediately.hash(&mut hasher);
+        format!("{:?}", row.isolation).hash(&mut hasher);
+        row.assets.hash(&mut hasher);
+    }
+    hasher.finish()
+}
+
+/// Async source for the sidecar's structured index rows.
+#[async_trait::async_trait]
+pub trait IndexInjectionSource: Send + Sync + std::fmt::Debug {
+    /// The current `webserver/index-inject` rows.
+    ///
+    /// # Errors
+    ///
+    /// Returns a diagnostic when the sidecar transport fails.
+    async fn rows(&self) -> Result<Vec<IndexInjection>, String>;
+}
+
+/// Async source for the sidecar's boot-graph revision.
+#[async_trait::async_trait]
+pub trait BootRevisionSource: Send + Sync + std::fmt::Debug {
+    /// The official client-modules graph revision.
+    ///
+    /// # Errors
+    ///
+    /// Returns a diagnostic when the sidecar transport fails.
+    async fn rev(&self) -> Result<String, String>;
+}
+
 /// Shared state every handler reads.
 pub struct ServerState {
     auth: WebAuth,
@@ -499,7 +716,12 @@ pub struct ServerState {
     dispatcher: Dispatcher,
     events: Arc<crate::mux::EventHub>,
     remote_events: Arc<RemoteEvents>,
-    client_modules: Arc<ClientModuleTable>,
+    remote_streams: Option<Arc<dyn crate::rpc::RemoteStreams>>,
+    client_modules: ClientModules,
+    client_assets: Option<Arc<dyn crate::ClientAssetSource>>,
+    index_injection_source: Option<Arc<dyn IndexInjectionSource>>,
+    boot_revision_source: Option<Arc<dyn BootRevisionSource>>,
+    index_injections: Vec<IndexInjection>,
     plugin_http_port: Option<u16>,
     static_dir: PathBuf,
     recovery: Option<RecoveryPage>,
@@ -515,7 +737,7 @@ impl std::fmt::Debug for ServerState {
         formatter
             .debug_struct("ServerState")
             .field("auth", &self.auth)
-            .field("client_modules", &self.client_modules.graph())
+            .field("client_modules", &self.client_modules)
             .field("uploads", &self.uploads.is_some())
             .field("media_files", &self.media_files.is_some())
             .finish_non_exhaustive()
@@ -566,6 +788,9 @@ pub async fn start_server(config: WebServerConfig) -> Result<WebServerHandle, St
         .with_workspace_files(config.workspace_files.clone())
         .with_credentials(config.credentials.clone())
         .with_account(config.account.clone());
+    if let Some(fallback) = config.remote_fallback.clone() {
+        dispatcher = dispatcher.with_remote_fallback(fallback);
+    }
     if let Some(dir) = config.agent_preset_dir.clone() {
         dispatcher = dispatcher.with_agent_preset_dir(dir);
     }
@@ -582,7 +807,12 @@ pub async fn start_server(config: WebServerConfig) -> Result<WebServerHandle, St
         dispatcher,
         events: Arc::clone(&events),
         remote_events: Arc::clone(&remote_events),
+        remote_streams: config.remote_streams.clone(),
         client_modules,
+        client_assets: config.client_assets.clone(),
+        index_injection_source: config.index_injection_source.clone(),
+        boot_revision_source: config.boot_revision_source.clone(),
+        index_injections: config.index_injections,
         plugin_http_port: config.plugin_http_port,
         static_dir: config.static_dir,
         recovery: config.recovery,
@@ -627,6 +857,7 @@ pub async fn start_server(config: WebServerConfig) -> Result<WebServerHandle, St
     }
     let app = Router::new()
         .route("/api/health", get(health))
+        .route("/api/boot-revision", get(boot_revision))
         .route("/api/remote.mux", get(ws))
         .route(CONNECT_PATH, get(connect))
         .route(dsh_account::CALLBACK_PATH, any(account_callback))
@@ -642,6 +873,8 @@ pub async fn start_server(config: WebServerConfig) -> Result<WebServerHandle, St
         )
         .route("/dsh-market", any(plugin_http_proxy))
         .route("/dsh-market/{*rest}", any(plugin_http_proxy))
+        .route("/api/dsh-context", any(plugin_http_proxy))
+        .route("/api/dsh-context/{*rest}", any(plugin_http_proxy))
         .route("/api/{namespace}/{method}", post(rpc))
         .fallback(client_asset)
         .with_state(state);
@@ -668,30 +901,61 @@ async fn health() -> axum::Json<Value> {
     axum::Json(json!({"ok": true}))
 }
 
+/// The current client-module boot revision, for a page that wants to notice a
+/// plugin install without a host restart.
+async fn boot_revision(AxumState(state): AxumState<Arc<ServerState>>) -> axum::Json<Value> {
+    if let Some(source) = &state.boot_revision_source
+        && let Ok(rev) = source.rev().await
+    {
+        return axum::Json(json!({ "rev": rev }));
+    }
+    if let Some(rev) = state.index_injections.iter().find_map(|row| match row {
+        IndexInjection::Global { name, value } if name == crate::BOOT_GLOBAL => {
+            value.get("rev").and_then(Value::as_str).map(str::to_owned)
+        }
+        _ => None,
+    }) {
+        return axum::Json(json!({ "rev": rev }));
+    }
+    let modules = state.client_modules.current();
+    axum::Json(json!({ "rev": modules.graph().rev }))
+}
+
 /// Compose the boot graph and the plugin routes from the configured source.
 ///
 /// The default source is `client-modules.json` beside the served document; an
 /// absent manifest publishes the empty graph, and the registration facade rows
 /// still precede it (the oracle always injects them).
-fn resolve_client_modules(config: &WebServerConfig) -> Result<Arc<ClientModuleTable>, String> {
+fn resolve_client_modules(config: &WebServerConfig) -> Result<ClientModules, String> {
     let release = Some(BootRelease {
         version: config.release.clone(),
         // The oracle's client build fixes its source commit into the Host
         // artifact; the Rust build records the same value at compile time.
-        commit: option_env!("DSH_CLIENT_COMMIT_HASH").map(ToOwned::to_owned),
+        commit: config
+            .release_commit
+            .clone()
+            .or_else(|| option_env!("DSH_CLIENT_COMMIT_HASH").map(ToOwned::to_owned)),
     });
-    let table = match &config.client_modules {
-        Some(source) => ClientModuleTable::build(release, source.rows()?)?,
+    let (source, rows) = match &config.client_modules {
+        Some(source) => (Some(Arc::clone(source)), source.rows()?),
         None => {
             let manifest = config.static_dir.join(CLIENT_MODULE_MANIFEST);
             if manifest.is_file() {
-                ClientModuleTable::build(release, ManifestClientModules::new(&manifest).rows()?)?
+                (None, ManifestClientModules::new(&manifest).rows()?)
             } else {
-                ClientModuleTable::empty(release)
+                (None, Vec::new())
             }
         }
     };
-    Ok(Arc::new(table))
+    let fingerprint = client_module_fingerprint(&rows);
+    let table = Arc::new(ClientModuleTable::build(release.clone(), rows.clone())?);
+    Ok(ClientModules::new(
+        source,
+        release,
+        table,
+        fingerprint,
+        rows,
+    ))
 }
 
 /// The launch-token exchange for API clients.
@@ -1186,13 +1450,26 @@ async fn client_asset(
     }
     // The plugin route is unauthenticated and never falls back to the document.
     if path == PLUGIN_ROUTE || path.starts_with("/plugins/") {
-        let answer = state.client_modules.respond(
+        if let Some(source) = &state.client_assets {
+            let url = uri
+                .path_and_query()
+                .map_or_else(|| path.to_owned(), |query| query.as_str().to_owned());
+            let if_none_match = headers
+                .get(header::IF_NONE_MATCH)
+                .and_then(|value| value.to_str().ok());
+            if let Ok(Some(asset)) = source.asset(method.as_str(), &url, if_none_match).await {
+                return write_client_asset(asset);
+            }
+        }
+        let modules = state.client_modules.current();
+        let answer = modules.respond_with_stale_bootstrap(
             method.as_str(),
             path,
             uri.query(),
             headers
                 .get(header::IF_NONE_MATCH)
                 .and_then(|value| value.to_str().ok()),
+            state.client_assets.is_some(),
         );
         return write_plugin_response(answer);
     }
@@ -1221,7 +1498,20 @@ async fn client_asset(
         }
         return match std::fs::read_to_string(state.static_dir.join("index.html")) {
             Ok(html) => {
-                let rows = owner_injections(state.client_modules.graph());
+                let modules = state.client_modules.current();
+                let mut rows = match &state.index_injection_source {
+                    Some(source) => source
+                        .rows()
+                        .await
+                        .unwrap_or_else(|_| state.index_injections.clone()),
+                    None => state.index_injections.clone(),
+                };
+                let has_boot = rows.iter().any(|row| {
+                    matches!(row, IndexInjection::Global { name, .. } if name == crate::BOOT_GLOBAL)
+                });
+                if !has_boot {
+                    rows.extend(owner_injections(modules.graph()));
+                }
                 let body = render_index(&html, &rows);
                 (
                     StatusCode::OK,
@@ -1279,6 +1569,23 @@ fn write_plugin_response(answer: PluginResponse) -> Response {
     }
     builder
         .body(axum::body::Body::from(answer.body.unwrap_or_default()))
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+}
+
+/// Write one official client-module asset response.
+fn write_client_asset(asset: crate::ClientAsset) -> Response {
+    let mut builder = Response::builder()
+        .status(StatusCode::from_u16(asset.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR));
+    for (name, value) in &asset.headers {
+        if let (Ok(name), Ok(value)) = (
+            header::HeaderName::from_bytes(name.as_bytes()),
+            header::HeaderValue::from_str(value),
+        ) {
+            builder = builder.header(name, value);
+        }
+    }
+    builder
+        .body(axum::body::Body::from(asset.body))
         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
 
@@ -1489,6 +1796,11 @@ enum StreamState {
         /// Cancels the producing task when the stream or socket ends.
         cancellation: CancellationToken,
     },
+    /// A plugin Remote stream driven by the sidecar bridge.
+    Plugin {
+        /// Cancels the sidecar stream when the socket ends.
+        cancellation: CancellationToken,
+    },
     /// Never ends on its own.
     Forever,
 }
@@ -1614,6 +1926,7 @@ async fn handle_socket(mut socket: WebSocket, state: Arc<ServerState>) {
         match stream {
             StreamState::ReadAloud { cancellation }
             | StreamState::Workspace { cancellation }
+            | StreamState::Plugin { cancellation }
             | StreamState::TerminalAttach { cancellation, .. } => cancellation.cancel(),
             _ => {}
         }
@@ -1659,12 +1972,57 @@ fn apply_frame(
             if streams.contains_key(&stream_id) {
                 return Err(());
             }
-            if let Err(failure) = state.dispatcher.open_stream(&endpoint, payload.as_ref()) {
+            let plugin_stream =
+                crate::rpc::find_method(&endpoint).is_none() && state.remote_streams.is_some();
+            if !plugin_stream
+                && let Err(failure) = state.dispatcher.open_stream(&endpoint, payload.as_ref())
+            {
                 let _ = frame_sender.send(json!({
                     "type": "error",
                     "streamId": stream_id,
                     "error": failure.to_wire(),
                 }));
+                return Ok(true);
+            }
+            if plugin_stream {
+                let Some(remote) = &state.remote_streams else {
+                    return Ok(true);
+                };
+                let Some((namespace, method)) = endpoint.split_once('/') else {
+                    let _ = frame_sender.send(json!({
+                        "type": "error",
+                        "streamId": stream_id,
+                        "error": RpcFailure::gateway(
+                            "gateway/invocation-unavailable",
+                            &endpoint,
+                            "no active Remote method exports this endpoint",
+                        ).to_wire(),
+                    }));
+                    return Ok(true);
+                };
+                let args = match crate::rpc::decode_payload(payload.as_ref()) {
+                    Ok(args) => Value::Object(args),
+                    Err(failure) => {
+                        let _ = frame_sender.send(json!({
+                            "type": "error",
+                            "streamId": stream_id,
+                            "error": failure.to_wire(),
+                        }));
+                        return Ok(true);
+                    }
+                };
+                match remote.open(&stream_id, namespace, method, &args, frame_sender.clone()) {
+                    Ok(cancellation) => {
+                        streams.insert(stream_id, StreamState::Plugin { cancellation });
+                    }
+                    Err(failure) => {
+                        let _ = frame_sender.send(json!({
+                            "type": "error",
+                            "streamId": stream_id,
+                            "error": failure.to_wire(),
+                        }));
+                    }
+                }
                 return Ok(true);
             }
             if endpoint.starts_with("readAloud/") {
@@ -1991,7 +2349,8 @@ fn apply_frame(
                 | Some(StreamState::TerminalRetain { cancellation })
                 | Some(StreamState::TerminalAttach { cancellation, .. })
                 | Some(StreamState::ToolResults { cancellation })
-                | Some(StreamState::ConnectorAccounts { cancellation }) => cancellation.cancel(),
+                | Some(StreamState::ConnectorAccounts { cancellation })
+                | Some(StreamState::Plugin { cancellation }) => cancellation.cancel(),
                 _ => {}
             }
             Ok(true)
@@ -2299,6 +2658,74 @@ mod tests {
             .await
             .expect("server");
         (dir, server)
+    }
+
+    #[tokio::test]
+    async fn boot_revision_tracks_a_change_in_client_modules() {
+        struct Dynamic {
+            rows: Mutex<Vec<ClientModuleRow>>,
+        }
+
+        impl ClientModuleSource for Dynamic {
+            fn rows(&self) -> Result<Vec<ClientModuleRow>, String> {
+                Ok(self.rows.lock().expect("rows").clone())
+            }
+        }
+
+        fn row(id: &str, bundle: PathBuf) -> ClientModuleRow {
+            ClientModuleRow {
+                id: id.to_owned(),
+                bundle,
+                rev: "1".to_owned(),
+                inject: Vec::new(),
+                external: Vec::new(),
+                immediately: false,
+                isolation: None,
+                assets: None,
+            }
+        }
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::write(dir.path().join("index.html"), "<html></html>").expect("index");
+        let first_bundle = dir.path().join("first.js");
+        std::fs::write(&first_bundle, "export {}").expect("bundle");
+        let source = Arc::new(Dynamic {
+            rows: Mutex::new(vec![row("first", first_bundle)]),
+        });
+        let config = WebServerConfig::loopback(dir.path(), WebAuth::Anonymous)
+            .with_client_modules(source.clone());
+        let server = start_server(config).await.expect("server");
+        let client = reqwest::Client::new();
+        let revision = |value: &Value| value["rev"].as_str().map(str::to_owned);
+        let first = client
+            .get(format!("{}/api/boot-revision", server.url()))
+            .send()
+            .await
+            .expect("first")
+            .json::<Value>()
+            .await
+            .expect("first json");
+
+        let second_bundle = dir.path().join("second.js");
+        std::fs::write(&second_bundle, "export {}").expect("bundle");
+        source
+            .rows
+            .lock()
+            .expect("rows")
+            .push(row("second", second_bundle));
+
+        let second = client
+            .get(format!("{}/api/boot-revision", server.url()))
+            .send()
+            .await
+            .expect("second")
+            .json::<Value>()
+            .await
+            .expect("second json");
+        assert!(revision(&first).is_some());
+        assert!(revision(&second).is_some());
+        assert_ne!(revision(&first), revision(&second));
+        server.shutdown().await;
     }
 
     #[tokio::test]

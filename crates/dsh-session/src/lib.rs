@@ -96,6 +96,42 @@ pub struct SessionEvent {
     pub surface_op: Option<SurfaceOp>,
 }
 
+impl SessionEvent {
+    /// The normalized JSON object one v4 JSONL line carries.
+    #[must_use]
+    pub fn json_row(&self) -> Value {
+        let mut row = Map::new();
+        row.insert("type".to_owned(), Value::String(self.event_type.clone()));
+        row.insert("seq".to_owned(), Value::Number(self.seq.get().into()));
+        row.insert("time".to_owned(), Value::Number(self.time.into()));
+        row.insert("data".to_owned(), self.data.clone());
+        if self.ignorable {
+            row.insert("ignorable".to_owned(), Value::Bool(true));
+        }
+        if !self.source_event_seqs.is_empty() {
+            row.insert(
+                "sourceEventSeqs".to_owned(),
+                encode_source_event_ranges(&self.source_event_seqs),
+            );
+        }
+        if let Some(surface_op) = self.surface_op {
+            row.insert("surfaceOp".to_owned(), encode_surface_op(surface_op));
+        }
+        Value::Object(row)
+    }
+}
+
+/// Durable sink for one Session's append-only log.
+///
+/// Called while the handle holds the store lock, so implementations must stay
+/// synchronous and must not re-enter the handle.
+pub trait SessionPersist: std::fmt::Debug + Send + Sync {
+    /// One event was appended behind `header`.
+    fn append(&self, header: &SessionHeader, event: &SessionEvent);
+    /// The whole artifact was rewritten.
+    fn replace(&self, artifact: &SessionArtifact);
+}
+
 /// A detached, complete session artifact.
 #[derive(Clone, Debug, PartialEq)]
 pub struct SessionArtifact {
@@ -214,24 +250,7 @@ impl SessionArtifact {
         output.push('\n');
 
         for event in &self.events {
-            let mut row = Map::new();
-            row.insert("type".to_owned(), Value::String(event.event_type.clone()));
-            row.insert("seq".to_owned(), Value::Number(event.seq.get().into()));
-            row.insert("time".to_owned(), Value::Number(event.time.into()));
-            row.insert("data".to_owned(), event.data.clone());
-            if event.ignorable {
-                row.insert("ignorable".to_owned(), Value::Bool(true));
-            }
-            if !event.source_event_seqs.is_empty() {
-                row.insert(
-                    "sourceEventSeqs".to_owned(),
-                    encode_source_event_ranges(&event.source_event_seqs),
-                );
-            }
-            if let Some(surface_op) = event.surface_op {
-                row.insert("surfaceOp".to_owned(), encode_surface_op(surface_op));
-            }
-            output.push_str(&Value::Object(row).to_string());
+            output.push_str(&event.json_row().to_string());
             output.push('\n');
         }
         Ok(output)
@@ -999,6 +1018,20 @@ impl SessionStore {
     #[must_use]
     pub fn into_artifact(self) -> SessionArtifact {
         self.artifact
+    }
+
+    /// Number of surface replacements in the log.
+    ///
+    /// The oracle's `surface.contentGeneration` starts at zero and advances on
+    /// every replacement; counting `Replace` operations is the same monotonic
+    /// signal for the loop's series decisions.
+    #[must_use]
+    pub fn surface_generation(&self) -> u64 {
+        self.artifact
+            .events
+            .iter()
+            .filter(|event| matches!(event.surface_op, Some(SurfaceOp::Replace { .. })))
+            .count() as u64
     }
 
     /// Next sequence number.

@@ -59,13 +59,13 @@ export declare const ErrorCodes: {
 };
 export type ErrorCode = (typeof ErrorCodes)[keyof typeof ErrorCodes];
 /** One method the Rust host may call. */
-export type HostMethod = "initialize" | "ping" | "status" | "tools/list" | "tools/call" | "commands/list" | "commands/execute" | "events/subscribe" | "events/unsubscribe" | "events/emit" | "settings/describe" | "client/modules" | "plugins/list" | "plugins/reload" | "plugins/install" | "plugins/uninstall" | "plugins/repair" | "shutdown";
+export type HostMethod = "initialize" | "ping" | "status" | "tools/list" | "tools/call" | "commands/list" | "commands/execute" | "events/subscribe" | "events/unsubscribe" | "events/emit" | "settings/describe" | "client/modules" | "client/release" | "client/graph" | "client/asset" | "index/injections" | "remote/invoke" | "remote/stream/open" | "remote/stream/cancel" | "plugins/list" | "plugins/reload" | "plugins/install" | "plugins/uninstall" | "plugins/repair" | "shutdown";
 /** One notification either side may send. */
 export type HostNotification = "initialized" | "exit" | "cancel";
 /** One request the sidecar sends to the Rust host. */
 export type SidecarMethod = "service/invoke";
 /** One notification the sidecar sends to the Rust host. */
-export type SidecarNotification = "event" | "tool/registered" | "tool/disposed" | "command/registered" | "command/disposed" | "settings/changed" | "plugin/failed" | "plugins/changed";
+export type SidecarNotification = "event" | "tool/registered" | "tool/disposed" | "command/registered" | "command/disposed" | "settings/changed" | "plugin/failed" | "plugins/changed" | "remote/stream";
 export declare function success(id: JsonRpcId, result: unknown): JsonRpcSuccess;
 export declare function failure(id: JsonRpcId | null, code: number, message: string, data?: unknown): JsonRpcFailure;
 export declare function notification(method: SidecarNotification, params: unknown): JsonRpcNotification;
@@ -143,6 +143,26 @@ export interface ProfileInfo {
     }[];
     layers: PatchLayer[];
 }
+/** One structured index injection row a plugin contributes. */
+export type IndexInjection = {
+    kind: "global";
+    name: string;
+    value: unknown;
+} | {
+    kind: "script";
+    placement: "head" | "body";
+    text: string;
+} | {
+    kind: "script-src";
+    placement: "head" | "body";
+    src: string;
+} | {
+    kind: "script-preload";
+    src: string;
+} | {
+    kind: "style";
+    text: string;
+};
 /** Result of `initialize`. */
 export interface InitializeResult {
     protocolVersion: number;
@@ -169,6 +189,8 @@ export interface InitializeResult {
     commands: CommandDescriptor[];
     settings: SettingsNamespace[];
     clientModules: ClientModuleRow[];
+    /** Structured index rows plugins contributed for the served page. */
+    indexInjections: IndexInjection[];
     plugins: PluginRow[];
     /** Loopback host for plugin-registered HTTP routes. */
     webHost: string;

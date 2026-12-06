@@ -40,6 +40,7 @@
 mod client;
 mod config;
 mod error;
+mod http;
 mod naming;
 mod registry;
 mod resources;
@@ -61,6 +62,7 @@ pub use error::{
     MCP_SERVER_UNAVAILABLE, MCP_TIMEOUT, MCP_TOOL_ERROR, MCP_TOOL_REGISTRATION_FAILED,
     MCP_UNSUPPORTED_TASK_EXECUTION, McpError,
 };
+pub use http::StreamableHttpTransport;
 pub use naming::{MAX_PUBLIC_NAME_LENGTH, public_tool_name};
 pub use registry::{
     FailedReason, McpCloseResult, McpRegistry, McpServer, McpServerStatus, ResourceRequest,

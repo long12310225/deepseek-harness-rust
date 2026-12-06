@@ -6,7 +6,8 @@
 
 use dsh_mcp::{
     LIST_RESOURCE_TEMPLATES, LIST_RESOURCES, McpError, McpRegistry, McpServerConfig,
-    McpServerStatus, READ_RESOURCE, ToolLoading, public_tool_name, unregister_tools,
+    McpServerStatus, READ_RESOURCE, ReconnectConfig, ToolLoading, public_tool_name,
+    unregister_tools,
 };
 use dsh_tools::{
     ToolCall, ToolContext, ToolError, ToolExecutionResult, ToolPipeline, ToolRegistry,
@@ -15,6 +16,7 @@ use serde_json::{Value, json};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 fn node() -> String {
     std::env::var("NODE").unwrap_or_else(|_| "node".to_owned())
@@ -657,21 +659,121 @@ async fn resource_tools_are_absent_with_no_servers() {
     assert!(tools.names().is_empty());
 }
 
+async fn serve_http(listener: tokio::net::TcpListener) {
+    while let Ok((mut socket, _)) = listener.accept().await {
+        let mut request = Vec::new();
+        let mut buffer = [0_u8; 4096];
+        while let Ok(read) = socket.read(&mut buffer).await {
+            if read == 0 {
+                break;
+            }
+            request.extend_from_slice(&buffer[..read]);
+            if request.windows(4).any(|window| window == b"\r\n\r\n") {
+                break;
+            }
+        }
+        let text = String::from_utf8_lossy(&request);
+        let body = text
+            .split_once("\r\n\r\n")
+            .map(|(_, body)| body.to_owned())
+            .unwrap_or_default();
+        let message: Value = serde_json::from_str(body.trim()).unwrap_or(Value::Null);
+        let method = message
+            .get("method")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let id = message.get("id").cloned();
+        let response = match method {
+            "initialize" => {
+                let body = json!({
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "result": {
+                        "protocolVersion": "2024-11-05",
+                        "capabilities": {"tools": {}},
+                        "serverInfo": {"name": "http-fixture", "version": "1"},
+                    },
+                })
+                .to_string();
+                format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nMcp-Session-Id: session-http\r\nContent-Length: {}\r\n\r\n{}",
+                    body.len(),
+                    body
+                )
+            }
+            "tools/list" => {
+                let body = json!({
+                    "jsonrpc": "2.0",
+                    "id": id,
+                    "result": {"tools": []},
+                })
+                .to_string();
+                format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
+                    body.len(),
+                    body
+                )
+            }
+            _ => "HTTP/1.1 202 Accepted\r\nContent-Length: 0\r\n\r\n".to_owned(),
+        };
+        let _ = socket.write_all(response.as_bytes()).await;
+    }
+}
+
 #[tokio::test]
-async fn the_streamable_http_transport_is_refused_explicitly() {
+async fn the_streamable_http_transport_initializes_and_lists_tools() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let address = listener.local_addr().expect("addr");
+    let _server = tokio::spawn(serve_http(listener));
+
     let registry = McpRegistry::new();
-    let error = registry
+    let server = registry
         .register(McpServerConfig::streamable_http(
             "web",
-            "http://localhost:3000/mcp",
+            format!("http://{address}/mcp"),
         ))
         .await
-        .expect_err("http transport");
-    assert_eq!(
-        error.to_string(),
-        "mcp-client(web): streamable-http transport is not implemented in the Rust port"
-    );
-    assert!(registry.names().is_empty());
+        .expect("http transport");
+    assert!(server.is_connected());
+    assert!(server.public_tool_names().is_empty());
+    drop(server);
+}
+
+#[tokio::test]
+async fn a_streamable_http_server_reconnects_after_an_initial_failure() {
+    let probe = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("probe");
+    let address = probe.local_addr().expect("addr");
+    drop(probe);
+    let registry = McpRegistry::new();
+    let _ = registry
+        .register(
+            McpServerConfig::streamable_http("web", format!("http://{address}/mcp"))
+                .with_reconnect(ReconnectConfig {
+                    enabled: true,
+                    initial_delay_ms: 100,
+                    max_delay_ms: 400,
+                    max_attempts: 8,
+                }),
+        )
+        .await;
+    let server = registry.server("web").expect("contained entry");
+    tokio::time::sleep(Duration::from_millis(250)).await;
+    let listener = tokio::net::TcpListener::bind(address)
+        .await
+        .expect("rebind");
+    let _fixture = tokio::spawn(serve_http(listener));
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+    while tokio::time::Instant::now() < deadline {
+        if server.is_connected() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    panic!("server did not reconnect: {:?}", server.status());
 }
 
 #[tokio::test]

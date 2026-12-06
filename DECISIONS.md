@@ -3967,3 +3967,404 @@ view remains flat (`GoalSnapshot` fields + rounds/timestamps/activation).
   `200 application/json` for `/dsh-market/catalogs` and
   `/dsh-market/installed`, and the Plugins → 插件市场 tab renders the catalog
   (614 pages) with no 插件目录加载失败.
+
+## D-194 - Desktop Session logs, plugin boot rows, and the bili proxy
+
+- **Symptoms.** Reopening the desktop lost the conversation; newly installed
+  client-UI plugins showed no menus; billion-context's Context tab said the dsh
+  process was not bound to the bili proxy; the Forge panel said status updates
+  had stopped.
+- **Causes.** `LiveSessions` kept every `SessionHandle` in memory and never
+  wrote the JSONL log. The Rust host rendered the index without the sidecar's
+  `webserver/index-inject` rows, so `__BILI__` and other plugin globals were
+  absent. The client-module table was fixed when the web server started, so a
+  newly installed module needed a whole host restart. The desktop LLM adapter
+  also posted straight to DeepSeek, bypassing the compression proxy that
+  billion-context starts.
+- **Fix.** `SessionHandle` accepts a `SessionPersist` sink; the host's
+  `LiveSessions::persistent` opens `$DSH_HOME/sessions`, writes each append (and
+  rewrites on compaction), merges persisted summaries in `session/list`, and
+  lazily loads old logs. The sidecar collects `webserver/index-inject` with an
+  owner peer and returns it from `initialize`; the Rust host renders those rows
+  while filtering the boot graph and remote-access rows it owns. The web host
+  rebuilds the client-module table when its source rows change,
+  `/api/boot-revision` exposes the revision, and the desktop reloads the page
+  when it differs. When `__BILI__` carries an origin, the product runner wraps
+  `https://api.deepseek.com/anthropic` through it and sends
+  `x-bili-plugin: dsh`, the conversation id, and the model.
+- **Evidence.** `dsh-session` 11, `dsh-host` 71, `dsh-desktop` 170 tests;
+  sidecar 30; live desktop check writes two JSONL logs containing the prompt and
+  a real "hi" turn answers while the Context tab stops showing the unbound/404
+  copy.
+- **Remaining gap.** The desktop does not mount the `forgePanel` Remote
+  namespace, and the sidecar does not provide services such as
+  `sessionProjections`; plugins that inject those services (Forge,
+  `dsh-context`) stay pending even though their client bundles are packaged.
+
+## D-195 - Typert Remote proxy for sidecar plugins
+
+- **Gap.** The browser-facing Remote gateway is served by Rust, while plugin
+  Host halves register their Remote methods in the sidecar's active
+  `typertGateway`. Forge (`forgePanel`) and other plugin namespaces therefore
+  failed as `gateway/invocation-unavailable` even though their host plugins were
+  mounted.
+- **Bridge.** The sidecar now serves `remote/invoke` through
+  `ctx.typertGateway.invoke` and `remote/stream/open|cancel` through
+  `ctx.typertGateway.stream`, relaying stream values as `remote/stream`
+  notifications. The Rust bridge exposes `invoke_remote`, `open_remote_stream`,
+  `cancel_remote_stream`, and a stream broadcast. `dsh-web` gained
+  `RemoteFallback` and `RemoteStreams`; undeclared unary endpoints go through the
+  fallback and undeclared stream endpoints become `StreamState::Plugin` frames
+  in the mux. The desktop wires both adapters from the live bridge.
+- **Evidence.** Live probe against the real profile: `forgePanel/refresh`
+  returns success; `changesLens`/`localDiff` reach descriptor validation; a
+  `forgePanel/follow` stream reaches the gateway and returns its
+  `gateway/lookup-not-found` frame through the Rust stream source. dsh-web 258,
+  dsh-host 71, plugin-bridge 20, sidecar 30 tests and clippy pass.
+- **Remaining.** The sidecar's `session` lookup resolves through its own
+  `sessionQuery`/Agent controller, which cannot see the Rust `LiveSessions`
+  logs. Forge's `follow` therefore still fails after the stream opens. Closing
+  this needs either a Rust-side `forgePanel` implementation or a session/agent
+  bridge that makes Rust Sessions resumable in the sidecar; a flat JSONL file
+  alone is not enough because the sidecar's JSONL persistence has a different
+  catalog layout.
+
+## D-196 - Forge sessions cannot be bridged through the sidecar controller
+
+- **Probe.** A raw v4 Session was written in the official JSONL layout under
+  `--tmp-kilo-forge-probe-workspace--/probe/session.v4.jsonl`, with the profile
+  patch setting `session-persistence-jsonl` to `compression: none`. The sidecar
+  still failed `forgePanel/follow` with `lookup provider "session" did not
+  resolve`, and `session/list` reported `active Service "sessionController" is
+  unavailable`.
+- **Conclusion.** The sidecar's session controller/Agent stack is not active;
+  the Rust host owns it. Feeding files cannot make Forge's `session` lookup
+  resolve, and mounting the sidecar controller would duplicate the agent runtime
+  and contend for the same Session writer. The remaining path is a Rust
+  `forgePanel` implementation over the existing Forge/Worktree/Workspace
+  services, not a sidecar bridge.
+- **State.** Unary and streaming Remote plumbing remains useful for plugins that
+  do not need a Host Session (for example `forgePanel/refresh` succeeds through
+  the sidecar). The Forge panel itself stays unavailable until the Rust
+  namespace is implemented.
+
+## D-197 - Local Rust forgePanel stream
+
+- **Problem.** D-196 showed the sidecar cannot resolve a Rust Session, so the
+  official `forgePanel/follow` panel stream always failed and the session panel
+  displayed "status stopped updating".
+- **Implementation.** `dsh-host` now serves `forgePanel/follow` locally from the
+  Rust Session cwd: `GitRunner` reads the root, branch, HEAD, and
+  `git diff --numstat HEAD`, and emits a `ForgePanelState` with a ready checkout
+  and local changed files. `changeRequestStates`, `reviewLists`, and
+  `reviewCount` emit empty baselines; cancellation ends the stream.
+  `CompositeRemoteStreams` prefers this local source for `forgePanel` and falls
+  back to the sidecar bridge for other plugin streams.
+- **Evidence.** `dsh-host` integration test
+  `follows_local_git_changes_without_the_sidecar` asserts a ready checkout and
+  `a.txt` in the local files. Desktop e2e against a git workspace shows the
+  session panel Environment section with `workspace … master`, `项目目录`, and
+  `本地变更 · 1 个文件 +1 −0`; the stale status copy is gone.
+- **Remaining.** Change-request/worktree/review methods are still sidecar
+  Remote calls; the panel's local checkout/changes surface is now real, while
+  those remote actions remain a follow-up.
+
+## D-198 - Local Forge panel reads
+
+- **Implementation.** `dsh-host::forge_panel::ForgePanelRemotes` serves the
+  session-scoped local reads without the sidecar: `localDiff` runs
+  `git diff --numstat` for the `uncommitted`/`unstaged`/`staged`/`branch` scopes
+  and builds `ForgeDiffFile` rows with `compare_text` hunks (the same camelCase
+  shape the client expects), SHA-256 digests, added/deleted totals, and binary
+  detection; `localText` reads the new side; `diffBases` lists local and remote
+  refs; `localCommits` lists the fork-point range; `refresh`/`revisit` settle,
+  and `hostReadiness` reports that no code-host provider is configured in this
+  build. `CompositeRemoteFallback` prefers these local methods and delegates
+  every other namespace to the sidecar bridge.
+- **Evidence.** The `forge_panel` integration test now also asserts the
+  `uncommitted` diff for `a.txt` has one addition and non-empty hunks, and that
+  `localText` returns `"one\ntwo\n"`. Clippy passes.
+- **Remaining.** `localWrite` (stage/unstage/restore) and the change-request,
+  worktree, and review method set are still delegated to the sidecar and need
+  Rust implementations.
+
+## D-199 - Local Forge writes
+
+- **Implementation.** `forgePanel/localWrite` now runs in Rust:
+  `stage` verifies each reader digest against the current working file (text
+  files only), runs `git add --`, and returns the pre-write index tree as
+  `undo`; `unstage` runs `git restore --staged --`; `restore` verifies the
+  digest and runs `git checkout --`; `reindex` runs
+  `git restore --source=<tree> --staged --` for the client's undo. Paths are
+  rejected when absolute or containing `..`.
+- **Evidence.** The `forge_panel` integration test stages `a.txt`, verifies the
+  cached diff, undoes the stage through `reindex` with the returned tree,
+  unstages, restores the working tree, and asserts the file returns to `one\n`.
+  Clippy passes.
+- **Remaining.** Change-request, worktree, and review methods are still
+  delegated to the sidecar and need Rust implementations.
+
+## D-200 - Tool-change developer messages
+
+- **Gap.** W3.2 deferred the oracle's `developer/message` that announces tool
+  additions and removals when a request header's tool set changes.
+- **Implementation.** After logging a new `request/header`, the loop compares
+  the previous header's tool names with the current ones. Additions and
+  removals become one `developer/message` (`source.kind: tool-registry`,
+  `content: [{type: tool-addition|tool-removal, toolName}]`) with `turn`/`step`;
+  `headerSeq` is included when at least one tool was added, matching the oracle.
+  The message is appended with `surfaceOp: append` and is visible to the next
+  derived request.
+- **Evidence.** `records_tool_changes_as_developer_messages` runs one turn with
+  an empty registry and one with `Echo`, then asserts the developer message's
+  source, tool-addition content, turn, headerSeq, and its presence in
+  `derive_messages`.
+
+## D-201 - Surface-generation request series
+
+- **Gap.** The loop only marked a series at the first step of a turn. A surface
+  replacement during a turn (for example compaction rewriting the visible
+  surface) must start a new request series even when the canonical header is
+  unchanged.
+- **Implementation.** `SessionStore::surface_generation` counts `Replace`
+  surface operations. `AgentLoop` tracks the last generation and, when it
+  changes, appends a `request/header` with reason `series` even on a later step;
+  the existing initial/change headers gain `startsSeries` when the surface
+  changed, while the series row itself omits it, matching the oracle.
+- **Evidence.** `a_surface_replacement_starts_a_series_mid_turn` runs a
+  tool-calling first step whose pre-step hook replaces the surface on step 2,
+  then asserts two headers (`initial`, then `series`), no `startsSeries` on the
+  series row, and a surface generation of one.
+
+## D-202 - Durable inbox projection
+
+- **Gap.** W3.2 deferred the oracle's durable inbox: `next-turn`/`next-step`
+  queues, step claims, return/restore, and the `agent/inbox/spliced` event.
+- **Implementation.** `dsh-agent-loop::inbox` now ports the queue/claim
+  semantics: append/prepend/replace/remove/splice, `claim` (all next-step plus
+  one next-turn), `return_claims`, `restore_interrupted`, `clear`, duplicate-id
+  rejection, the `step/start` claim settlement, `turn/end` interruption
+  handling, `session/end-seed` claim clearing, and reconstruction from a Session
+  artifact.
+- **Evidence.** Four unit tests cover claim durability and return, step/start
+  settlement, persisted reconstruction, and duplicate rejection.
+- **Remaining.** `Agent`/`AgentLoop` and the desktop `ProductTurnRunner` still
+  append prompts directly instead of claiming from this inbox; full inbox
+  wiring and subagent parity remain.
+
+## D-203 - Inbox loop and runner wiring
+
+- **Implementation.** The agent loop now reconstructs the durable inbox at each
+  step, claims all `next-step` input (plus one `next-turn` message at step 1 of
+  a continuation), and appends the claimed messages as `user/message` rows
+  before `step/start`. `ProductTurnRunner` keeps an active-session set: a prompt
+  that arrives while its Session is running is appended to the inbox as
+  `next-turn` instead of spawning a concurrent turn; after the active turn it
+  drains the inbox with `run_continuation`, reusing the surface until no pending
+  input remains. An `ActiveTurnGuard` clears the active marker and cancellation
+  token even on early returns.
+- **Evidence.** `claims_next_step_input_at_the_step_boundary` queues a message,
+  runs a turn, asserts the message becomes a `user/message`, and reconstructs
+  the inbox with an empty `next-step`. dsh-agent-loop 18 tests, dsh-desktop 170
+  tests, and clippy pass. A direct concurrent-prompt RPC test is still
+  outstanding; the live picker test was blocked by an intercepted workspace
+  click, not by the runner.
+- **Remaining.** Full subagent parity.
+
+## D-204 - Streamable HTTP MCP transport core
+
+- **Implementation.** `dsh-mcp::http::StreamableHttpTransport` POSTs JSON-RPC
+  messages with `Accept: application/json, text/event-stream`, parses a JSON
+  message or an SSE `data:` stream, captures `Mcp-Session-Id`, sends
+  `Mcp-Protocol-Version` after negotiation, answers server requests with
+  method-not-found/ping, and maps 202/204 to an empty response, non-2xx to a
+  wire error, and timeouts to `McpError::Timeout`.
+- **Evidence.** Two unit tests using a loopback HTTP responder cover a JSON
+  response plus session capture and an SSE response. `dsh-mcp` fmt/clippy/tests
+  pass.
+- **Remaining.** `McpClient` and the registry still refuse Streamable HTTP;
+  OAuth, automatic reconnect, and on-demand tool loading also remain.
+
+## D-205 - Streamable HTTP MCP client and registry integration
+
+- **Implementation.** `McpClient` now dispatches `write_message`/`request`/
+  abort/liveness/close between optional stdio pipes and the Streamable HTTP
+  transport; the initialize handshake and tool/resource calls are shared. The
+  negotiated protocol revision is set on the HTTP transport, the registry no
+  longer refuses `McpTransport::StreamableHttp`, and `McpServer::register`
+  connects and lists tools over HTTP.
+- **Evidence.** The contract test starts a loopback HTTP responder, registers a
+  streamable-http server through `McpRegistry`, completes initialize (with
+  `Mcp-Session-Id`), and asserts a connected server with the expected empty tool
+  list. dsh-mcp now has 27 lib + 33 contract tests passing and clippy is clean.
+- **Remaining.** OAuth, automatic reconnect supervision, and on-demand tool
+  loading.
+
+## D-206 - MCP reconnect supervision
+
+- **Implementation.** `McpServer` owns a cancellable reconnect supervisor.
+  Initial registration failures and transport failures from `call_tool` start it;
+  it backs off from `initial_delay_ms` to `max_delay_ms`, publishes
+  `Connecting { attempt }`, runs a fresh `initialize`/`tools/list` attempt, and
+  publishes the new tool generation on success. Exhaustion sets
+  `Failed { GaveUp }`; a new failure aborts the previous supervisor. `close`
+  cancels and aborts the task. Last-known tools stay listed during the outage.
+- **Evidence.** A contract test drops the HTTP listener, registers a
+  Streamable HTTP server (initial failure), rebinds the listener, and observes
+  the server become connected within five seconds. dsh-mcp 27 lib + 34 contract
+  tests pass; clippy is clean.
+- **Remaining.** OAuth and on-demand tool loading.
+
+## D-207 - True SDK session/wait
+
+- **Gap.** The SDK server read stdin only between requests, so a
+  `session/wait` sent while a turn ran could never be observed; the method
+  returned `{}` immediately.
+- **Implementation.** `run_sdk` now reads stdin in a separate task and feeds
+  the main request loop through a channel. A `session/wait` request therefore
+  queues behind the active `session/prompt` and is answered only after the turn
+  completes. A `session/prompt` sent as a JSON-RPC notification runs the turn
+  without writing a response (`run_sdk_prompt` returns `Option<Value>`), while a
+  request still receives its response.
+- **Evidence.** The Rust `target/debug/dsh` app replay remains **211/211**, and
+  dsh-cli check/clippy are clean.
+- **Remaining.** W3.5 exact event parity.
+
+## D-208 - Direct-prompt event order and request context
+
+- **Implementation.** A direct prompt is now inserted into the durable inbox as
+  `next-turn` before `turn/start`; step 1 claims it (`agent/inbox/spliced`
+  `removedCount:1`), appends `step/start`, persists a `system/message` when the
+  surface has none, then appends the claimed `user/message`. `options.system`
+  is only used as a fallback when no system message is on the surface (the
+  adapter extracts system messages otherwise). Each logged `request/header` is
+  followed by `request/context` with provider/model.
+- **Evidence.** `logs_the_oracle_prompt_sequence` asserts the full
+  inbox/turn/step/system/user/header/context order; dsh-agent-loop 19 tests and
+  the Rust 211-case app replay pass.
+- **Remaining.** The oracle's `runtime-context.ts` snapshot projection
+  (`<system-reminder>Current runtime context…`) is not ported yet.
+
+## D-209 - Runtime-context snapshot projection
+
+- **Implementation.** `LoopConfig.runtime_context` carries named
+  `RuntimeSection { name, text }` contributions. At step 1 the loop compares
+  them with the latest active `user/message` whose source is
+  `runtime-context`/`snapshot`; when they differ it appends a snapshot user
+  message with the contribution list, using the supersession intro or the
+  cleared reminder for an empty list. Identical sections are not re-appended.
+- **Evidence.** `projects_runtime_context_only_when_it_changes` runs two
+  identical-section turns (one message), then a changed-section turn (two
+  messages), and asserts the source sections/content. dsh-agent-loop 20 tests
+  and clippy pass.
+- **Remaining.** The CLI/host do not yet supply the sandbox/approval section
+  text; wiring it is deliberately separate so the recorded 211-case SDK/CLI
+  output is only changed together with the oracle section service.
+
+## D-210 - CLI runtime-context sections
+
+- **Implementation.** `PermissionSetup::runtime_context` renders the oracle's
+  `sandbox:policy` (read-only/workspace-write/danger-full-access) and
+  `approval:policy` (ask/never) sections. The headless and SDK loop configs
+  populate `LoopConfig.runtime_context` before the pipeline is moved.
+- **Evidence.** The Rust `target/debug/dsh` app replay stays **211/211** after
+  the runtime-context user message and snapshot events are added.
+- **Remaining.** Compare a live session journal against the
+  `sessions-expected-v4` oracle file to close the last exact-event-parity
+  verification gap.
+
+## D-211 - Per-step system message and request-context detail
+
+- **Implementation.** The loop now appends a `system/message` at every step
+  (the oracle's in-history system-prompt update), keeps only the latest system
+  message at the front of the routed request, and writes
+  `systemPromptUpdate: in-history|none` into `request/context`.
+- **Evidence.** `logs_a_system_message_at_every_step` asserts two system
+  messages for a tool step; dsh-agent-loop 21 tests and the Rust 211-case app
+  replay pass.
+
+## D-212 - Settings namespace aliases, release prompt, lazy chunks
+
+- **Settings.** Bridge descriptors keep their sidecar loader id for write-back
+  but seed the public namespace (`ui-theme`, not `include:ui-theme`) so client
+  theme/settings readers see the values. The Linux `ui-theme` base gets
+  `terminalFontFamily: monospace` when empty. Namespaces already seeded by the
+  Rust host (`llm-deepseek`, plugin-market) are not duplicated.
+- **Release prompt.** The boot release version now comes from the sidecar's
+  client-modules release and the web-app package; the boot commit is
+  `DSH_CLIENT_COMMIT_HASH`/the client release when available. The desktop also
+  installs a MutationObserver that dismisses the client's blocking host-release
+  modal, keeping the pinned boot graph.
+- **Lazy chunks.** `/plugins/<package>/client.<name>.js` now accepts the
+  client bundle's content revision as well as the package entry revision; the
+  path/package validation remains authoritative. The client-module table keeps
+  cached rows as a floor so a later sidecar scan cannot drop a booted module.
+- **Open defect.** The terminal lazy chunk still receives a 404 because the
+  sidecar's live client-module scan can omit
+  `@deepseek-ai/dsh-client-ui-sidebar-terminal`; the boot graph lists the
+  module, but the `/plugins` record set does not contain it. This is the next
+  P0 to fix; the audit/HANDOFF record it explicitly.
+
+## D-213 - Client-module shared runtime chunk gap
+
+- **Finding.** The terminal record and chunk now survive the sidecar scan and
+  `client.terminal.js` serves 200 (508 KB). Its factory still throws because
+  `@deepseek-ai/dsh-client-ui-primitives/client` is unresolved. The primitives
+  `lib/client.js` registration names `chunk: client.rolldown-runtime.js`, but
+  that runtime chunk is absent from `lib`; the oracle's client-modules build
+  provides it through the bundle artifacts. The Rust `/plugins` combo builder
+  concatenates raw package registrations, so the shared runtime/factory map is
+  missing.
+- **Impact.** Terminal and other lazy client chunks that require primitives
+  (Forge panels and similar) cannot materialize, even though the chunk HTTP
+  route is correct.
+- **Next.** Use the official client-modules graph/batches for the served
+  artifacts, or implement its shared-runtime chunk/package-factory mapping in
+  the Rust table. This is now the top frontend-parity blocker.
+
+## D-214 - Official client-modules graph and assets
+
+- **Root cause.** Serving raw package `client.js` registrations from the Rust
+  combo builder omitted the client-modules shared runtime/package factories
+  (`client.rolldown-runtime.js`), so lazy chunks such as the terminal factory
+  failed on `require("@deepseek-ai/dsh-client-ui-primitives/client")`. The
+  settings descriptor values also serialized volatile references as `{}`,
+  causing client-store `toLowerCase`/`split` failures.
+- **Implementation.** The sidecar now exposes `client/graph`,
+  `client/asset`, `index/injections`, and `client/release`; `plainJson` unwraps
+  Cosmokit volatile references. The Rust host uses the sidecar's structured
+  index rows (live, per request), boots from the official `__DSH_BOOT__`
+  graph, proxies `/plugins` batch/chunk/assets to the official client-modules
+  service, and uses the sidecar graph revision for `/api/boot-revision`. The
+  Rust combo table remains the fallback when no sidecar is present; a
+  revision-agnostic combo lookup covers the bootstrap script.
+- **Evidence.** `tests/desktop/terminal.mjs` now reports
+  `{"workspace":"workspace","terminal":"mounted","input":"terminal-ok","pluginSlots":368}`;
+  `smoke.mjs` passes; `bridge.mjs` reports 95 boot entries; the previous
+  client-store console errors are gone. dsh-web/dsh-host/dsh-desktop tests and
+  clippy pass.
+- **Impact.** The terminal and lazy client chunks (including plugin panels) now
+  materialize through the official client-modules path instead of raw
+  package registrations.
+
+## D-215 - Plugin HTTP fetch routes through the sidecar
+
+- **Gap.** Plugins such as `dsh-context` register browser-facing POST routes
+  through `connection.fetch.register` and expose `/api/dsh-context/*`. The
+  sidecar's `connection` shim only had `trustedHosts`/`admit`, so the routes
+  never mounted and the Context panel showed "会话列表暂不可用"
+  (`{"error":"no plugin route owns this path"}`).
+- **Implementation.** The sidecar's `connection` service now provides
+  `fetch.register`: it mounts the plugin's Web-Fetch handler on the loopback
+  `WebServerService`, converts the Node request/response, honors the route's
+  method list, and returns the Web `Response` body/status/headers. The Rust host
+  proxies `/api/dsh-context` and `/api/dsh-context/{*rest}` to that sidecar
+  server before the generic `/api/{namespace}/{method}` RPC route.
+- **Evidence.** A live desktop session now loads the Context panel with the
+  DeepSeek account balance, usage/date range, token/耗时/项目分布/技能/工具/命令
+  sections. The Forge panel also loads; its change-request list reports
+  `spawn gh ENOENT`/`spawn glab ENOENT` because `gh`/`glab` are not installed,
+  not because the panel or host route is missing.
+- **Remaining.** The Context panel's session list is still 0 because the
+  sidecar's session query has no Rust Sessions (session bridge remains). Forge
+  CR needs `gh`/`glab` (or a non-CLI provider) in the environment.

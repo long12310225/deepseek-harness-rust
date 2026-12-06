@@ -21,7 +21,8 @@ use tokio::sync::{Mutex, broadcast, oneshot, watch};
 use crate::error::{BridgeError, RpcFailure, ServiceError};
 use crate::protocol::{
     self, CommandDisposed, CommandRegistered, EventFrame, PluginFailure, PluginNotification,
-    PluginsChanged, RpcErrorFrame, SettingsChanged, ToolDisposed, ToolRegistered, WatchOptions,
+    PluginsChanged, RemoteStreamFrame, RpcErrorFrame, SettingsChanged, ToolDisposed,
+    ToolRegistered, WatchOptions,
 };
 use crate::service::ServiceHost;
 
@@ -448,6 +449,9 @@ impl SidecarClient {
                 .ok(),
             "plugins/changed" => serde_json::from_value::<PluginsChanged>(params.clone())
                 .map(PluginNotification::PluginsChanged)
+                .ok(),
+            "remote/stream" => serde_json::from_value::<RemoteStreamFrame>(params.clone())
+                .map(PluginNotification::RemoteStream)
                 .ok(),
             _ => None,
         };

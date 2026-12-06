@@ -7,7 +7,7 @@
 //! server never touch another server's connection or tools.
 
 use crate::client::{McpClient, McpToolInfo, ServerCapabilities};
-use crate::config::{McpServerConfig, McpTransport, ToolLoading};
+use crate::config::{McpServerConfig, ToolLoading};
 use crate::error::{MCP_TIMEOUT, McpError};
 use crate::resources::resource_servers_section;
 use crate::tool::{DiscoveredTool, McpTool};
@@ -141,6 +141,12 @@ pub struct McpServer {
     config: McpServerConfig,
     client: Mutex<Option<McpClient>>,
     state: RwLock<ServerState>,
+    supervisor: Mutex<Option<ReconnectSupervisor>>,
+}
+
+struct ReconnectSupervisor {
+    cancel: tokio_util::sync::CancellationToken,
+    task: tokio::task::JoinHandle<()>,
 }
 
 impl McpServer {
@@ -149,6 +155,7 @@ impl McpServer {
             name: config.server_name.clone(),
             config,
             client: Mutex::new(None),
+            supervisor: Mutex::new(None),
             state: RwLock::new(ServerState {
                 tools: Vec::new(),
                 status: McpServerStatus::Connecting { attempt: 0 },
@@ -235,9 +242,58 @@ impl McpServer {
         };
     }
 
+    async fn spawn_reconnect(self: &Arc<Self>) {
+        if let Some(previous) = self.supervisor.lock().await.take() {
+            previous.cancel.cancel();
+            previous.task.abort();
+        }
+        let policy = self.config.reconnect.clone();
+        if !policy.enabled {
+            return;
+        }
+        let server = Arc::clone(self);
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let task_cancel = cancel.clone();
+        let task = tokio::spawn(async move {
+            let mut attempt = 0_u64;
+            let mut last_error = None;
+            loop {
+                if attempt >= policy.max_attempts {
+                    break;
+                }
+                let shift = u32::try_from(attempt.min(20)).unwrap_or(20);
+                let delay = policy
+                    .initial_delay_ms
+                    .saturating_mul(1_u64 << shift)
+                    .min(policy.max_delay_ms);
+                tokio::select! {
+                    () = task_cancel.cancelled() => return,
+                    () = tokio::time::sleep(Duration::from_millis(delay)) => {}
+                }
+                attempt += 1;
+                server.state_write().status = McpServerStatus::Connecting { attempt };
+                match server.attempt_connect().await {
+                    Ok(()) => return,
+                    Err(error) => last_error = Some(error),
+                }
+            }
+            let mut state = server.state_write();
+            state.status = McpServerStatus::Failed {
+                reason: FailedReason::GaveUp,
+                last_error: last_error.map(|error| error.to_string()),
+            };
+        });
+        *self.supervisor.lock().await = Some(ReconnectSupervisor { cancel, task });
+    }
+
     /// Connect and publish the initial tool generation.
     async fn connect(&self) -> Result<(), McpError> {
         self.state_write().status = McpServerStatus::Connecting { attempt: 0 };
+        self.attempt_connect().await
+    }
+
+    /// One connection attempt; publishes the generation on success.
+    async fn attempt_connect(&self) -> Result<(), McpError> {
         let work = async {
             let mut client = McpClient::connect(&self.config).await?;
             let instructions = attributed_instructions(&self.name, client.instructions());
@@ -281,16 +337,13 @@ impl McpServer {
                 };
                 Ok(())
             }
-            Err(error) => {
-                self.record_failure(&error);
-                Err(error)
-            }
+            Err(error) => Err(error),
         }
     }
 
     /// Call one tool by its raw wire name.
     pub async fn call_tool(
-        &self,
+        self: &Arc<Self>,
         raw_name: &str,
         arguments: &serde_json::Value,
     ) -> Result<serde_json::Value, McpError> {
@@ -306,6 +359,7 @@ impl McpServer {
                 drop(guard);
                 let error = McpError::disconnected(&self.name);
                 self.record_failure(&error);
+                self.spawn_reconnect().await;
                 return Err(error);
             }
             match guard.as_mut() {
@@ -318,6 +372,7 @@ impl McpServer {
         {
             self.client.lock().await.take();
             self.record_failure(error);
+            self.spawn_reconnect().await;
         }
         outcome
     }
@@ -420,6 +475,10 @@ impl McpServer {
 
     /// Close the connection and withdraw the current tool generation.
     pub async fn close(&self) {
+        if let Some(supervisor) = self.supervisor.lock().await.take() {
+            supervisor.cancel.cancel();
+            supervisor.task.abort();
+        }
         let confirmed = {
             let mut client = self.client.lock().await;
             match client.as_mut() {
@@ -509,12 +568,6 @@ impl McpRegistry {
     /// `fail_on_startup_error` to decide whether to remove it.
     pub async fn register(&self, config: McpServerConfig) -> Result<Arc<McpServer>, McpError> {
         config.validate().map_err(McpError::Config)?;
-        if matches!(config.transport, McpTransport::StreamableHttp { .. }) {
-            return Err(McpError::UnsupportedTransport {
-                server: config.server_name.clone(),
-                transport: "streamable-http",
-            });
-        }
         if config.tool_loading == ToolLoading::OnDemand {
             return Err(McpError::UnsupportedToolLoading {
                 server: config.server_name.clone(),
@@ -530,6 +583,10 @@ impl McpRegistry {
         let name = config.server_name.clone();
         let server = Arc::new(McpServer::new(config));
         let outcome = server.connect().await;
+        if let Err(error) = &outcome {
+            server.record_failure(error);
+            server.spawn_reconnect().await;
+        }
         let duplicate = {
             let mut servers = self
                 .servers

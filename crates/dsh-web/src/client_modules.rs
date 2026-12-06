@@ -530,334 +530,31 @@ pub struct ClientModuleTable {
     built: Mutex<HashMap<String, Arc<Vec<u8>>>>,
 }
 
-impl ClientModuleTable {
-    /// A table with no rows.
-    #[must_use]
-    pub fn empty(release: Option<BootRelease>) -> Self {
-        Self {
-            records: Vec::new(),
-            by_id: HashMap::new(),
-            routes: HashMap::new(),
-            graph: WebBootGraph::compose(release, Vec::new(), Vec::new()),
-            built: Mutex::new(HashMap::new()),
-        }
-    }
+/// One `/plugins` response produced by the official client-modules service.
+#[derive(Debug)]
+pub struct ClientAsset {
+    /// HTTP status.
+    pub status: u16,
+    /// Response headers in emission order.
+    pub headers: Vec<(String, String)>,
+    /// Response body.
+    pub body: Vec<u8>,
+}
 
-    /// Compose one table from source rows: order the entries by the module
-    /// graph, partition them into batch combos, and advertise every combo, its
-    /// map, and every entry's own single-resource combo.
+/// Async source for official client-module assets (batches, chunks, runtime).
+#[async_trait::async_trait]
+pub trait ClientAssetSource: Send + Sync + std::fmt::Debug {
+    /// Fetch one `/plugins` URL; `Ok(None)` means the source does not know it.
     ///
     /// # Errors
     ///
-    /// Returns the oracle's diagnostic for a duplicate id, a stage-one row that
-    /// isolates its scripts, a missing bundle, a self-requesting or cyclic
-    /// module graph, and a row whose combo URL alone exceeds
-    /// [`MAX_COMBO_URL_BYTES`].
-    pub fn build(release: Option<BootRelease>, rows: Vec<ClientModuleRow>) -> Result<Self, String> {
-        let mut records = Vec::with_capacity(rows.len());
-        let mut by_id = HashMap::with_capacity(rows.len());
-        for row in rows {
-            if by_id.contains_key(&row.id) {
-                return Err(format!(
-                    "client-modules: duplicate client-module row \"{}\"",
-                    row.id
-                ));
-            }
-            if row.isolation == Some(ClientIsolation::Script) && row.immediately {
-                return Err(format!(
-                    "client-modules: {} is a stage-one (immediately) row and cannot isolate its scripts",
-                    row.id
-                ));
-            }
-            let bundle = std::fs::read(&row.bundle).map_err(|_| {
-                format!(
-                    "client-modules: client bundle not found; {CLIENT_BUNDLE_BUILD_INSTRUCTION}:\n  package: {}\n  path: {}",
-                    row.id,
-                    row.bundle.display()
-                )
-            })?;
-            let url = combo_reference(std::slice::from_ref(&row.id), &row.rev, false);
-            by_id.insert(row.id.clone(), records.len());
-            records.push(ClientModuleRecord {
-                entry: WebBootEntry {
-                    id: row.id,
-                    url,
-                    rev: row.rev,
-                    inject: row.inject,
-                    immediately: row.immediately,
-                    external: row.external,
-                    isolation: row.isolation,
-                },
-                bundle,
-                client_path: row.bundle,
-                assets: row.assets,
-            });
-        }
-
-        let entries = records
-            .iter()
-            .map(|record| record.entry.clone())
-            .collect::<Vec<_>>();
-        let ordered = order_by_module_graph(&entries)?;
-        let bootstrap = ordered
-            .iter()
-            .filter(|entry| entry.id == CLIENT_MODULES_ID)
-            .filter_map(|entry| by_id.get(&entry.id).copied())
-            .collect::<Vec<_>>();
-        let application = ordered
-            .iter()
-            .filter(|entry| entry.id != CLIENT_MODULES_ID)
-            .filter(|entry| entry.isolation != Some(ClientIsolation::Script))
-            .filter_map(|entry| by_id.get(&entry.id).copied())
-            .collect::<Vec<_>>();
-
-        let mut batches = Vec::new();
-        let mut routes = HashMap::new();
-        for indices in partition_combo_records(&records, &bootstrap)? {
-            let artifact = build_batch(&records, &indices, WebBootBatchPhase::Bootstrap);
-            advertise(&mut routes, &artifact);
-            batches.push(artifact.descriptor());
-        }
-        for indices in partition_combo_records(&records, &application)? {
-            let artifact = build_batch(&records, &indices, WebBootBatchPhase::Application);
-            advertise(&mut routes, &artifact);
-            batches.push(artifact.descriptor());
-        }
-        for index in 0..records.len() {
-            let artifact = build_combo(&records, &[index], Some(&records[index].entry.rev));
-            routes.entry(artifact.url.clone()).or_insert(ComboRoute {
-                ids: artifact.entries.clone(),
-                rev: artifact.rev.clone(),
-                source_map: false,
-            });
-            routes
-                .entry(artifact.source_map_url.clone())
-                .or_insert(ComboRoute {
-                    ids: artifact.entries,
-                    rev: artifact.rev,
-                    source_map: true,
-                });
-        }
-
-        let graph = WebBootGraph::compose(release, ordered, batches);
-        Ok(Self {
-            records,
-            by_id,
-            routes,
-            graph,
-            built: Mutex::new(HashMap::new()),
-        })
-    }
-
-    /// The composed boot graph.
-    #[must_use]
-    pub fn graph(&self) -> &WebBootGraph {
-        &self.graph
-    }
-
-    /// The advertised URL of one entry's own combo, when the entry exists.
-    #[must_use]
-    pub fn entry_url(&self, id: &str) -> Option<&str> {
-        self.by_id
-            .get(id)
-            .map(|index| self.records[*index].entry.url.as_str())
-    }
-
-    /// Answer one `/plugins` request: method check, then package assets, then
-    /// an advertised combo, then a current-revision package-local chunk, then
-    /// 404.
-    #[must_use]
-    pub fn respond(
+    /// Returns a diagnostic when the sidecar transport fails.
+    async fn asset(
         &self,
         method: &str,
-        path: &str,
-        query: Option<&str>,
+        url: &str,
         if_none_match: Option<&str>,
-    ) -> PluginResponse {
-        if method != "GET" && method != "HEAD" {
-            return PluginResponse::method_not_allowed();
-        }
-        if let Some((package, asset_path)) = package_asset_path(path) {
-            return self.asset_response(method, package, asset_path, if_none_match);
-        }
-        let request_url = match query {
-            Some(query) => format!("{path}?{query}"),
-            None => path.to_owned(),
-        };
-        let Some(route) = self.routes.get(&request_url) else {
-            return self
-                .chunk_response(&request_url)
-                .unwrap_or_else(PluginResponse::not_found);
-        };
-        let Some(bytes) = self.combo_body(&request_url, route) else {
-            return PluginResponse::not_found();
-        };
-        let content_type = if route.source_map {
-            "application/json; charset=utf-8"
-        } else {
-            "text/javascript; charset=utf-8"
-        };
-        PluginResponse {
-            status: 200,
-            headers: vec![
-                ("content-type", content_type.to_owned()),
-                ("cache-control", IMMUTABLE_CACHE.to_owned()),
-            ],
-            body: (method == "GET").then(|| bytes.as_ref().clone()),
-        }
-    }
-
-    /// Materialize one combo body once per process.
-    fn combo_body(&self, request_url: &str, route: &ComboRoute) -> Option<Arc<Vec<u8>>> {
-        if let Ok(built) = self.built.lock()
-            && let Some(bytes) = built.get(request_url)
-        {
-            return Some(Arc::clone(bytes));
-        }
-        let mut resources = Vec::with_capacity(route.ids.len());
-        for id in &route.ids {
-            let index = self.by_id.get(id)?;
-            resources.push(BundleResource::of(&self.records[*index]));
-        }
-        let bytes = if route.source_map {
-            build_combo_source_map(&resources, "client.js")
-        } else {
-            build_combo_script(&resources, &combo_search(&route.ids, &route.rev, true))
-        };
-        let bytes = Arc::new(bytes.into_bytes());
-        if let Ok(mut built) = self.built.lock() {
-            built.insert(request_url.to_owned(), Arc::clone(&bytes));
-        }
-        Some(bytes)
-    }
-
-    /// Answer one package-asset request; unexported, `.`/`..`, missing, and
-    /// directory paths answer 404.
-    fn asset_response(
-        &self,
-        method: &str,
-        package: &str,
-        asset_path: &str,
-        if_none_match: Option<&str>,
-    ) -> PluginResponse {
-        let Some(index) = self.by_id.get(package) else {
-            return PluginResponse::not_found();
-        };
-        let Some(root) = &self.records[*index].assets else {
-            return PluginResponse::not_found();
-        };
-        if asset_path.is_empty() {
-            return PluginResponse::not_found();
-        }
-        let decoded = crate::server::percent_decode(asset_path);
-        // Node reads `#` and `?` in an exports subpath as URL syntax, so those
-        // requests never name a file.
-        if decoded.contains('#') || decoded.contains('?') {
-            return PluginResponse::not_found();
-        }
-        let Some(media_type) = package_asset_media_type(&decoded) else {
-            return PluginResponse::not_found();
-        };
-        // `resolve_under` decodes the request path once and refuses traversal,
-        // absolute paths, and drive-qualified segments.
-        let Some(file) = crate::server::resolve_under(root, asset_path) else {
-            return PluginResponse::not_found();
-        };
-        if !file.is_file() {
-            return PluginResponse::not_found();
-        }
-        let etag = format!("\"{asset_path}\"");
-        let mut headers = vec![
-            ("content-type", media_type.to_owned()),
-            ("cache-control", IMMUTABLE_CACHE.to_owned()),
-            ("etag", etag.clone()),
-            ("x-content-type-options", "nosniff".to_owned()),
-        ];
-        if media_type == "image/svg+xml" {
-            headers.push(("content-security-policy", "script-src 'none'".to_owned()));
-        }
-        if if_none_match == Some(etag.as_str()) {
-            return PluginResponse {
-                status: 304,
-                headers,
-                body: None,
-            };
-        }
-        if method == "HEAD" {
-            return PluginResponse {
-                status: 200,
-                headers,
-                body: None,
-            };
-        }
-        match std::fs::read(&file) {
-            Ok(body) => PluginResponse {
-                status: 200,
-                headers,
-                body: Some(body),
-            },
-            Err(_) => PluginResponse::not_found(),
-        }
-    }
-
-    /// Build one package-local chunk response for an exact current-revision URL.
-    fn chunk_response(&self, request_url: &str) -> Option<PluginResponse> {
-        let pathname = request_url.split('?').next().unwrap_or(request_url);
-        for record in &self.records {
-            let prefix = format!("{PLUGIN_ROUTE}/{}/", record.entry.id);
-            let Some(requested) = pathname.strip_prefix(&prefix) else {
-                continue;
-            };
-            let source_map = requested.ends_with(".map");
-            let file_name = if source_map {
-                requested.strip_suffix(".map")?
-            } else {
-                requested
-            };
-            // The Node Client entry and its split chunks share this directory
-            // but must never be served as browser factory scripts.
-            if !is_client_chunk_file(file_name)
-                || file_name == "client.node.js"
-                || file_name.starts_with("client.node.")
-            {
-                return None;
-            }
-            let expected = chunk_url(&record.entry.id, file_name, &record.entry.rev, source_map);
-            if normalize_request_url(request_url) != normalize_request_url(&expected) {
-                continue;
-            }
-            let client_path = record.client_path.parent()?.join(file_name);
-            let bundle = std::fs::read(&client_path).ok()?;
-            let resource = BundleResource {
-                id: &record.entry.id,
-                rev: &record.entry.rev,
-                file_name,
-                bundle: &bundle,
-            };
-            let body = if source_map {
-                build_combo_source_map(std::slice::from_ref(&resource), file_name)
-            } else {
-                build_combo_script(
-                    std::slice::from_ref(&resource),
-                    &chunk_map_reference(file_name, &record.entry.rev),
-                )
-            };
-            let content_type = if source_map {
-                "application/json; charset=utf-8"
-            } else {
-                "text/javascript; charset=utf-8"
-            };
-            return Some(PluginResponse {
-                status: 200,
-                headers: vec![
-                    ("content-type", content_type.to_owned()),
-                    ("cache-control", IMMUTABLE_CACHE.to_owned()),
-                ],
-                body: Some(body.into_bytes()),
-            });
-        }
-        None
-    }
+    ) -> Result<Option<ClientAsset>, String>;
 }
 
 /// One bundle borrowed for combo composition.
@@ -1447,6 +1144,361 @@ pub fn boot_injections(graph: &WebBootGraph) -> Vec<IndexInjection> {
         value: graph.to_wire(),
     });
     rows
+}
+
+impl ClientModuleTable {
+    /// A table with no rows.
+    #[must_use]
+    pub fn empty(release: Option<BootRelease>) -> Self {
+        Self {
+            records: Vec::new(),
+            by_id: HashMap::new(),
+            routes: HashMap::new(),
+            graph: WebBootGraph::compose(release, Vec::new(), Vec::new()),
+            built: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// Compose one table from source rows: order the entries by the module
+    /// graph, partition them into batch combos, and advertise every combo, its
+    /// map, and every entry's own single-resource combo.
+    ///
+    /// # Errors
+    ///
+    /// Returns the oracle's diagnostic for a duplicate id, a stage-one row that
+    /// isolates its scripts, a missing bundle, a self-requesting or cyclic
+    /// module graph, and a row whose combo URL alone exceeds
+    /// [`MAX_COMBO_URL_BYTES`].
+    pub fn build(release: Option<BootRelease>, rows: Vec<ClientModuleRow>) -> Result<Self, String> {
+        let mut records = Vec::with_capacity(rows.len());
+        let mut by_id = HashMap::with_capacity(rows.len());
+        for row in rows {
+            if by_id.contains_key(&row.id) {
+                return Err(format!(
+                    "client-modules: duplicate client-module row \"{}\"",
+                    row.id
+                ));
+            }
+            if row.isolation == Some(ClientIsolation::Script) && row.immediately {
+                return Err(format!(
+                    "client-modules: {} is a stage-one (immediately) row and cannot isolate its scripts",
+                    row.id
+                ));
+            }
+            let bundle = std::fs::read(&row.bundle).map_err(|_| {
+                format!(
+                    "client-modules: client bundle not found; {CLIENT_BUNDLE_BUILD_INSTRUCTION}:\n  package: {}\n  path: {}",
+                    row.id,
+                    row.bundle.display()
+                )
+            })?;
+            let url = combo_reference(std::slice::from_ref(&row.id), &row.rev, false);
+            by_id.insert(row.id.clone(), records.len());
+            records.push(ClientModuleRecord {
+                entry: WebBootEntry {
+                    id: row.id,
+                    url,
+                    rev: row.rev,
+                    inject: row.inject,
+                    immediately: row.immediately,
+                    external: row.external,
+                    isolation: row.isolation,
+                },
+                bundle,
+                client_path: row.bundle,
+                assets: row.assets,
+            });
+        }
+
+        let entries = records
+            .iter()
+            .map(|record| record.entry.clone())
+            .collect::<Vec<_>>();
+        let ordered = order_by_module_graph(&entries)?;
+        let bootstrap = ordered
+            .iter()
+            .filter(|entry| entry.id == CLIENT_MODULES_ID)
+            .filter_map(|entry| by_id.get(&entry.id).copied())
+            .collect::<Vec<_>>();
+        let application = ordered
+            .iter()
+            .filter(|entry| entry.id != CLIENT_MODULES_ID)
+            .filter(|entry| entry.isolation != Some(ClientIsolation::Script))
+            .filter_map(|entry| by_id.get(&entry.id).copied())
+            .collect::<Vec<_>>();
+
+        let mut batches = Vec::new();
+        let mut routes = HashMap::new();
+        for indices in partition_combo_records(&records, &bootstrap)? {
+            let artifact = build_batch(&records, &indices, WebBootBatchPhase::Bootstrap);
+            advertise(&mut routes, &artifact);
+            batches.push(artifact.descriptor());
+        }
+        for indices in partition_combo_records(&records, &application)? {
+            let artifact = build_batch(&records, &indices, WebBootBatchPhase::Application);
+            advertise(&mut routes, &artifact);
+            batches.push(artifact.descriptor());
+        }
+        for index in 0..records.len() {
+            let artifact = build_combo(&records, &[index], Some(&records[index].entry.rev));
+            routes.entry(artifact.url.clone()).or_insert(ComboRoute {
+                ids: artifact.entries.clone(),
+                rev: artifact.rev.clone(),
+                source_map: false,
+            });
+            routes
+                .entry(artifact.source_map_url.clone())
+                .or_insert(ComboRoute {
+                    ids: artifact.entries,
+                    rev: artifact.rev,
+                    source_map: true,
+                });
+        }
+
+        let graph = WebBootGraph::compose(release, ordered, batches);
+        Ok(Self {
+            records,
+            by_id,
+            routes,
+            graph,
+            built: Mutex::new(HashMap::new()),
+        })
+    }
+
+    /// The composed boot graph.
+    #[must_use]
+    pub fn graph(&self) -> &WebBootGraph {
+        &self.graph
+    }
+
+    /// The advertised URL of one entry's own combo, when the entry exists.
+    #[must_use]
+    pub fn entry_url(&self, id: &str) -> Option<&str> {
+        self.by_id
+            .get(id)
+            .map(|index| self.records[*index].entry.url.as_str())
+    }
+
+    /// Answer one `/plugins` request: method check, then package assets, then
+    /// an advertised combo, then a current-revision package-local chunk, then
+    /// 404.
+    #[must_use]
+    pub fn respond(
+        &self,
+        method: &str,
+        path: &str,
+        query: Option<&str>,
+        if_none_match: Option<&str>,
+    ) -> PluginResponse {
+        self.respond_with_stale_bootstrap(method, path, query, if_none_match, false)
+    }
+
+    /// Like [`Self::respond`], but allow the client-modules bootstrap combo
+    /// when a live sidecar asset source owns the real revision.
+    #[must_use]
+    pub fn respond_with_stale_bootstrap(
+        &self,
+        method: &str,
+        path: &str,
+        query: Option<&str>,
+        if_none_match: Option<&str>,
+        allow_stale_bootstrap: bool,
+    ) -> PluginResponse {
+        if method != "GET" && method != "HEAD" {
+            return PluginResponse::method_not_allowed();
+        }
+        if let Some((package, asset_path)) = package_asset_path(path) {
+            return self.asset_response(method, package, asset_path, if_none_match);
+        }
+        let request_url = match query {
+            Some(query) => format!("{path}?{query}"),
+            None => path.to_owned(),
+        };
+        let Some(route) = self.routes.get(&request_url).or_else(|| {
+            if !allow_stale_bootstrap {
+                return None;
+            }
+            let base = request_url
+                .split_once("&rev=")
+                .or_else(|| request_url.split_once("?rev="))
+                .map_or(request_url.as_str(), |(base, _)| base);
+            self.routes.iter().find_map(|(url, route)| {
+                let candidate = url
+                    .split_once("&rev=")
+                    .or_else(|| url.split_once("?rev="))
+                    .map_or(url.as_str(), |(base, _)| base);
+                (candidate == base).then_some(route)
+            })
+        }) else {
+            return self
+                .chunk_response(&request_url)
+                .unwrap_or_else(PluginResponse::not_found);
+        };
+        let Some(bytes) = self.combo_body(&request_url, route) else {
+            return PluginResponse::not_found();
+        };
+        let content_type = if route.source_map {
+            "application/json; charset=utf-8"
+        } else {
+            "text/javascript; charset=utf-8"
+        };
+        PluginResponse {
+            status: 200,
+            headers: vec![
+                ("content-type", content_type.to_owned()),
+                ("cache-control", IMMUTABLE_CACHE.to_owned()),
+            ],
+            body: (method == "GET").then(|| bytes.as_ref().clone()),
+        }
+    }
+
+    /// Materialize one combo body once per process.
+    fn combo_body(&self, request_url: &str, route: &ComboRoute) -> Option<Arc<Vec<u8>>> {
+        if let Ok(built) = self.built.lock()
+            && let Some(bytes) = built.get(request_url)
+        {
+            return Some(Arc::clone(bytes));
+        }
+        let mut resources = Vec::with_capacity(route.ids.len());
+        for id in &route.ids {
+            let index = self.by_id.get(id)?;
+            resources.push(BundleResource::of(&self.records[*index]));
+        }
+        let bytes = if route.source_map {
+            build_combo_source_map(&resources, "client.js")
+        } else {
+            build_combo_script(&resources, &combo_search(&route.ids, &route.rev, true))
+        };
+        let bytes = Arc::new(bytes.into_bytes());
+        if let Ok(mut built) = self.built.lock() {
+            built.insert(request_url.to_owned(), Arc::clone(&bytes));
+        }
+        Some(bytes)
+    }
+
+    /// Answer one package-asset request; unexported, `.`/`..`, missing, and
+    /// directory paths answer 404.
+    fn asset_response(
+        &self,
+        method: &str,
+        package: &str,
+        asset_path: &str,
+        if_none_match: Option<&str>,
+    ) -> PluginResponse {
+        let Some(index) = self.by_id.get(package) else {
+            return PluginResponse::not_found();
+        };
+        let Some(root) = &self.records[*index].assets else {
+            return PluginResponse::not_found();
+        };
+        if asset_path.is_empty() {
+            return PluginResponse::not_found();
+        }
+        let decoded = crate::server::percent_decode(asset_path);
+        // Node reads `#` and `?` in an exports subpath as URL syntax, so those
+        // requests never name a file.
+        if decoded.contains('#') || decoded.contains('?') {
+            return PluginResponse::not_found();
+        }
+        let Some(media_type) = package_asset_media_type(&decoded) else {
+            return PluginResponse::not_found();
+        };
+        // `resolve_under` decodes the request path once and refuses traversal,
+        // absolute paths, and drive-qualified segments.
+        let Some(file) = crate::server::resolve_under(root, asset_path) else {
+            return PluginResponse::not_found();
+        };
+        if !file.is_file() {
+            return PluginResponse::not_found();
+        }
+        let etag = format!("\"{asset_path}\"");
+        let mut headers = vec![
+            ("content-type", media_type.to_owned()),
+            ("cache-control", IMMUTABLE_CACHE.to_owned()),
+            ("etag", etag.clone()),
+            ("x-content-type-options", "nosniff".to_owned()),
+        ];
+        if media_type == "image/svg+xml" {
+            headers.push(("content-security-policy", "script-src 'none'".to_owned()));
+        }
+        if if_none_match == Some(etag.as_str()) {
+            return PluginResponse {
+                status: 304,
+                headers,
+                body: None,
+            };
+        }
+        let Ok(body) = std::fs::read(&file) else {
+            return PluginResponse::not_found();
+        };
+        PluginResponse {
+            status: 200,
+            headers,
+            body: (method == "GET").then_some(body),
+        }
+    }
+
+    /// Build one package-local chunk response for an exact current-revision URL.
+    fn chunk_response(&self, request_url: &str) -> Option<PluginResponse> {
+        let pathname = request_url.split('?').next().unwrap_or(request_url);
+        for record in &self.records {
+            let prefix = format!("{PLUGIN_ROUTE}/{}/", record.entry.id);
+            let Some(requested) = pathname.strip_prefix(&prefix) else {
+                continue;
+            };
+            let source_map = requested.ends_with(".map");
+            let file_name = if source_map {
+                requested.strip_suffix(".map")?
+            } else {
+                requested
+            };
+            // The Node Client entry and its split chunks share this directory
+            // but must never be served as browser factory scripts.
+            if !is_client_chunk_file(file_name)
+                || file_name == "client.node.js"
+                || file_name.starts_with("client.node.")
+            {
+                return None;
+            }
+            let client_path = record.client_path.parent()?.join(file_name);
+            if !client_path.is_file() {
+                continue;
+            }
+            let expected = chunk_url(&record.entry.id, file_name, &record.entry.rev, source_map);
+            if normalize_request_url(request_url) != normalize_request_url(&expected) {
+                continue;
+            }
+            let bundle = std::fs::read(&client_path).ok()?;
+            let resource = BundleResource {
+                id: &record.entry.id,
+                rev: &record.entry.rev,
+                file_name,
+                bundle: &bundle,
+            };
+            let body = if source_map {
+                build_combo_source_map(std::slice::from_ref(&resource), file_name)
+            } else {
+                build_combo_script(
+                    std::slice::from_ref(&resource),
+                    &chunk_map_reference(file_name, &record.entry.rev),
+                )
+            };
+            let content_type = if source_map {
+                "application/json; charset=utf-8"
+            } else {
+                "text/javascript; charset=utf-8"
+            };
+            return Some(PluginResponse {
+                status: 200,
+                headers: vec![
+                    ("content-type", content_type.to_owned()),
+                    ("cache-control", IMMUTABLE_CACHE.to_owned()),
+                ],
+                body: Some(body.into_bytes()),
+            });
+        }
+        None
+    }
 }
 
 #[cfg(test)]

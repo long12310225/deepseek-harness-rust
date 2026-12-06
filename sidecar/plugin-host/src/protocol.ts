@@ -82,6 +82,13 @@ export type HostMethod =
   | "events/emit"
   | "settings/describe"
   | "client/modules"
+  | "client/release"
+  | "client/graph"
+  | "client/asset"
+  | "index/injections"
+  | "remote/invoke"
+  | "remote/stream/open"
+  | "remote/stream/cancel"
   | "plugins/list"
   | "plugins/reload"
   | "plugins/install"
@@ -107,7 +114,8 @@ export type SidecarNotification =
   | "command/disposed"
   | "settings/changed"
   | "plugin/failed"
-  | "plugins/changed";
+  | "plugins/changed"
+  | "remote/stream";
 
 export function success(id: JsonRpcId, result: unknown): JsonRpcSuccess {
   return { jsonrpc: "2.0", id, result };
@@ -224,6 +232,14 @@ export interface ProfileInfo {
   layers: PatchLayer[];
 }
 
+/** One structured index injection row a plugin contributes. */
+export type IndexInjection =
+  | { kind: "global"; name: string; value: unknown }
+  | { kind: "script"; placement: "head" | "body"; text: string }
+  | { kind: "script-src"; placement: "head" | "body"; src: string }
+  | { kind: "script-preload"; src: string }
+  | { kind: "style"; text: string };
+
 /** Result of `initialize`. */
 export interface InitializeResult {
   protocolVersion: number;
@@ -247,6 +263,8 @@ export interface InitializeResult {
   commands: CommandDescriptor[];
   settings: SettingsNamespace[];
   clientModules: ClientModuleRow[];
+  /** Structured index rows plugins contributed for the served page. */
+  indexInjections: IndexInjection[];
   plugins: PluginRow[];
   /** Loopback host for plugin-registered HTTP routes. */
   webHost: string;

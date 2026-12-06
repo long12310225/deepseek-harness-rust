@@ -1,0 +1,3922 @@
+{
+  "oracle": {
+    "version": "0.2.3-alpha.3",
+    "commit": "841f76d3c51966375ebed9b25512ebce4ac02079"
+  },
+  "packages": [
+    {
+      "name": "@deepseek-ai/cordis",
+      "version": "4.2.0-alpha.2",
+      "description": "Meta-Framework for Modern JavaScript Applications",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/cordis-plugin-group",
+      "version": "1.2.0-alpha.2",
+      "description": "Nested plugin group for cordis",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/cordis-plugin-include",
+      "version": "1.2.0-alpha.2",
+      "description": "Include files in cordis configurations",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/cordis-plugin-loader",
+      "version": "1.2.0-alpha.2",
+      "description": "Plugin loader for cordis",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/cordis-plugin-timer",
+      "version": "1.3.0-alpha.2",
+      "description": "Timer service for cordis",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/cosmokit",
+      "version": "1.10.0-alpha.2",
+      "description": "A collection of common utilities",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh",
+      "version": "0.2.3-alpha.3",
+      "description": "dsh CLI: profile launch, plugin management, and configuration inspection",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-acp",
+      "version": "0.2.3-alpha.3",
+      "description": "Automation-only Agent Client Protocol server for driving DeepSeek Harness agents over JSON-RPC stdio",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-acp-app",
+      "version": "0.2.3-alpha.3",
+      "description": "The dsh ACP profile bundle: automation-only JSON-RPC stdio and process lifecycle over dsh-base",
+      "booted": false,
+      "dsh": {
+        "bundle": {
+          "patch": "./cordis.patch.yml"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-action-cards",
+      "version": "0.2.3-alpha.3",
+      "description": "Optional action cards below answers: card state, user actions and status notices",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-agent",
+      "version": "0.2.3-alpha.3",
+      "description": "Agent interface, registry, initiator scope, and event vocabulary for the DeepSeek Harness",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-agent-default-model",
+      "version": "0.2.3-alpha.3",
+      "description": "Default model selection shared by Agent entry points",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-agent-instructions",
+      "version": "0.2.3-alpha.3",
+      "description": "Workspace context loader for AGENTS.md/CLAUDE.md instruction files",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-agent-loop",
+      "version": "0.2.3-alpha.3",
+      "description": "The concrete agent loop plugin for the DeepSeek Harness",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-agent-preset",
+      "version": "0.2.3-alpha.3",
+      "description": "Declare an Agent capability composition in Cordis YAML",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-agent-preset-registry",
+      "version": "0.2.3-alpha.3",
+      "description": "Declarative Agent preset registry and profile-backed editing",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-agent-team",
+      "version": "0.2.3-alpha.3",
+      "description": "Shared task DAG and change waits for subagent trees",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-agent-tool-presentation",
+      "version": "0.2.3-alpha.3",
+      "description": "Deprecated tool presentation selector; use dsh-tool-registry-native or dsh-tool-registry-ptc directly",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-anonymous-user-id",
+      "version": "0.2.3-alpha.3",
+      "description": "Shared anonymous user identity for DeepSeek Harness telemetry and feedback correlation",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-api-gateway",
+      "version": "0.2.3-alpha.3",
+      "description": "Typert Remote Host dispatcher and Client API endpoint",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "inject": [
+            "@deepseek-ai/dsh-typert-registry",
+            "@deepseek-ai/dsh-client-connection"
+          ],
+          "platform": "web",
+          "immediately": true
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-api-job-controller",
+      "version": "0.2.3-alpha.3",
+      "description": "Job Remote observation stream and the reference-counted client job-output service",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "external": [
+            "@deepseek-ai/dsh-api-gateway/client"
+          ],
+          "inject": [
+            "@deepseek-ai/dsh-api-gateway",
+            "@deepseek-ai/dsh-client-connection"
+          ],
+          "platform": "web"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-api-remote-access",
+      "version": "0.2.3-alpha.3",
+      "description": "Method-level Remote access control for non-owner Peers and the per-Peer access snapshot",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "external": [
+            "@deepseek-ai/dsh-api-gateway/client"
+          ],
+          "inject": [
+            "@deepseek-ai/dsh-api-gateway",
+            "@deepseek-ai/dsh-client-ui-renderer"
+          ],
+          "platform": "web"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-api-remotes",
+      "version": "0.2.3-alpha.3",
+      "description": "Remote BFF assembly for application-selected Host capabilities",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "inject": [
+            "@deepseek-ai/dsh-api-gateway"
+          ],
+          "platform": "web",
+          "immediately": true
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-api-session-controller",
+      "version": "0.2.3-alpha.3",
+      "description": "Session Remote commands, cold reads, and live control transport",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "external": [
+            "@deepseek-ai/dsh-api-gateway/client"
+          ],
+          "inject": [
+            "@deepseek-ai/dsh-api-gateway",
+            "@deepseek-ai/dsh-client-file-upload"
+          ],
+          "platform": "web"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-api-settings-controller",
+      "version": "0.2.3-alpha.3",
+      "description": "Remote owner for the configuration surfaces over the settings-domain seams",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-api-terminal-controller",
+      "version": "0.2.3-alpha.3",
+      "description": "Session-owned interactive terminals with shell discovery, screen recovery and typed Remote control",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "inject": [
+            "@deepseek-ai/dsh-api-gateway"
+          ],
+          "external": [
+            "@deepseek-ai/dsh-api-gateway/client"
+          ],
+          "platform": "web"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-api-workspace-controller",
+      "version": "0.2.3-alpha.3",
+      "description": "Workspace Remote commands and reconnect-safe state transport",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "external": [
+            "@deepseek-ai/dsh-api-gateway/client"
+          ],
+          "inject": [
+            "@deepseek-ai/dsh-api-gateway",
+            "@deepseek-ai/dsh-client-connection"
+          ],
+          "platform": "web"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-api-workspace-files",
+      "version": "0.2.3-alpha.3",
+      "description": "Workspace file service and Client resource provider: bounded reads, directory listing, and live metadata over the workspaceFiles Remote namespace",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "inject": [
+            "@deepseek-ai/dsh-api-gateway",
+            "@deepseek-ai/dsh-client-resources"
+          ],
+          "platform": "web"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-app-boot",
+      "version": "0.2.3-alpha.3",
+      "description": "Shared boot glue for the app bins: .env loading, fail-loud Loader guards, snapshot-aware config resolution, and the Loader boot sequence",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-atomic-write",
+      "version": "0.2.3-alpha.3",
+      "description": "Atomic file replacement: exclusive-create random-suffix temp + rename carrying the caller-stated permissions (writeFileAtomic)",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-attachment",
+      "version": "0.2.3-alpha.3",
+      "description": "Durable immutable attachment storage seam for the DeepSeek Harness",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-attachment-local",
+      "version": "0.2.3-alpha.3",
+      "description": "Private content-addressed DSH_HOME attachment storage",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-authorization",
+      "version": "0.2.3-alpha.3",
+      "description": "Authorization seam (ctx.authorization): plugin-owned flows that obtain a credential through a conversation with the human",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-base",
+      "version": "0.2.3-alpha.3",
+      "description": "The shared dsh core as a profile bundle: the first patch layer of base-backed profiles, inserting core rows over the empty profile root",
+      "booted": false,
+      "dsh": {
+        "bundle": {
+          "patch": "./cordis.patch.yml"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-bash-local",
+      "version": "0.2.3-alpha.3",
+      "description": "Local-subprocess implementation of the DeepSeek Harness bash executor seam",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-bash-sandbox",
+      "version": "0.2.3-alpha.3",
+      "description": "Sandbox-consuming implementation of the DeepSeek Harness bash executor seam (confines every command via ctx.sandbox, reports denial/enforcement result facts)",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-brand",
+      "version": "0.2.3-alpha.3",
+      "description": "Stateless branded primitive types for the DeepSeek Harness",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-chunked-list",
+      "version": "0.2.3-alpha.3",
+      "description": "Persistent append-only chunked lists with bounded copying and JSON checkpoint validation",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-cli-account",
+      "version": "0.2.3-alpha.3",
+      "description": "Host Service of CLI app plugins: each plugin registers its third-party CLI and account, and the Service gives the model the CLI's absolute path, runs one account operation at a time, and shows the account on the Plugins page",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-connection",
+      "version": "0.2.3-alpha.3",
+      "description": "Authenticated RPC transport and generation lifecycle",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "inject": [],
+          "platform": "web",
+          "immediately": true
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-file-upload",
+      "version": "0.2.3-alpha.3",
+      "description": "Agent-scoped browser file upload, streaming intake, and staged receipt service",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "inject": [
+            "@deepseek-ai/dsh-api-remotes"
+          ],
+          "platform": "web",
+          "immediately": true
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-hmr",
+      "version": "0.2.3-alpha.3",
+      "description": "Web client graph and rebuilt-bundle delivery over an authenticated Remote stream",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "external": [
+            "@deepseek-ai/dsh-api-gateway/client"
+          ],
+          "inject": [
+            "@deepseek-ai/dsh-api-gateway",
+            "@deepseek-ai/dsh-api-remote-access",
+            "@deepseek-ai/dsh-client-modules"
+          ],
+          "platform": "web",
+          "immediately": true
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-locale",
+      "version": "0.2.3-alpha.3",
+      "description": "Locale plugin: Host-backed preference, extensible language catalog, browser fallback, and typed built-in dictionaries",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "inject": [
+            "@deepseek-ai/dsh-client-connection",
+            "@deepseek-ai/dsh-client-ui-renderer",
+            "@deepseek-ai/dsh-client-ui-settings",
+            "@deepseek-ai/dsh-api-remotes"
+          ],
+          "platform": "web",
+          "immediately": true
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-modules",
+      "version": "0.2.3-alpha.3",
+      "description": "Client module system, dual-face: node half composes the __DSH_BOOT__ entry graph (incremental dsh.client scan, bundle route, index tap, webPlugins service); browser half is the lazy-CJS module table the vendored cordis Loader consumes as its internal seam",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "platform": "web",
+          "inject": [],
+          "immediately": true
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-product-analytics",
+      "version": "0.2.3-alpha.3",
+      "description": "Desktop product event collection and authenticated Host reporting",
+      "booted": false,
+      "dsh": {
+        "client": {
+          "inject": [
+            "@deepseek-ai/dsh-api-gateway"
+          ],
+          "platform": "web"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-remote-connection",
+      "version": "0.2.3-alpha.3",
+      "description": "QR login, private login links, and owner-approved browser pairing",
+      "booted": false,
+      "dsh": {
+        "client": {
+          "platform": "web",
+          "inject": [
+            "@deepseek-ai/dsh-api-remotes",
+            "@deepseek-ai/dsh-client-locale",
+            "@deepseek-ai/dsh-client-ui-settings-general",
+            "@deepseek-ai/dsh-api-remote-access",
+            "@deepseek-ai/dsh-client-resources"
+          ]
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-resources",
+      "version": "0.2.3-alpha.3",
+      "description": "Unified client resource model: protocol-registered providers turn URL addresses into live values, consumed through the useResource global standard hook",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "inject": [
+            "@deepseek-ai/dsh-client-ui-renderer"
+          ],
+          "platform": "web"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-script-realm",
+      "version": "0.2.3-alpha.3",
+      "description": "Direct-reference script environments and Cordis-owned provider registration",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "platform": "web"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-script-realm-iframe",
+      "version": "0.2.3-alpha.3",
+      "description": "Optional iframe ScriptRealm provider",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "platform": "web",
+          "external": [
+            "@deepseek-ai/dsh-client-script-realm/client"
+          ]
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-shortcuts",
+      "version": "0.2.3-alpha.3",
+      "description": "Application keyboard command registry and physical-key routing",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "inject": [
+            "@deepseek-ai/dsh-client-locale"
+          ],
+          "platform": "web"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-account-notifications",
+      "version": "0.2.3-alpha.3",
+      "description": "Display account notifications and refresh localized content",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "inject": [
+            "@deepseek-ai/dsh-api-remotes",
+            "@deepseek-ai/dsh-client-locale",
+            "@deepseek-ai/dsh-client-ui-settings-account"
+          ],
+          "platform": "web"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-action-cards",
+      "version": "0.2.3-alpha.3",
+      "description": "Action cards below completed answers: the shared card frame, kind bodies and the layer that hides the answer blocks offering them",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "platform": "web",
+          "inject": [
+            "@deepseek-ai/dsh-api-remotes",
+            "@deepseek-ai/dsh-client-locale",
+            "@deepseek-ai/dsh-client-ui-conversation",
+            "@deepseek-ai/dsh-client-ui-chat",
+            "@deepseek-ai/dsh-client-ui-session",
+            "@deepseek-ai/dsh-client-ui-settings"
+          ]
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-agent-preset",
+      "version": "0.2.3-alpha.3",
+      "description": "Agent-preset surfaces: the default for later sessions, this session's seat, and the composition editor",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "inject": [
+            "@deepseek-ai/dsh-api-session-controller",
+            "@deepseek-ai/dsh-client-connection",
+            "@deepseek-ai/dsh-client-locale",
+            "@deepseek-ai/dsh-client-ui-conversation",
+            "@deepseek-ai/dsh-client-ui-session",
+            "@deepseek-ai/dsh-client-ui-settings",
+            "@deepseek-ai/dsh-client-ui-workspace",
+            "@deepseek-ai/dsh-api-remotes",
+            "@deepseek-ai/dsh-client-ui-responsive"
+          ],
+          "platform": "web"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-agent-team",
+      "version": "0.2.3-alpha.3",
+      "description": "Web shared task board for a subagent tree",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "inject": [
+            "@deepseek-ai/dsh-api-session-controller",
+            "@deepseek-ai/dsh-client-locale",
+            "@deepseek-ai/dsh-client-ui-conversation",
+            "@deepseek-ai/dsh-client-ui-chat",
+            "@deepseek-ai/dsh-client-ui-layout",
+            "@deepseek-ai/dsh-client-ui-primitives",
+            "@deepseek-ai/dsh-client-ui-session-panel"
+          ],
+          "platform": "web"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-approval",
+      "version": "0.2.3-alpha.3",
+      "description": "Approval composer takeover over the scoped Remote Event waterfall",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "inject": [
+            "@deepseek-ai/dsh-api-remotes",
+            "@deepseek-ai/dsh-api-session-controller",
+            "@deepseek-ai/dsh-client-locale",
+            "@deepseek-ai/dsh-client-ui-conversation",
+            "@deepseek-ai/dsh-client-ui-renderer",
+            "@deepseek-ai/dsh-client-ui-session"
+          ],
+          "platform": "web"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-attachment",
+      "version": "0.2.3-alpha.3",
+      "description": "Dynamic attachment presentation plugin for conversation input, message-image, and trajectory image slots",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "inject": [
+            "@deepseek-ai/dsh-client-locale",
+            "@deepseek-ai/dsh-client-ui-chat",
+            "@deepseek-ai/dsh-client-ui-conversation",
+            "@deepseek-ai/dsh-client-ui-renderer",
+            "@deepseek-ai/dsh-client-ui-trajectory",
+            "@deepseek-ai/dsh-client-ui-tool",
+            "@deepseek-ai/dsh-client-ui-file-drag",
+            "@deepseek-ai/dsh-client-ui-context-menu"
+          ],
+          "platform": "web"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-brand-official",
+      "version": "0.2.3-alpha.3",
+      "description": "Official DeepSeek Harness brand artwork and click-triggered home background",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "inject": [
+            "@deepseek-ai/dsh-client-ui-renderer",
+            "@deepseek-ai/dsh-client-ui-sidebar",
+            "@deepseek-ai/dsh-client-ui-conversation",
+            "@deepseek-ai/dsh-client-ui-theme"
+          ],
+          "platform": "web"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-chat",
+      "version": "0.2.3-alpha.3",
+      "description": "Chat Conversation target, node definitions, renderers, and details surface",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "inject": [
+            "@deepseek-ai/dsh-api-session-controller",
+            "@deepseek-ai/dsh-api-workspace-controller",
+            "@deepseek-ai/dsh-client-connection",
+            "@deepseek-ai/dsh-client-locale",
+            "@deepseek-ai/dsh-client-ui-conversation",
+            "@deepseek-ai/dsh-client-ui-input-trigger",
+            "@deepseek-ai/dsh-client-ui-layout",
+            "@deepseek-ai/dsh-client-ui-renderer",
+            "@deepseek-ai/dsh-client-ui-session",
+            "@deepseek-ai/dsh-client-ui-settings",
+            "@deepseek-ai/dsh-client-ui-sidebar-right",
+            "@deepseek-ai/dsh-client-ui-workspace",
+            "@deepseek-ai/dsh-client-ui-file-drag",
+            "@deepseek-ai/dsh-client-ui-context-menu"
+          ],
+          "platform": "web"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-commands",
+      "version": "0.2.3-alpha.3",
+      "description": "Client command surface: global directory cache, '/' source, three command UI kinds, popupSelect registry",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "inject": [
+            "@deepseek-ai/dsh-api-remotes",
+            "@deepseek-ai/dsh-client-locale",
+            "@deepseek-ai/dsh-client-ui-input-trigger",
+            "@deepseek-ai/dsh-client-ui-conversation"
+          ],
+          "platform": "web"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-connector-account",
+      "version": "0.2.3-alpha.3",
+      "description": "Connector account surfaces: the Host registry CLI app plugins and MCP connectors register their accounts with, and the Plugins page section, title tag, activation prompt, and notices it serves over one Remote",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "inject": [
+            "@deepseek-ai/dsh-api-remotes",
+            "@deepseek-ai/dsh-client-locale",
+            "@deepseek-ai/dsh-client-ui-layout",
+            "@deepseek-ai/dsh-client-ui-plugin-manager"
+          ],
+          "platform": "web"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-connectors",
+      "version": "0.2.3-alpha.3",
+      "description": "Plugins page tab that lists, installs, and opens the official connectors and manages custom MCP servers",
+      "booted": false,
+      "dsh": {
+        "bundle": {
+          "patch": "./cordis.patch.yml"
+        },
+        "client": {
+          "inject": [
+            "@deepseek-ai/dsh-api-remotes",
+            "@deepseek-ai/dsh-client-locale",
+            "@deepseek-ai/dsh-client-ui-connector-account",
+            "@deepseek-ai/dsh-client-ui-plugin-manager"
+          ],
+          "platform": "web"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-context-menu",
+      "version": "0.2.3-alpha.3",
+      "description": "Typed, plugin-extensible context menus with captured targets and shared Web presentation",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "inject": [
+            "@deepseek-ai/dsh-client-locale",
+            "@deepseek-ai/dsh-client-ui-layout",
+            "@deepseek-ai/dsh-client-shortcuts"
+          ],
+          "platform": "web"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-conversation",
+      "version": "0.2.3-alpha.3",
+      "description": "Target-neutral Conversation assembly, shell, composer, queue, and view navigation",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "inject": [
+            "@deepseek-ai/dsh-api-session-controller",
+            "@deepseek-ai/dsh-client-file-upload",
+            "@deepseek-ai/dsh-client-locale",
+            "@deepseek-ai/dsh-client-ui-layout",
+            "@deepseek-ai/dsh-client-ui-renderer",
+            "@deepseek-ai/dsh-client-ui-session",
+            "@deepseek-ai/dsh-client-ui-session-status",
+            "@deepseek-ai/dsh-client-ui-settings",
+            "@deepseek-ai/dsh-client-ui-workspace",
+            "@deepseek-ai/dsh-client-ui-context-menu",
+            "@deepseek-ai/dsh-client-ui-responsive"
+          ],
+          "platform": "web"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-cordis",
+      "version": "0.2.3-alpha.3",
+      "description": "Cordis dynamic-plugin definition card: the keyed cordis_define tool row with its run/stop switch",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "inject": [
+            "@deepseek-ai/dsh-client-connection",
+            "@deepseek-ai/dsh-cordis-client-runner",
+            "@deepseek-ai/dsh-api-remotes",
+            "@deepseek-ai/dsh-client-locale",
+            "@deepseek-ai/dsh-client-ui-renderer",
+            "@deepseek-ai/dsh-client-ui-session",
+            "@deepseek-ai/dsh-client-ui-tool",
+            "@deepseek-ai/dsh-client-ui-sidebar"
+          ],
+          "platform": "web"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-creation-recommendations",
+      "version": "0.2.3-alpha.3",
+      "description": "Body of the personalized page card: location choice, creation progress, Undo and Restore",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "platform": "web",
+          "inject": [
+            "@deepseek-ai/dsh-client-locale",
+            "@deepseek-ai/dsh-client-ui-action-cards"
+          ]
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-deliverables",
+      "version": "0.2.3-alpha.3",
+      "description": "Changed-files card with per-file comparison tabs, delivery cards, and clickable final-response file references for Web",
+      "booted": false,
+      "dsh": {
+        "client": {
+          "inject": [
+            "@deepseek-ai/dsh-api-remotes",
+            "@deepseek-ai/dsh-client-connection",
+            "@deepseek-ai/dsh-client-locale",
+            "@deepseek-ai/dsh-client-ui-chat",
+            "@deepseek-ai/dsh-client-ui-conversation",
+            "@deepseek-ai/dsh-client-ui-renderer",
+            "@deepseek-ai/dsh-client-ui-sidebar-right",
+            "@deepseek-ai/dsh-client-ui-tool",
+            "@deepseek-ai/dsh-client-ui-settings",
+            "@deepseek-ai/dsh-client-ui-context-menu"
+          ],
+          "platform": "web"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-directory-picker-browse",
+      "version": "0.2.3-alpha.3",
+      "description": "In-app directory browsing surface: the workspace directory-flow owner rendering the host's listing and creation primitives",
+      "booted": false,
+      "dsh": {
+        "client": {
+          "inject": [
+            "@deepseek-ai/dsh-api-remotes",
+            "@deepseek-ai/dsh-client-ui-renderer",
+            "@deepseek-ai/dsh-client-ui-workspace",
+            "@deepseek-ai/dsh-client-locale"
+          ],
+          "platform": "web"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-directory-picker-native",
+      "version": "0.2.3-alpha.3",
+      "description": "Native directory-picker surface: the renderless workspace directory-flow occupant driving the local Desktop or Host OS chooser",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "inject": [
+            "@deepseek-ai/dsh-client-ui-renderer",
+            "@deepseek-ai/dsh-client-ui-workspace"
+          ],
+          "platform": "web"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-dockkit",
+      "version": "0.2.3-alpha.3",
+      "description": "Docking layout kit: split-tree engine with invertible operations, and the React components that render and drive it (zero cordis)",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "platform": "web",
+          "inject": [],
+          "immediately": true
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-entry-customization",
+      "version": "0.2.3-alpha.3",
+      "description": "Customize plugin entries in the left sidebar, conversation views, and right sidebar, and quickly create new plugins.",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "platform": "web",
+          "inject": [
+            "@deepseek-ai/dsh-client-locale",
+            "@deepseek-ai/dsh-client-ui-plugin-manager",
+            "@deepseek-ai/dsh-client-ui-workspace"
+          ]
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-file-actions",
+      "version": "0.2.3-alpha.3",
+      "description": "Original-file saving and image clipboard actions for Web and Desktop",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "inject": [
+            "@deepseek-ai/dsh-client-locale",
+            "@deepseek-ai/dsh-client-ui-context-menu",
+            "@deepseek-ai/dsh-api-workspace-files",
+            "@deepseek-ai/dsh-api-session-controller"
+          ],
+          "platform": "web"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-file-drag",
+      "version": "0.2.3-alpha.3",
+      "description": "Application-owned file drag transfers and localized failure feedback",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "inject": [
+            "@deepseek-ai/dsh-client-ui-layout"
+          ],
+          "platform": "web"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-goal",
+      "version": "0.2.3-alpha.3",
+      "description": "Session goal surface: GoalBar docked above the composer, read from the goal session projection",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "inject": [
+            "@deepseek-ai/dsh-api-remotes",
+            "@deepseek-ai/dsh-api-session-controller",
+            "@deepseek-ai/dsh-client-locale",
+            "@deepseek-ai/dsh-client-ui-chat",
+            "@deepseek-ai/dsh-client-ui-conversation",
+            "@deepseek-ai/dsh-client-ui-renderer",
+            "@deepseek-ai/dsh-client-ui-session"
+          ],
+          "platform": "web"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-input-trigger",
+      "version": "0.2.3-alpha.3",
+      "description": "Input trigger pipeline: '/' and '@' detection, candidate menu, pick routing to registered sources",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "inject": [
+            "@deepseek-ai/dsh-api-session-controller",
+            "@deepseek-ai/dsh-client-locale",
+            "@deepseek-ai/dsh-client-ui-conversation",
+            "@deepseek-ai/dsh-client-ui-renderer"
+          ],
+          "platform": "web"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-jobs",
+      "version": "0.2.3-alpha.3",
+      "description": "Session panel background-job list with on-demand streaming record panels",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "inject": [
+            "@deepseek-ai/dsh-api-job-controller",
+            "@deepseek-ai/dsh-client-locale",
+            "@deepseek-ai/dsh-client-ui-primitives",
+            "@deepseek-ai/dsh-client-ui-session-panel"
+          ],
+          "platform": "web"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-layout",
+      "version": "0.2.3-alpha.3",
+      "description": "Shell plugin: three-column AppFrame with drag handles, ctx.layout viewing-state service (navigation + panels)",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "inject": [
+            "@deepseek-ai/dsh-client-locale",
+            "@deepseek-ai/dsh-client-ui-renderer",
+            "@deepseek-ai/dsh-client-ui-session",
+            "@deepseek-ai/dsh-client-ui-theme",
+            "@deepseek-ai/dsh-client-shortcuts"
+          ],
+          "platform": "web"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-message-feedback",
+      "version": "0.2.3-alpha.3",
+      "description": "The Web feedback surface: per-message Like/Dislike in the assistant-message action strip and the feedback dialog behind both ratings and /feedback, backed by the messageFeedback and sessionFeedback Host Remotes",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "inject": [
+            "@deepseek-ai/dsh-api-remotes",
+            "@deepseek-ai/dsh-client-locale",
+            "@deepseek-ai/dsh-client-ui-conversation",
+            "@deepseek-ai/dsh-client-ui-renderer",
+            "@deepseek-ai/dsh-client-ui-commands"
+          ],
+          "platform": "web"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-model-selection",
+      "version": "0.2.3-alpha.3",
+      "description": "Model selection over the shared model catalog, Session projection, and session.selectModel",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "inject": [
+            "@deepseek-ai/dsh-api-session-controller",
+            "@deepseek-ai/dsh-client-locale",
+            "@deepseek-ai/dsh-client-ui-commands",
+            "@deepseek-ai/dsh-api-remotes",
+            "@deepseek-ai/dsh-client-ui-responsive"
+          ],
+          "platform": "web"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-office-frame-forwarding",
+      "version": "0.2.3-alpha.3",
+      "description": "Experimental Desktop Office native read-only preview",
+      "booted": false,
+      "dsh": {
+        "client": {
+          "inject": [
+            "@deepseek-ai/dsh-api-remotes",
+            "@deepseek-ai/dsh-client-ui-sidebar-right",
+            "@deepseek-ai/dsh-client-locale"
+          ],
+          "platform": "web"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-open-in-app",
+      "version": "0.2.3-alpha.3",
+      "description": "Session application submenus and native opening controls for directories and previewed files",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "inject": [
+            "@deepseek-ai/dsh-api-gateway",
+            "@deepseek-ai/dsh-api-remotes",
+            "@deepseek-ai/dsh-api-session-controller",
+            "@deepseek-ai/dsh-client-locale",
+            "@deepseek-ai/dsh-client-shortcuts",
+            "@deepseek-ai/dsh-client-ui-conversation",
+            "@deepseek-ai/dsh-client-ui-layout",
+            "@deepseek-ai/dsh-client-ui-renderer",
+            "@deepseek-ai/dsh-client-ui-session",
+            "@deepseek-ai/dsh-client-ui-sidebar-documentpreview",
+            "@deepseek-ai/dsh-client-ui-context-menu",
+            "@deepseek-ai/dsh-client-ui-sidebar-right",
+            "@deepseek-ai/dsh-api-workspace-files",
+            "@deepseek-ai/dsh-client-ui-workspace"
+          ],
+          "platform": "web"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-permission-presets",
+      "version": "0.2.3-alpha.3",
+      "description": "Permission surfaces: a new-session default in General settings and a current-session /permission popup over the permissions projection",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "inject": [
+            "@deepseek-ai/dsh-api-session-controller",
+            "@deepseek-ai/dsh-client-connection",
+            "@deepseek-ai/dsh-client-locale",
+            "@deepseek-ai/dsh-client-ui-commands",
+            "@deepseek-ai/dsh-client-ui-conversation",
+            "@deepseek-ai/dsh-api-remotes",
+            "@deepseek-ai/dsh-client-ui-settings"
+          ],
+          "platform": "web"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-plan",
+      "version": "0.2.3-alpha.3",
+      "description": "Plan mode controls, persistent transcript plan cards, and sidebar Markdown previews",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "inject": [
+            "@deepseek-ai/dsh-api-remotes",
+            "@deepseek-ai/dsh-client-locale",
+            "@deepseek-ai/dsh-client-ui-conversation",
+            "@deepseek-ai/dsh-client-ui-sidebar-right",
+            "@deepseek-ai/dsh-client-ui-chat",
+            "@deepseek-ai/dsh-client-ui-user-questions",
+            "@deepseek-ai/dsh-client-resources",
+            "@deepseek-ai/dsh-api-session-controller"
+          ],
+          "platform": "web"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-plugin-manager",
+      "version": "0.2.3-alpha.3",
+      "description": "Plugin management for the dsh web client: the sidebar Plugins panel installs, enables, disables, retries, and composes installed plugin packages",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "inject": [
+            "@deepseek-ai/dsh-api-remotes",
+            "@deepseek-ai/dsh-client-locale",
+            "@deepseek-ai/dsh-client-modules",
+            "@deepseek-ai/dsh-client-ui-conversation",
+            "@deepseek-ai/dsh-client-ui-input-trigger",
+            "@deepseek-ai/dsh-client-ui-layout",
+            "@deepseek-ai/dsh-client-ui-sidebar"
+          ],
+          "platform": "web"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-plugin-market",
+      "version": "0.2.3-alpha.3",
+      "description": "Discover tab of the dsh web Plugins page: browse configured plugin market indexes and install their bundles",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "inject": [
+            "@deepseek-ai/dsh-api-remotes",
+            "@deepseek-ai/dsh-client-locale",
+            "@deepseek-ai/dsh-client-ui-plugin-manager"
+          ],
+          "platform": "web"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-plugin-recommendations",
+      "version": "0.2.3-alpha.3",
+      "description": "Official plugin card body with catalog text and enabling",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "platform": "web",
+          "inject": [
+            "@deepseek-ai/dsh-api-remotes",
+            "@deepseek-ai/dsh-client-locale",
+            "@deepseek-ai/dsh-client-ui-plugin-manager",
+            "@deepseek-ai/dsh-client-ui-action-cards"
+          ]
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-primitives",
+      "version": "0.2.3-alpha.3",
+      "description": "Pure React atoms for the dsh web UI: controls, icons, markdown, and JSON inspectors (zero cordis)",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "platform": "web",
+          "inject": [],
+          "immediately": true
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-read-aloud",
+      "version": "0.2.3-alpha.3",
+      "description": "Read assistant replies aloud from the message action row",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "inject": [
+            "@deepseek-ai/dsh-api-remotes",
+            "@deepseek-ai/dsh-client-locale",
+            "@deepseek-ai/dsh-client-ui-conversation",
+            "@deepseek-ai/dsh-client-ui-chat",
+            "@deepseek-ai/dsh-client-ui-primitives",
+            "@deepseek-ai/dsh-api-gateway",
+            "@deepseek-ai/dsh-client-ui-plugin-manager",
+            "@deepseek-ai/dsh-client-ui-settings-account"
+          ],
+          "platform": "web",
+          "external": [
+            "@deepseek-ai/dsh-api-gateway/client"
+          ]
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-reference",
+      "version": "0.2.3-alpha.3",
+      "description": "Unified Web @file and @session reference source",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "inject": [
+            "@deepseek-ai/dsh-api-remotes",
+            "@deepseek-ai/dsh-api-session-controller",
+            "@deepseek-ai/dsh-client-connection",
+            "@deepseek-ai/dsh-client-locale",
+            "@deepseek-ai/dsh-client-ui-conversation",
+            "@deepseek-ai/dsh-client-ui-renderer",
+            "@deepseek-ai/dsh-client-ui-input-trigger",
+            "@deepseek-ai/dsh-client-ui-sidebar-right",
+            "@deepseek-ai/dsh-client-ui-context-menu"
+          ],
+          "platform": "web"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-renderer",
+      "version": "0.2.3-alpha.3",
+      "description": "Browser UI renderer: React slot bindings, ctx.uiRenderer, and the assembled application root",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "inject": [
+            "@deepseek-ai/dsh-client-modules"
+          ],
+          "platform": "web",
+          "immediately": true
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-responsive",
+      "version": "0.2.3-alpha.3",
+      "description": "Window media-query answers and mobile-device detection for every Web Client Slot component",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "inject": [
+            "@deepseek-ai/dsh-client-ui-renderer"
+          ],
+          "platform": "web"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-schedule",
+      "version": "0.2.3-alpha.3",
+      "description": "Host task management page and Session reminder catalog",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "inject": [
+            "@deepseek-ai/dsh-api-remotes",
+            "@deepseek-ai/dsh-api-session-controller",
+            "@deepseek-ai/dsh-api-workspace-controller",
+            "@deepseek-ai/dsh-client-connection",
+            "@deepseek-ai/dsh-client-locale",
+            "@deepseek-ai/dsh-client-ui-conversation",
+            "@deepseek-ai/dsh-client-ui-layout",
+            "@deepseek-ai/dsh-client-ui-sidebar",
+            "@deepseek-ai/dsh-client-ui-sidebar-right",
+            "@deepseek-ai/dsh-client-ui-tool",
+            "@deepseek-ai/dsh-client-ui-workspace",
+            "@deepseek-ai/dsh-client-ui-primitives"
+          ],
+          "platform": "web"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-secret-mask",
+      "version": "0.2.3-alpha.3",
+      "description": "Web display masking for recognized credentials in sent user text",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "inject": [
+            "@deepseek-ai/dsh-client-locale",
+            "@deepseek-ai/dsh-client-ui-conversation",
+            "@deepseek-ai/dsh-client-ui-renderer"
+          ],
+          "platform": "web"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-session",
+      "version": "0.2.3-alpha.3",
+      "description": "Session Controller adapter for React and session-scoped slots",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "inject": [
+            "@deepseek-ai/dsh-api-remote-access",
+            "@deepseek-ai/dsh-api-session-controller",
+            "@deepseek-ai/dsh-client-ui-renderer"
+          ],
+          "platform": "web"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-session-panel",
+      "version": "0.2.3-alpha.3",
+      "description": "Floating Session panel opened from the Session header, composed of sections that plugins register",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "inject": [
+            "@deepseek-ai/dsh-api-remotes",
+            "@deepseek-ai/dsh-client-connection",
+            "@deepseek-ai/dsh-client-locale",
+            "@deepseek-ai/dsh-client-ui-chat",
+            "@deepseek-ai/dsh-client-ui-context-menu",
+            "@deepseek-ai/dsh-client-ui-conversation",
+            "@deepseek-ai/dsh-client-ui-primitives",
+            "@deepseek-ai/dsh-client-ui-responsive"
+          ],
+          "platform": "web"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-session-status",
+      "version": "0.2.3-alpha.3",
+      "description": "Client Session status table over Host reading records: running state, the effective pending interaction, and read or unread reminders shared by clients of one Host",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "external": [
+            "@deepseek-ai/dsh-api-gateway/client"
+          ],
+          "inject": [
+            "@deepseek-ai/dsh-api-gateway",
+            "@deepseek-ai/dsh-api-remote-access",
+            "@deepseek-ai/dsh-api-remotes",
+            "@deepseek-ai/dsh-api-session-controller",
+            "@deepseek-ai/dsh-client-ui-renderer",
+            "@deepseek-ai/dsh-client-ui-session"
+          ],
+          "platform": "web"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-settings",
+      "version": "0.2.3-alpha.3",
+      "description": "Settings domain base plugin: shared configuration forms and the canonical settings slot-type contract",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "inject": [
+            "@deepseek-ai/dsh-api-remotes"
+          ],
+          "platform": "web"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-settings-account",
+      "version": "0.2.3-alpha.3",
+      "description": "Manage DeepSeek login and open Platform billing pages",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "inject": [
+            "@deepseek-ai/dsh-api-remotes",
+            "@deepseek-ai/dsh-client-locale",
+            "@deepseek-ai/dsh-client-ui-chat",
+            "@deepseek-ai/dsh-client-ui-layout",
+            "@deepseek-ai/dsh-client-ui-settings",
+            "@deepseek-ai/dsh-client-ui-theme",
+            "@deepseek-ai/dsh-client-ui-responsive"
+          ],
+          "platform": "web"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-settings-agent-loop",
+      "version": "0.2.3-alpha.3",
+      "description": "Settings page of the agent loop on the dsh web client's Plugins page: the parallel tool-call cap of the agent-loop namespace",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "inject": [
+            "@deepseek-ai/dsh-client-locale",
+            "@deepseek-ai/dsh-client-ui-settings",
+            "@deepseek-ai/dsh-client-ui-plugin-manager"
+          ],
+          "platform": "web"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-settings-general",
+      "version": "0.2.3-alpha.3",
+      "description": "Settings ownerless-copy and product onboarding plugin: the General section, shell trigger/header chrome content, settings dictionaries, and the versioned welcome notice",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "inject": [
+            "@deepseek-ai/dsh-client-ui-settings",
+            "@deepseek-ai/dsh-client-locale",
+            "@deepseek-ai/dsh-client-connection",
+            "@deepseek-ai/dsh-api-remotes",
+            "@deepseek-ai/dsh-client-ui-sidebar",
+            "@deepseek-ai/dsh-client-shortcuts",
+            "@deepseek-ai/dsh-client-modules",
+            "@deepseek-ai/dsh-client-ui-layout"
+          ],
+          "platform": "web"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-settings-models",
+      "version": "0.2.3-alpha.3",
+      "description": "Models settings and shared product-onboarding dialogs over existing settings and credential joins",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "inject": [
+            "@deepseek-ai/dsh-client-ui-settings",
+            "@deepseek-ai/dsh-client-locale",
+            "@deepseek-ai/dsh-api-remotes"
+          ],
+          "platform": "web"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-settings-session-log",
+      "version": "0.2.3-alpha.3",
+      "description": "General settings control for Session-log upload with DeepSeek API requests",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "inject": [
+            "@deepseek-ai/dsh-client-locale",
+            "@deepseek-ai/dsh-client-ui-settings",
+            "@deepseek-ai/dsh-client-ui-layout"
+          ],
+          "platform": "web"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-settings-shell",
+      "version": "0.2.3-alpha.3",
+      "description": "Settings page of the shell executor on the dsh web client's Plugins page: the command timeout and the per-stream output cap of the shell namespace",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "inject": [
+            "@deepseek-ai/dsh-client-locale",
+            "@deepseek-ai/dsh-client-ui-settings",
+            "@deepseek-ai/dsh-client-ui-plugin-manager"
+          ],
+          "platform": "web"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-settings-subagent",
+      "version": "0.2.3-alpha.3",
+      "description": "Settings page of Subagent delegation on the dsh web client's Plugins page: recursion depth, parallel capacity, the default Subagent model, and the models agents may choose for subagents",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "inject": [
+            "@deepseek-ai/dsh-client-locale",
+            "@deepseek-ai/dsh-client-ui-settings",
+            "@deepseek-ai/dsh-client-ui-plugin-manager",
+            "@deepseek-ai/dsh-api-remotes"
+          ],
+          "platform": "web"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-settings-web-search",
+      "version": "0.2.3-alpha.3",
+      "description": "Settings page for web search and fetch on the dsh web client's Plugins page: the Search and Fetch provider menus, the DeepSeek Search API result count, DeepSeek Search and Fetch API billing, and legacy Messages search settings",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "inject": [
+            "@deepseek-ai/dsh-client-locale",
+            "@deepseek-ai/dsh-client-ui-settings",
+            "@deepseek-ai/dsh-client-ui-plugin-manager",
+            "@deepseek-ai/dsh-api-remotes"
+          ],
+          "platform": "web"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-shortcuts",
+      "version": "0.2.3-alpha.3",
+      "description": "Keyboard shortcut reference, recording, and local preference editing",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "inject": [
+            "@deepseek-ai/dsh-client-shortcuts",
+            "@deepseek-ai/dsh-client-locale",
+            "@deepseek-ai/dsh-client-ui-layout",
+            "@deepseek-ai/dsh-client-ui-settings"
+          ],
+          "platform": "web"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-sidebar",
+      "version": "0.2.3-alpha.3",
+      "description": "Sidebar plugin: session multi-level tree, search, grouping, state dots",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "inject": [
+            "@deepseek-ai/dsh-api-workspace-controller",
+            "@deepseek-ai/dsh-client-ui-renderer",
+            "@deepseek-ai/dsh-client-ui-layout",
+            "@deepseek-ai/dsh-client-ui-session",
+            "@deepseek-ai/dsh-client-ui-workspace",
+            "@deepseek-ai/dsh-client-locale",
+            "@deepseek-ai/dsh-client-shortcuts"
+          ],
+          "platform": "web"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-sidebar-browser",
+      "version": "0.2.3-alpha.3",
+      "description": "Sandboxed Web browser tabs for the right Sidebar",
+      "booted": false,
+      "dsh": {
+        "client": {
+          "inject": [
+            "@deepseek-ai/dsh-api-workspace-controller",
+            "@deepseek-ai/dsh-client-ui-sidebar-right",
+            "@deepseek-ai/dsh-client-ui-session"
+          ],
+          "platform": "web"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-sidebar-documentpreview",
+      "version": "0.2.3-alpha.3",
+      "description": "Extensible Sidebar previews for Office documents, spreadsheets, Markdown, code, images, PDF, HTML, and plain text",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "inject": [
+            "@deepseek-ai/dsh-api-gateway",
+            "@deepseek-ai/dsh-api-workspace-files",
+            "@deepseek-ai/dsh-client-resources",
+            "@deepseek-ai/dsh-client-ui-sidebar-right",
+            "@deepseek-ai/dsh-client-ui-session",
+            "@deepseek-ai/dsh-api-remotes",
+            "@deepseek-ai/dsh-client-locale",
+            "@deepseek-ai/dsh-client-ui-settings",
+            "@deepseek-ai/dsh-client-ui-file-drag",
+            "@deepseek-ai/dsh-client-ui-context-menu"
+          ],
+          "platform": "web"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-sidebar-files",
+      "version": "0.2.3-alpha.3",
+      "description": "The workspace files page and one workspace directory tree per pane beside docked and floating file previews, listed lazily over the workspaceFiles Remote namespace",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "inject": [
+            "@deepseek-ai/dsh-api-workspace-files",
+            "@deepseek-ai/dsh-client-ui-sidebar-right",
+            "@deepseek-ai/dsh-client-ui-session",
+            "@deepseek-ai/dsh-api-remotes",
+            "@deepseek-ai/dsh-client-shortcuts",
+            "@deepseek-ai/dsh-client-ui-context-menu"
+          ],
+          "platform": "web"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-sidebar-right",
+      "version": "0.2.3-alpha.3",
+      "description": "Right Sidebar: the docking surface's session-bound state, its panel and header expand control, and the navigation service over it",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "inject": [
+            "@deepseek-ai/dsh-api-session-controller",
+            "@deepseek-ai/dsh-client-resources",
+            "@deepseek-ai/dsh-client-ui-conversation",
+            "@deepseek-ai/dsh-client-ui-layout",
+            "@deepseek-ai/dsh-client-ui-session",
+            "@deepseek-ai/dsh-client-shortcuts",
+            "@deepseek-ai/dsh-client-ui-context-menu",
+            "@deepseek-ai/dsh-client-ui-responsive"
+          ],
+          "platform": "web"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-sidebar-terminal",
+      "version": "0.2.3-alpha.3",
+      "description": "Interactive shell tabs for the right Sidebar",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "inject": [
+            "@deepseek-ai/dsh-api-terminal-controller",
+            "@deepseek-ai/dsh-client-ui-sidebar-right",
+            "@deepseek-ai/dsh-api-remotes",
+            "@deepseek-ai/dsh-client-ui-theme",
+            "@deepseek-ai/dsh-client-shortcuts"
+          ],
+          "platform": "web"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-skill",
+      "version": "0.2.3-alpha.3",
+      "description": "Web skill references and the dedicated skill tool row",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "inject": [
+            "@deepseek-ai/dsh-api-session-controller",
+            "@deepseek-ai/dsh-client-locale",
+            "@deepseek-ai/dsh-client-ui-conversation",
+            "@deepseek-ai/dsh-client-ui-renderer",
+            "@deepseek-ai/dsh-client-ui-tool",
+            "@deepseek-ai/dsh-client-ui-input-trigger",
+            "@deepseek-ai/dsh-api-remotes",
+            "@deepseek-ai/dsh-client-ui-sidebar-right"
+          ],
+          "platform": "web"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-slots",
+      "version": "0.2.3-alpha.3",
+      "description": "Slot registry pure core: typed ordinary Slots and reusable Component Factories, derived props, Store seats, and renderer installation",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "platform": "web",
+          "inject": [],
+          "immediately": true
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-subagent",
+      "version": "0.2.3-alpha.3",
+      "description": "Subagent conversation catalog, continuation routing UI, and '@' reference source",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "inject": [
+            "@deepseek-ai/dsh-api-session-controller",
+            "@deepseek-ai/dsh-client-locale",
+            "@deepseek-ai/dsh-client-resources",
+            "@deepseek-ai/dsh-client-ui-chat",
+            "@deepseek-ai/dsh-client-ui-conversation",
+            "@deepseek-ai/dsh-client-ui-input-trigger",
+            "@deepseek-ai/dsh-client-ui-primitives",
+            "@deepseek-ai/dsh-client-ui-session-panel",
+            "@deepseek-ai/dsh-client-ui-session-status",
+            "@deepseek-ai/dsh-client-ui-sidebar-right",
+            "@deepseek-ai/dsh-client-ui-workspace"
+          ],
+          "platform": "web"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-theme",
+      "version": "0.2.3-alpha.3",
+      "description": "Theme plugin: Host bootstrap for the pre-plugin palette; ThemeRuntime for light/dark/system state and icon replacements; --dsw-* token styles and Appearance settings row",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "inject": [
+            "@deepseek-ai/dsh-client-connection",
+            "@deepseek-ai/dsh-client-locale",
+            "@deepseek-ai/dsh-client-shortcuts",
+            "@deepseek-ai/dsh-client-ui-renderer",
+            "@deepseek-ai/dsh-client-ui-settings",
+            "@deepseek-ai/dsh-api-remotes"
+          ],
+          "platform": "web",
+          "immediately": true
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-tool",
+      "version": "0.2.3-alpha.3",
+      "description": "Client Tool call-tree renderer and keyed per-tool presentation slot",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "inject": [
+            "@deepseek-ai/dsh-api-workspace-controller",
+            "@deepseek-ai/dsh-client-connection",
+            "@deepseek-ai/dsh-client-locale",
+            "@deepseek-ai/dsh-client-ui-conversation",
+            "@deepseek-ai/dsh-api-session-controller"
+          ],
+          "platform": "web"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-trajectory",
+      "version": "0.2.3-alpha.3",
+      "description": "Trajectory event ledger and timing overview with live tool-result inspection",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "inject": [
+            "@deepseek-ai/dsh-api-session-controller",
+            "@deepseek-ai/dsh-client-locale",
+            "@deepseek-ai/dsh-client-ui-conversation",
+            "@deepseek-ai/dsh-client-ui-renderer",
+            "@deepseek-ai/dsh-client-ui-session"
+          ],
+          "platform": "web"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-user-questions",
+      "version": "0.2.3-alpha.3",
+      "description": "Web ask_user_question composer takeover and plan-review presentation UI",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "inject": [
+            "@deepseek-ai/dsh-api-remotes",
+            "@deepseek-ai/dsh-api-session-controller",
+            "@deepseek-ai/dsh-client-locale",
+            "@deepseek-ai/dsh-client-ui-conversation",
+            "@deepseek-ai/dsh-client-ui-renderer",
+            "@deepseek-ai/dsh-client-ui-session",
+            "@deepseek-ai/dsh-client-ui-chat"
+          ],
+          "platform": "web"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-workflow-run",
+      "version": "0.2.3-alpha.3",
+      "description": "Durable workflow-run Conversation Node and nested member disclosure for dsh web",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "inject": [
+            "@deepseek-ai/dsh-api-session-controller",
+            "@deepseek-ai/dsh-client-locale",
+            "@deepseek-ai/dsh-client-ui-chat",
+            "@deepseek-ai/dsh-client-ui-conversation",
+            "@deepseek-ai/dsh-client-ui-renderer",
+            "@deepseek-ai/dsh-client-ui-session",
+            "@deepseek-ai/dsh-client-ui-session-status",
+            "@deepseek-ai/dsh-client-ui-workspace"
+          ],
+          "platform": "web"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-client-ui-workspace",
+      "version": "0.2.3-alpha.3",
+      "description": "Workspace picker plugin: one WorkspacePicker registered into the sidebar and empty-state workspace slots",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "inject": [
+            "@deepseek-ai/dsh-api-remote-access",
+            "@deepseek-ai/dsh-api-remotes",
+            "@deepseek-ai/dsh-api-session-controller",
+            "@deepseek-ai/dsh-api-workspace-controller",
+            "@deepseek-ai/dsh-client-connection",
+            "@deepseek-ai/dsh-client-locale",
+            "@deepseek-ai/dsh-client-shortcuts",
+            "@deepseek-ai/dsh-client-ui-conversation",
+            "@deepseek-ai/dsh-client-ui-layout",
+            "@deepseek-ai/dsh-client-ui-renderer",
+            "@deepseek-ai/dsh-client-ui-session",
+            "@deepseek-ai/dsh-client-ui-session-status",
+            "@deepseek-ai/dsh-client-ui-sidebar",
+            "@deepseek-ai/dsh-client-ui-context-menu"
+          ],
+          "platform": "web"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-cmdline",
+      "version": "0.2.3-alpha.3",
+      "description": "Immutable command-line handoff from a dsh launcher to any app plugin that injects cmdlineArgs",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-command-compact",
+      "version": "0.2.3-alpha.3",
+      "description": "Human-facing slash command for explicit session compaction",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-command-feedback",
+      "version": "0.2.3-alpha.3",
+      "description": "Log-only session feedback: the record event, the sessionFeedback Host Remote, and the human-facing slash command",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-command-goal",
+      "version": "0.2.3-alpha.3",
+      "description": "Human-facing slash command for persisted same-session goals",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-commands",
+      "version": "0.2.3-alpha.3",
+      "description": "Plugin-owned human command registry for DeepSeek Harness UIs",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-compaction",
+      "version": "0.2.3-alpha.3",
+      "description": "Abstract compaction service seam (ctx.compaction) for the DeepSeek Harness",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-compaction-basic",
+      "version": "0.2.3-alpha.3",
+      "description": "Token-meter-driven compaction policy and LLM summarization backend for the DeepSeek Harness",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-compaction-image-offload",
+      "version": "0.2.3-alpha.3",
+      "description": "Durable image offload for image-capable routes: replace over-budget request images with placeholders and retry",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-compaction-tool-result-pruner",
+      "version": "0.2.3-alpha.3",
+      "description": "Replay-safe model-free head/middle/tail pruning for tool-result surface nodes",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-computer-use",
+      "version": "0.2.3-alpha.3",
+      "description": "Exclusive named computer-use provider registration",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-config-editor",
+      "version": "0.2.3-alpha.3",
+      "description": "Persist plugin configuration through profile patches and Loader reconciliation",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-cordis-client-runner",
+      "version": "0.2.3-alpha.3",
+      "description": "Browser half of dynamic dual-half plugin packages: event subscription, closure evaluation, guard facade, and loader entries",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "inject": [
+            "@deepseek-ai/dsh-client-ui-renderer",
+            "@deepseek-ai/dsh-api-remotes",
+            "@deepseek-ai/dsh-client-modules",
+            "@deepseek-ai/dsh-client-ui-theme"
+          ],
+          "platform": "web"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-cordis-host-runner",
+      "version": "0.2.3-alpha.3",
+      "description": "Dynamic package definition registry, host-half sandbox lifecycle, and invoke handler table for model-mounted dual-half packages",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-creation-recommendations",
+      "version": "0.2.3-alpha.3",
+      "description": "Create persistent removable interface plugins from explicit conversation needs",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-credentials",
+      "version": "0.2.3-alpha.3",
+      "description": "Abstract credential seam (ctx.credentials): settings carry references to secrets, providers own the values",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-credentials-local",
+      "version": "0.2.3-alpha.3",
+      "description": "File-backed credentials provider ($DSH_HOME/.env under the live process environment) for the DeepSeek Harness",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-cua",
+      "version": "0.2.3-alpha.3",
+      "description": "Shared Computer Use application objects, authorization, and logged tool execution",
+      "booted": false,
+      "dsh": {
+        "client": {
+          "inject": [
+            "@deepseek-ai/dsh-api-remotes",
+            "@deepseek-ai/dsh-client-locale",
+            "@deepseek-ai/dsh-client-ui-plugin-manager",
+            "@deepseek-ai/dsh-client-ui-layout",
+            "@deepseek-ai/dsh-client-ui-user-questions",
+            "@deepseek-ai/dsh-client-ui-approval",
+            "@deepseek-ai/dsh-client-ui-conversation"
+          ],
+          "platform": "web"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-cua-bundle",
+      "version": "0.2.3-alpha.3",
+      "description": "Optional Computer Use for macOS and Windows",
+      "booted": false,
+      "dsh": {
+        "bundle": {
+          "patch": "./cordis.patch.yml",
+          "platforms": [
+            "darwin",
+            "win32"
+          ]
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-cua-mcp",
+      "version": "0.2.3-alpha.3",
+      "description": "Computer Use as an MCP stdio server: a dsh profile bundle that exposes cua_run_code to external agent harnesses",
+      "booted": false,
+      "dsh": {
+        "bundle": {
+          "patch": "./cordis.patch.yml"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-cua-windows",
+      "version": "0.2.3-alpha.3",
+      "description": "Windows C# computer use through shared application and window objects",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-deepseek-account",
+      "version": "0.2.3-alpha.3",
+      "description": "Sign in to DeepSeek and manage account credentials and notifications",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-deepseek-auth",
+      "version": "0.2.3-alpha.3",
+      "description": "DeepSeek request authentication (ctx.deepseekAuth): choose between the API key and the account sign-in for one DeepSeek API request and release its headers",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-deepseek-chat-import",
+      "version": "0.2.3-alpha.3",
+      "description": "Import DeepSeek chat exports as stored Sessions in a chosen Workspace",
+      "booted": false,
+      "dsh": {
+        "bundle": {
+          "patch": "./cordis.patch.yml"
+        },
+        "client": {
+          "inject": [
+            "@deepseek-ai/dsh-api-remote-access",
+            "@deepseek-ai/dsh-api-session-controller",
+            "@deepseek-ai/dsh-client-locale",
+            "@deepseek-ai/dsh-client-ui-renderer",
+            "@deepseek-ai/dsh-client-ui-sidebar",
+            "@deepseek-ai/dsh-client-ui-workspace"
+          ],
+          "platform": "web"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-deepseek-llm-api-extensions",
+      "version": "0.2.3-alpha.3",
+      "description": "Additive request-field registry for the official DeepSeek LLM API adapter",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-deliverable-file-references",
+      "version": "0.2.3-alpha.3",
+      "description": "Shared model guidance for file links and deliverables across DeepSeek Harness hosts",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-deque",
+      "version": "0.2.3-alpha.3",
+      "description": "Zero-dependency circular deque with amortized constant-time end operations and bounded vacant storage",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-dingtalk",
+      "version": "0.2.3-alpha.3",
+      "description": "DingTalk plugin: the official dws CLI with its skills, and sign-in from the Plugins page",
+      "booted": false,
+      "dsh": {
+        "bundle": {
+          "patch": "./cordis.patch.yml"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-error",
+      "version": "0.2.3-alpha.3",
+      "description": "Dependency-free HarnessError base class with a stable machine-routable code for the DeepSeek Harness",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-api-speech-to-text",
+      "version": "0.2.3-alpha.3",
+      "description": "Authenticated experimental speech transcription for browser clients",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-auto-review",
+      "version": "0.2.3-alpha.3",
+      "description": "Per-tool LLM authorization review for the DeepSeek Harness Auto permission preset",
+      "booted": false,
+      "dsh": {
+        "bundle": {
+          "patch": "./cordis.patch.yml"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-badge-skill-bundle",
+      "version": "0.2.3-alpha.3",
+      "description": "Let agents add a \u201cpowered by dsh\u201d badge to documents, pull requests, and other outputs.",
+      "booted": false,
+      "dsh": {
+        "bundle": {
+          "patch": "./cordis.patch.yml"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-client-ui-cot-translation",
+      "version": "0.2.3-alpha.3",
+      "description": "Optional machine translation of expanded reasoning, preserving original Session text",
+      "booted": false,
+      "dsh": {
+        "client": {
+          "inject": [
+            "@deepseek-ai/dsh-api-remotes",
+            "@deepseek-ai/dsh-client-locale",
+            "@deepseek-ai/dsh-client-ui-chat",
+            "@deepseek-ai/dsh-client-ui-plugin-manager",
+            "@deepseek-ai/dsh-client-ui-settings"
+          ],
+          "platform": "web"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-client-ui-forge",
+      "version": "0.2.3-alpha.3",
+      "description": "Session panel entries for a Session's change requests, with a worktree option for new Sessions and its Host Remote",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "inject": [
+            "@deepseek-ai/dsh-api-remote-access",
+            "@deepseek-ai/dsh-api-remotes",
+            "@deepseek-ai/dsh-client-locale",
+            "@deepseek-ai/dsh-client-ui-conversation",
+            "@deepseek-ai/dsh-client-ui-layout",
+            "@deepseek-ai/dsh-client-ui-plugin-manager",
+            "@deepseek-ai/dsh-client-ui-responsive",
+            "@deepseek-ai/dsh-client-ui-session-panel",
+            "@deepseek-ai/dsh-client-ui-settings",
+            "@deepseek-ai/dsh-client-ui-sidebar-right",
+            "@deepseek-ai/dsh-client-ui-workspace"
+          ],
+          "platform": "web"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-client-ui-stats",
+      "version": "0.2.3-alpha.3",
+      "description": "Per-turn and per-step context, timing, cache, and tool-cost table contributed as an experimental conversation View",
+      "booted": false,
+      "dsh": {
+        "client": {
+          "inject": [
+            "@deepseek-ai/dsh-api-session-controller",
+            "@deepseek-ai/dsh-client-locale",
+            "@deepseek-ai/dsh-client-ui-conversation",
+            "@deepseek-ai/dsh-client-ui-renderer"
+          ],
+          "platform": "web"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-client-ui-voice-input",
+      "version": "0.2.3-alpha.3",
+      "description": "Record speech and insert editable text into the conversation draft",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "inject": [
+            "@deepseek-ai/dsh-api-remotes",
+            "@deepseek-ai/dsh-api-session-controller",
+            "@deepseek-ai/dsh-client-locale",
+            "@deepseek-ai/dsh-client-ui-conversation",
+            "@deepseek-ai/dsh-client-ui-primitives",
+            "@deepseek-ai/dsh-api-gateway",
+            "@deepseek-ai/dsh-client-ui-plugin-manager",
+            "@deepseek-ai/dsh-client-ui-settings-account"
+          ],
+          "platform": "web",
+          "external": [
+            "@deepseek-ai/dsh-api-gateway/client"
+          ]
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-cot-translation-bundle",
+      "version": "0.2.3-alpha.3",
+      "description": "Experimental machine translation of expanded reasoning",
+      "booted": false,
+      "dsh": {
+        "bundle": {
+          "patch": "./cordis.patch.yml"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-forge",
+      "version": "0.2.3-alpha.3",
+      "description": "Provider-neutral change request registry with shared status polling",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-forge-bundle",
+      "version": "0.2.3-alpha.3",
+      "description": "Experimental change request panel and worktree option for Sessions in Git repositories",
+      "booted": false,
+      "dsh": {
+        "bundle": {
+          "patch": "./cordis.patch.yml"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-forge-github",
+      "version": "0.2.3-alpha.3",
+      "description": "GitHub provider for the experimental forge registry, read through the GitHub CLI on the host",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-forge-session",
+      "version": "0.2.3-alpha.3",
+      "description": "Binds change requests to the Session that created, pushed, or tracked them",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-inspector",
+      "version": "0.2.3-alpha.3",
+      "description": "Experimental cross-realm CDP hub for Host debugging and Client Runtime inspection",
+      "booted": false,
+      "dsh": {
+        "client": {
+          "inject": [],
+          "platform": "web",
+          "immediately": true
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-inspector-profile",
+      "version": "0.2.3-alpha.3",
+      "description": "Optional Web bundle for raw Session logs and Chat node inspection",
+      "booted": false,
+      "dsh": {
+        "bundle": {
+          "patch": "./cordis.patch.yml"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-liveshare",
+      "version": "0.2.3-alpha.3",
+      "description": "Opt-in LiveShare host bundle: share a Session through a separate Relay at the view or bounded-write tier, with forking and attachment uploads as independent switches",
+      "booted": false,
+      "dsh": {
+        "bundle": {
+          "patch": "./cordis.patch.yml",
+          "listedByDefault": false
+        },
+        "client": {
+          "inject": [
+            "@deepseek-ai/dsh-api-remote-access",
+            "@deepseek-ai/dsh-api-remotes",
+            "@deepseek-ai/dsh-client-locale",
+            "@deepseek-ai/dsh-client-ui-conversation",
+            "@deepseek-ai/dsh-client-ui-primitives",
+            "@deepseek-ai/dsh-client-ui-renderer",
+            "@deepseek-ai/dsh-client-ui-session"
+          ],
+          "platform": "web"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-liveshare-protocol",
+      "version": "0.2.3-alpha.3",
+      "description": "Liveshare wire frames and the identity contract shared by the owner bundle and the Relay",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-plugin-market-bundle",
+      "version": "0.2.3-alpha.3",
+      "description": "Experimental custom plugin indexes: a Discover tab that browses and installs bundles from plugin indexes",
+      "booted": false,
+      "dsh": {
+        "bundle": {
+          "patch": "./cordis.patch.yml"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-ralph-bundle",
+      "version": "0.2.3-alpha.3",
+      "description": "Run explicitly requested repeated work with fresh agents.",
+      "booted": false,
+      "dsh": {
+        "bundle": {
+          "patch": "./cordis.patch.yml",
+          "listedByDefault": false
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-session-inspector",
+      "version": "0.2.3-alpha.3",
+      "description": "Experimental virtualized Session log and live Chat group/node inspectors",
+      "booted": false,
+      "dsh": {
+        "client": {
+          "inject": [
+            "@deepseek-ai/dsh-client-locale",
+            "@deepseek-ai/dsh-client-ui-conversation",
+            "@deepseek-ai/dsh-client-ui-sidebar-right",
+            "@deepseek-ai/dsh-client-ui-session",
+            "@deepseek-ai/dsh-client-ui-renderer",
+            "@deepseek-ai/dsh-client-ui-responsive"
+          ],
+          "platform": "web"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-session-search",
+      "version": "0.2.3-alpha.3",
+      "description": "Give agents tools to search and read earlier sessions from the current workspace.",
+      "booted": false,
+      "dsh": {
+        "bundle": {
+          "patch": "./cordis.patch.yml",
+          "listedByDefault": false
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-session-titles-bundle",
+      "version": "0.2.3-alpha.3",
+      "description": "Refresh session titles as new human prompts arrive.",
+      "booted": false,
+      "dsh": {
+        "bundle": {
+          "patch": "./cordis.patch.yml"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-speech-to-text",
+      "version": "0.2.3-alpha.3",
+      "description": "Experimental speech recognition with independently selectable providers",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-speech-to-text-sensevoice",
+      "version": "0.2.3-alpha.3",
+      "description": "Local SenseVoice ONNX transcription with a managed sherpa-onnx process",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-terminal-bundle",
+      "version": "0.2.3-alpha.3",
+      "description": "Let the agent run long-lived commands in terminals you can watch in the sidebar.",
+      "booted": false,
+      "dsh": {
+        "bundle": {
+          "patch": "./cordis.patch.yml"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-tool-worktree",
+      "version": "0.2.3-alpha.3",
+      "description": "Model tool that creates and enters a new Git worktree",
+      "booted": false,
+      "dsh": {
+        "bundle": {
+          "patch": "./cordis.patch.yml"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-translator",
+      "version": "0.2.3-alpha.3",
+      "description": "Machine translation with reusable Session results",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-voice-input-bundle",
+      "version": "0.2.3-alpha.3",
+      "description": "Experimental voice input with DeepSeek cloud recognition through a DeepSeek account or API key, and optional local SenseVoice",
+      "booted": false,
+      "dsh": {
+        "bundle": {
+          "patch": "./cordis.patch.yml"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-experimental-worktree",
+      "version": "0.2.3-alpha.3",
+      "description": "Creates a named Git worktree and changes the calling Session working directory",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-file-reference",
+      "version": "0.2.3-alpha.3",
+      "description": "File-reference discovery contract and shared @file grammar",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-file-reference-local",
+      "version": "0.2.3-alpha.3",
+      "description": "Local-filesystem ctx.fileReferences provider with bounded fuzzy indexes",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-forge-gitlab",
+      "version": "0.2.3-alpha.3",
+      "description": "GitLab provider for the experimental forge registry, read and written through the GitLab CLI on the host",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-frame-forwarding",
+      "version": "0.2.3-alpha.3",
+      "description": "Experimental native frame forwarding: transferable channels whose producer processes present frames through Desktop shared textures",
+      "booted": false,
+      "dsh": {
+        "client": {
+          "inject": [
+            "@deepseek-ai/dsh-api-remotes",
+            "@deepseek-ai/dsh-shared-texture"
+          ],
+          "platform": "web"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-fs",
+      "version": "0.2.3-alpha.3",
+      "description": "Abstract filesystem capability seam (ctx.fs) for the DeepSeek Harness \u2014 vocabulary types, the FileSystem service (text IO + optional version-guarded atomic mutations), and the fs/* policy event vocabulary",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-fs-local",
+      "version": "0.2.3-alpha.3",
+      "description": "Local-filesystem implementation of the DeepSeek Harness filesystem seam (ctx.fs)",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-fs-observation-policy",
+      "version": "0.2.3-alpha.3",
+      "description": "File-context policy plugin for the DeepSeek Harness \u2014 observed-state, read-before-edit, and version-guarded write/edit added over the ctx.fs provider seam through the fs/* event gate (no service API)",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-fs-patch",
+      "version": "0.2.3-alpha.3",
+      "description": "Pure Codex-style patch parser and LF text updater with structured match failures",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-fs-sandbox",
+      "version": "0.2.3-alpha.3",
+      "description": "Sandbox-enforcing implementation of the DeepSeek Harness filesystem seam: fences write/edit by the per-call sandbox mode (read-only denies mutation, workspace-write contains it to the workspace + temp roots) while reads pass through",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-goal",
+      "version": "0.2.3-alpha.3",
+      "description": "Event-sourced same-session goal state and lifecycle service for the DeepSeek Harness",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-goal-round-driver",
+      "version": "0.2.3-alpha.3",
+      "description": "Race-fenced same-session goal-round driver",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-harness-dev-context",
+      "version": "0.2.3-alpha.3",
+      "description": "Model context naming the DeepSeek Harness checkout and Web GUI URL without letting either change the system prompt",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-headless",
+      "version": "0.2.3-alpha.3",
+      "description": "The dsh one-shot bundle: a direct core Agent/Session runner over dsh-base with no Host, HTTP, or browser layer",
+      "booted": false,
+      "dsh": {
+        "bundle": {
+          "patch": "./cordis.patch.yml"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-hmr",
+      "version": "0.2.3-alpha.3",
+      "description": "Coordinated module and profile configuration hot reload",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-home-paths",
+      "version": "0.2.3-alpha.3",
+      "description": "Shared filesystem path helpers for the DeepSeek Harness",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-host-authentication-token",
+      "version": "0.2.3-alpha.3",
+      "description": "Default token authentication provider and HTTP cookie exchange",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-host-directory-picker",
+      "version": "0.2.3-alpha.3",
+      "description": "Abstract workspace-directory picking seam (ctx.directoryPicker) for the DeepSeek Harness web GUI host",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-host-directory-picker-auto",
+      "version": "0.2.3-alpha.3",
+      "description": "Adaptive chooser of the directory-picker seam: resolves the host situation at boot and mounts the native or browse backend for the DeepSeek Harness web GUI host",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-host-directory-picker-browse",
+      "version": "0.2.3-alpha.3",
+      "description": "In-app browsing backend of the directory-picker seam (listing/creation primitives over the host filesystem)",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-host-directory-picker-native",
+      "version": "0.2.3-alpha.3",
+      "description": "Native-OS-chooser backend of the directory-picker seam for the DeepSeek Harness web GUI host",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-host-frontend-static",
+      "version": "0.2.3-alpha.3",
+      "description": "SPA dist server for the Web shell: owns the webserver fallback seat, serving explicit index entries and static assets with traversal rejection and 404 misses",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-host-open-in-app",
+      "version": "0.2.3-alpha.3",
+      "description": "Host half of open-in-app: resolved application catalog, icons, and the launch endpoint as three webServer routes",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-host-plugin-inventory",
+      "version": "0.2.3-alpha.3",
+      "description": "Read-only Remote projection of current Cordis Loader plugin state",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-host-product-telemetry-otel",
+      "version": "0.2.3-alpha.3",
+      "description": "Explicit product usage events exported through OpenTelemetry HTTP logs",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-host-webserver",
+      "version": "0.2.3-alpha.3",
+      "description": "Web route-registration plugin: HTTP and upgrade routes, per-Peer index transform taps, and static dist fallback",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-http-proxy",
+      "version": "0.2.3-alpha.3",
+      "description": "Process-wide outbound HTTP proxy policy for DeepSeek Harness: resolve it from the launch environment and install it as undici's global dispatcher",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-jobs",
+      "version": "0.2.3-alpha.3",
+      "description": "Background job registry (ctx.jobs) for the DeepSeek Harness \u2014 shared ids, owner isolation, polling, cancellation, and completion listeners for long-running tool work",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-jobs-local",
+      "version": "0.2.3-alpha.3",
+      "description": "Process-local implementation of the DeepSeek Harness background job registry seam",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-launch-environment",
+      "version": "0.2.3-alpha.3",
+      "description": "Immutable DeepSeek Harness launch environment that records which layer supplied each value",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-lazy-require",
+      "version": "0.2.3-alpha.3",
+      "description": "Caller-relative, success-cached lazy loading for CommonJS-compatible Host dependencies",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-llm",
+      "version": "0.2.3-alpha.3",
+      "description": "Provider-neutral LLM service interface for the DeepSeek Harness",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-llm-deepseek",
+      "version": "0.2.3-alpha.3",
+      "description": "DeepSeek Messages adapter",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-llm-deepseek-account",
+      "version": "0.2.3-alpha.3",
+      "description": "DeepSeek account provider authentication and discovery",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-llm-deepseek-api-key",
+      "version": "0.2.3-alpha.3",
+      "description": "DeepSeek api-key provider authentication and discovery",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-llm-pi-ai",
+      "version": "0.2.3-alpha.3",
+      "description": "pi-ai-backed DeepSeek adapter for the DeepSeek Harness LLM seam (design-verification twin of dsh-llm-deepseek)",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-llm-retry",
+      "version": "0.2.3-alpha.3",
+      "description": "Provider-routed LLM request retry policy for the DeepSeek Harness",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-mcp-account",
+      "version": "0.2.3-alpha.3",
+      "description": "MCP connector accounts on the Plugins page: each connector's OAuth server in the connector account registry, authorized through the MCP manager",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-mcp-client",
+      "version": "0.2.3-alpha.3",
+      "description": "MCP client bridge: connects to MCP servers and registers their tools on ctx.tools",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-mcp-manager",
+      "version": "0.2.3-alpha.3",
+      "description": "MCP server manager: a settings-driven fleet of mcp-client instances with runtime status, restart, and probe",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-mcp-resources",
+      "version": "0.2.3-alpha.3",
+      "description": "Scoped MCP resource discovery and reading through shared model tools",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-message-feedback",
+      "version": "0.2.3-alpha.3",
+      "description": "Canonical Session-log ratings and notes for finalized assistant messages",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-message-quotes",
+      "version": "0.2.3-alpha.3",
+      "description": "Selected-text quotation and Markdown blockquote presentation",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "inject": [
+            "@deepseek-ai/dsh-api-session-controller",
+            "@deepseek-ai/dsh-client-locale",
+            "@deepseek-ai/dsh-client-ui-chat",
+            "@deepseek-ai/dsh-client-ui-conversation",
+            "@deepseek-ai/dsh-client-ui-renderer"
+          ],
+          "platform": "web"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-native-command",
+      "version": "0.2.3-alpha.3",
+      "description": "Host-native command and path-opening utilities with shell-free execution, cancellation, desktop detection, and WSL handoff",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-office-frame-forwarding-bundle",
+      "version": "0.2.3-alpha.3",
+      "description": "Experimental native read-only Office preview; disabled by default, renders only in Desktop",
+      "booted": false,
+      "dsh": {
+        "bundle": {
+          "patch": "./cordis.patch.yml"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-office-kit",
+      "version": "0.2.3-alpha.3",
+      "description": "Shared Office rendering, conversion, and recalculation with bounded queues and caching",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-official-bundles",
+      "version": "0.2.3-alpha.3",
+      "description": "Installation-owned lists of official dsh bundles (shipped profile templates, optional, on-demand, connector, and retired bundles) and the plugin manager's protected and presented packages",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-otel",
+      "version": "0.2.3-alpha.3",
+      "description": "Cordis service for independent ordinary-event and byte-bounded Session-log OTLP channels",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-output-retention",
+      "version": "0.2.3-alpha.3",
+      "description": "Zero-dependency bounded-retention primitive: ItemRetainer/TextRetainer + neutral notice helpers (what did we keep, what did we omit)",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-package-manifest",
+      "version": "0.2.3-alpha.3",
+      "description": "Shared type declarations for package.json.dsh configuration fields",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-permission-presets",
+      "version": "0.2.3-alpha.3",
+      "description": "User-facing permission presets (ctx.permissionPresets) for the DeepSeek Harness: one product-level Permissions select bundling the sandbox-mode and approval-policy knobs, written through to their own session events",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-persona",
+      "version": "0.2.3-alpha.3",
+      "description": "Composition-authored deployment persona section for the DeepSeek Harness",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-plan-mode",
+      "version": "0.2.3-alpha.3",
+      "description": "Logged per-agent plan mode with deployment guidance, a direct slash command, and a user-reviewed exit",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-plugin-detail",
+      "version": "0.2.3-alpha.3",
+      "description": "Plugin detail documents: meta.detail or README selection, image paths, and local and npm CDN file sources",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-plugin-manager",
+      "version": "0.2.3-alpha.3",
+      "description": "Current-profile plugin and bundle management shared by dsh CLI, Web and agent tools",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-plugin-market",
+      "version": "0.2.3-alpha.3",
+      "description": "Configured plugin market indexes for the Web Discover page and the plugin_market agent tool",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-plugin-market-index",
+      "version": "0.2.3-alpha.3",
+      "description": "Plugin market index format 1: JSON validation, relative icon resolution, and pinned install arguments",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-plugin-package-inventory-deepseek",
+      "version": "0.2.3-alpha.3",
+      "description": "Active Loader-backed plugin package inventory for official DeepSeek LLM API requests",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-plugin-recommendations",
+      "version": "0.2.3-alpha.3",
+      "description": "Official plugin suggestions with explicit user activation and persistent conversation decisions",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-ptc-runtime",
+      "version": "0.2.3-alpha.3",
+      "description": "Abstract PTC execution seam (ctx.ptcRuntime) for the DeepSeek Harness",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-ptc-runtime-node",
+      "version": "0.2.3-alpha.3",
+      "description": "Node PTC execution with async function, REPL, scoped REPL and VM Script evaluators and optional retained state",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-pwsh-local",
+      "version": "0.2.3-alpha.3",
+      "description": "Local PowerShell implementation of the DeepSeek Harness bash executor seam",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-pwsh-sandbox",
+      "version": "0.2.3-alpha.3",
+      "description": "Sandbox-consuming implementation of the DeepSeek Harness PowerShell executor seam (confines every command via ctx.sandbox, reports denial/enforcement result facts)",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-read-aloud",
+      "version": "0.2.3-alpha.3",
+      "description": "Experimental paced read-aloud of assistant replies for browser clients",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-read-aloud-bundle",
+      "version": "0.2.3-alpha.3",
+      "description": "Experimental read-aloud of assistant replies with DeepSeek cloud speech synthesis",
+      "booted": false,
+      "dsh": {
+        "bundle": {
+          "patch": "./cordis.patch.yml"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-repeat-tool-reminder",
+      "version": "0.2.3-alpha.3",
+      "description": "Repeat-tool-call guard plugin: advisory reminders when an agent loops on identical tool calls",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-sandbox",
+      "version": "0.2.3-alpha.3",
+      "description": "Abstract process-sandbox seam (ctx.sandbox) for the DeepSeek Harness: same-world confinement vocabulary and the SandboxProvider contract",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-sandbox-local",
+      "version": "0.2.3-alpha.3",
+      "description": "Local process-sandbox backends for the DeepSeek Harness sandbox seam: bwrap, the npm-distributed landlock-run launcher, macOS Seatbelt, or the Windows ACL restricted-token runner \u2014 functionally probed, fail-closed",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-sandbox-policy",
+      "version": "0.2.3-alpha.3",
+      "description": "Per-call sandbox policy resolver and current model context: deployment fallbacks plus each session's mode and workspace root, shared by every enforcing capability family",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-sandbox-policy-git",
+      "version": "0.2.3-alpha.3",
+      "description": "Grants a Session that works in a linked Git worktree write access to its repository's Git directory",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-sandbox-windows-acl",
+      "version": "0.2.3-alpha.3",
+      "description": "Windows ACL write-restriction sandbox backend (restricted-token spawn with capability-SID write allowlist) for the DeepSeek Harness sandbox seam",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-schedule",
+      "version": "0.2.3-alpha.3",
+      "description": "Host-wide durable reminders with shared management and delivery to existing or new Sessions",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-scope",
+      "version": "0.2.3-alpha.3",
+      "description": "Scoped-context registration primitive (scope tags, scope-filtered event dispatch) for the DeepSeek Harness",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-sdk-app",
+      "version": "0.2.3-alpha.3",
+      "description": "The dsh SDK profile bundle: stdio JSON-RPC serving and process lifecycle over dsh-base",
+      "booted": false,
+      "dsh": {
+        "bundle": {
+          "patch": "./cordis.patch.yml"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-sdk-jsonrpc-server",
+      "version": "0.2.3-alpha.3",
+      "description": "Stdio JSON-RPC server plugin for out-of-process DeepSeek Harness SDK clients",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-sdk-minimal",
+      "version": "0.2.3-alpha.3",
+      "description": "The standalone minimal SDK profile bundle: JSON-RPC, one DeepSeek adapter, persistent shell, and JSONL sessions",
+      "booted": false,
+      "dsh": {
+        "bundle": {
+          "patch": "./cordis.patch.yml"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-sdk-protocol",
+      "version": "0.2.3-alpha.3",
+      "description": "Shared wire protocol for the DeepSeek Harness SDK runtime: the newline-delimited JSON-RPC stdio transport and the named request, result, and notification types spoken between the runtime server and SDK clients",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-session",
+      "version": "0.2.3-alpha.3",
+      "description": "Event-sourced session store for the DeepSeek Harness",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-session-checkpoint-policy",
+      "version": "0.2.3-alpha.3",
+      "description": "Semantic session durability checkpoints before model requests and tool side effects",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-session-format",
+      "version": "0.2.3-alpha.3",
+      "description": "Streaming adjacent Session format migration machinery",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-session-format-catalog",
+      "version": "0.2.3-alpha.3",
+      "description": "Build-static first-party Session format codec and migration catalog",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-session-format-v0-to-v1",
+      "version": "0.2.3-alpha.3",
+      "description": "Frozen released-v0 Session codec and identity migration to v1",
+      "booted": false,
+      "dsh": {
+        "sessionFormatMigration": {
+          "from": 0,
+          "to": 1,
+          "export": ".",
+          "migration": "sessionFormatV0ToV1",
+          "sourceCodec": "releasedV0SessionFormatCodec",
+          "targetCodec": "releasedV1SessionFormatCodec",
+          "targetHeaderValidator": "assertReleasedV1Header",
+          "targetRestorer": "restoreReleasedV1Artifact"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-session-format-v1-to-v2",
+      "version": "0.2.3-alpha.3",
+      "description": "Frozen released-v1 Session codec and assistant-stream migration to v2",
+      "booted": false,
+      "dsh": {
+        "sessionFormatMigration": {
+          "from": 1,
+          "to": 2,
+          "export": ".",
+          "migration": "sessionFormatV1ToV2",
+          "sourceCodec": "releasedV1SessionFormatCodec",
+          "targetCodec": "releasedV2SessionFormatCodec",
+          "targetHeaderValidator": "assertReleasedV2Header",
+          "targetRestorer": "restoreReleasedV2Artifact"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-session-format-v2-to-v3",
+      "version": "0.2.3-alpha.3",
+      "description": "Streaming system-prompt, canonical-envelope and PTC migration into V3",
+      "booted": false,
+      "dsh": {
+        "sessionFormatMigration": {
+          "from": 2,
+          "to": 3,
+          "export": ".",
+          "migration": "sessionFormatV2ToV3",
+          "sourceCodec": "releasedV2SessionFormatCodec",
+          "targetCodec": "releasedV3SessionFormatCodec",
+          "targetHeaderValidator": "assertReleasedV3Header",
+          "targetRestorer": "restoreReleasedV3Artifact"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-session-format-v3-to-v4",
+      "version": "0.2.3-alpha.3",
+      "description": "Streaming tool-role migration and delivery validation from Session V3 to V4",
+      "booted": false,
+      "dsh": {
+        "sessionFormatMigration": {
+          "from": 3,
+          "to": 4,
+          "export": ".",
+          "migration": "sessionFormatV3ToV4",
+          "sourceCodec": "releasedV3SessionFormatCodec",
+          "targetCodec": "releasedV4SessionFormatCodec",
+          "targetHeaderValidator": "assertReleasedV4Header",
+          "targetRestorer": "restoreReleasedV4Artifact"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-session-log-deepseek",
+      "version": "0.2.3-alpha.3",
+      "description": "Incremental lossless session-log request extension for the official DeepSeek LLM API",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-session-log-export",
+      "version": "0.2.3-alpha.3",
+      "description": "Web Session-log ZIP export and Session Markdown copy",
+      "booted": false,
+      "dsh": {
+        "client": {
+          "inject": [
+            "@deepseek-ai/dsh-client-locale",
+            "@deepseek-ai/dsh-client-ui-commands",
+            "@deepseek-ai/dsh-client-ui-context-menu",
+            "@deepseek-ai/dsh-client-ui-conversation",
+            "@deepseek-ai/dsh-client-ui-layout",
+            "@deepseek-ai/dsh-client-ui-renderer"
+          ],
+          "platform": "web"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-session-persistence",
+      "version": "0.2.3-alpha.3",
+      "description": "Abstract durable session persistence seam (ctx.sessionPersistence) for the DeepSeek Harness",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-session-persistence-jsonl",
+      "version": "0.2.3-alpha.3",
+      "description": "JSONL durable session persistence backend for the DeepSeek Harness",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-session-persistence-sqlite",
+      "version": "0.2.3-alpha.3",
+      "description": "SQLite Session event storage backend for the DeepSeek Harness",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-session-projection",
+      "version": "0.2.3-alpha.3",
+      "description": "Session-projection seam: the merge-extensible projection type table, the provider contract, and the ctx.sessionProjections registry serving whole current values of log-derived per-session state",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-session-projection-cache",
+      "version": "0.2.3-alpha.3",
+      "description": "Persisted projection cache (ctx.sessionProjectionCache): durable per-session checkpoint records on the session_projcache storage domain (per-record layout), throttled write-behind, and the cached listing read",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-session-query",
+      "version": "0.2.3-alpha.3",
+      "description": "Combined session query service contract with concrete reads, traces, and filters",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-session-query-sqlite",
+      "version": "0.2.3-alpha.3",
+      "description": "Concrete ctx.sessionQuery backend with SQLite FTS5 search",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-session-reference",
+      "version": "0.2.3-alpha.3",
+      "description": "Cross-session snapshot references and durable untrusted model context (ctx.sessionReferenceResolver)",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-session-stats",
+      "version": "0.2.3-alpha.3",
+      "description": "Whole-log conversation counts and wall times projection (sessionStats) for the DeepSeek Harness",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-session-telemetry",
+      "version": "0.2.3-alpha.3",
+      "description": "SessionTelemetryBackend seam for the DeepSeek Harness: session-event capture, projection, redaction, and handoff to a reporting backend",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-session-telemetry-otel",
+      "version": "0.2.3-alpha.3",
+      "description": "Feedback-authorized Session logs over byte-bounded OpenTelemetry HTTP requests",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-session-title",
+      "version": "0.2.3-alpha.3",
+      "description": "Log-backed session title service and provider registry for the DeepSeek Harness",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-session-title-all-prompts-llm",
+      "version": "0.2.3-alpha.3",
+      "description": "All-user-messages LLM provider plugin for DeepSeek Harness session titles",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-session-title-first-prompt-llm",
+      "version": "0.2.3-alpha.3",
+      "description": "First-message LLM provider plugin for DeepSeek Harness session titles",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-session-title-llm",
+      "version": "0.2.3-alpha.3",
+      "description": "Shared LLM generation policy for DeepSeek Harness session-title providers",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-session-turn-outline",
+      "version": "0.2.3-alpha.3",
+      "description": "Whole-log turn outline projection (turnOutline) for the DeepSeek Harness",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-settings",
+      "version": "0.2.3-alpha.3",
+      "description": "Abstract user-settings seam (ctx.settings) for the DeepSeek Harness",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-shared-texture",
+      "version": "0.2.3-alpha.3",
+      "description": "Host and Client shared-texture Cordis services (ctx.sharedTexture) and renderer bridge types",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "platform": "web"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-shell",
+      "version": "0.2.3-alpha.3",
+      "description": "Abstract bash executor seam (ctx.shell) for the DeepSeek Harness",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-shell-env",
+      "version": "0.2.3-alpha.3",
+      "description": "Tool-independent managed DSH_* shell environment registry",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-skill",
+      "version": "0.2.3-alpha.3",
+      "description": "Agent skill provider registry for the DeepSeek Harness",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-skill-badge",
+      "version": "0.2.3-alpha.3",
+      "description": "Bundled dsh badge skill provider for DeepSeek Harness",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-skill-filesystem",
+      "version": "0.2.3-alpha.3",
+      "description": "Local filesystem skill provider for the DeepSeek Harness",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-skill-office",
+      "version": "0.2.3-alpha.3",
+      "description": "Bundled Word, PowerPoint, and Excel workflows and Office operation guidance",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-speech-to-text-deepseek",
+      "version": "0.2.3-alpha.3",
+      "description": "DeepSeek speech recognition through the /v1/tools/asr API, authenticated by the DeepSeek account or API key",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-spill",
+      "version": "0.2.3-alpha.3",
+      "description": "Abstract spill storage seam (ctx.spillStore) for the DeepSeek Harness \u2014 save oversized tool text and return a retrieval locator",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-spill-local",
+      "version": "0.2.3-alpha.3",
+      "description": "Local-filesystem implementation of the DeepSeek Harness spill storage seam (private session-scoped files)",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-spill-policy",
+      "version": "0.2.3-alpha.3",
+      "description": "Token-budgeted tool-result retention with recoverable text and image paths",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-storage",
+      "version": "0.2.3-alpha.3",
+      "description": "Storage hub (ctx.storage): named backend registry plus mounted data-form facilities for the DeepSeek Harness",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-storage-domain",
+      "version": "0.2.3-alpha.3",
+      "description": "Domain data form (ctx.storage.domain): schema-validated, event-emitting KV domains over storage backends for the DeepSeek Harness",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-storage-json",
+      "version": "0.2.3-alpha.3",
+      "description": "JSON file KV storage backend for the DeepSeek Harness storage hub",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-subagent",
+      "version": "0.2.3-alpha.3",
+      "description": "Abstract subagent seam (ctx.subagents): named-provider registry for delegating to child agents",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-subagent-fork-in-process",
+      "version": "0.2.3-alpha.3",
+      "description": "In-process fork subagent backend: runs a child agent seeded with a prefix of the parent's log",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-subagent-spawn-in-process",
+      "version": "0.2.3-alpha.3",
+      "description": "In-process spawn subagent backend: runs a fresh child agent on ctx.agents",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-subprocess",
+      "version": "0.2.3-alpha.3",
+      "description": "Subprocess seam (ctx.subprocess) for the DeepSeek Harness \u2014 managed process groups, bounded spill-backed output, and escalated kills behind one abstract service",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-subprocess-local",
+      "version": "0.2.3-alpha.3",
+      "description": "Local-subprocess implementation of the DeepSeek Harness subprocess seam",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-system-prompt",
+      "version": "0.2.3-alpha.3",
+      "description": "System prompt assembly registry for the DeepSeek Harness",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-terminal",
+      "version": "0.2.3-alpha.3",
+      "description": "Persistent PTY session seam for the DeepSeek Harness \u2014 owner-scoped ids, backend registry, interactive sends, reads, signals, and awaited cleanup",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-terminal-bash",
+      "version": "0.2.3-alpha.3",
+      "description": "Persistent shell PTY backend over the DeepSeek Harness subprocess terminal primitive",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-terminal-panel",
+      "version": "0.2.3-alpha.3",
+      "description": "Persistent Agent terminals shown in the Web sidebar, plus read-only access to the user's terminals",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-text-to-speech",
+      "version": "0.2.3-alpha.3",
+      "description": "Experimental speech synthesis with independently registered providers",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-text-to-speech-deepseek",
+      "version": "0.2.3-alpha.3",
+      "description": "DeepSeek speech synthesis through the /v1/tools/tts API, authenticated by the DeepSeek account or API key",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-time-context",
+      "version": "0.2.3-alpha.3",
+      "description": "Durable per-step context with the current time and elapsed time",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-timeline",
+      "version": "0.2.3-alpha.3",
+      "description": "Replace Todo in long-running sessions with task trees, a live progress bar, and timed reports",
+      "booted": false,
+      "dsh": {
+        "bundle": {
+          "patch": "./cordis.patch.yml"
+        },
+        "client": {
+          "platform": "web",
+          "inject": [
+            "@deepseek-ai/dsh-client-connection",
+            "@deepseek-ai/dsh-client-locale",
+            "@deepseek-ai/dsh-client-ui-conversation",
+            "@deepseek-ai/dsh-client-ui-plugin-manager",
+            "@deepseek-ai/dsh-client-ui-renderer",
+            "@deepseek-ai/dsh-client-ui-session",
+            "@deepseek-ai/dsh-client-ui-settings",
+            "@deepseek-ai/dsh-client-ui-sidebar-right",
+            "@deepseek-ai/dsh-client-ui-tool",
+            "@deepseek-ai/dsh-api-session-controller"
+          ]
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-timeout",
+      "version": "0.2.3-alpha.3",
+      "description": "Zero-dependency timeout/deadline primitive: clampTimeout, deadline, timeoutOf, TimeoutReason (timing + classification only, no termination)",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-tmux-context",
+      "version": "0.2.3-alpha.3",
+      "description": "Opt-in durable per-step context with this agent's tmux pane and window location",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-token-meter",
+      "version": "0.2.3-alpha.3",
+      "description": "Replay-aware token measurement service (ctx.tokenMeter) for the DeepSeek Harness",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-agent-team",
+      "version": "0.2.3-alpha.3",
+      "description": "Scoped model-facing Agent Teams tools over ctx.agentTeams",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-ask-user",
+      "version": "0.2.3-alpha.3",
+      "description": "Model-facing ask_user_question tool over the ctx.userQuestions seam",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-bash",
+      "version": "0.2.3-alpha.3",
+      "description": "Model-facing bash tool with optional generic background-job and sandbox-escalation support",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-bash-persistent",
+      "version": "0.2.3-alpha.3",
+      "description": "Model-facing owner-scoped persistent Bash tool backed by the Harness PTY service",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-call-timeout-policy",
+      "version": "0.2.3-alpha.3",
+      "description": "Tool-call timeout policy: a tools/execute wrapper that arms a per-tool deadline on exec.signal and returns TOOL_TIMEOUT when it wins",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-cordis",
+      "version": "0.2.3-alpha.3",
+      "description": "Read-only runtime API inspection for Harness plugin development",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-document",
+      "version": "0.2.3-alpha.3",
+      "description": "Model-facing Office tools for rendering, converting, and recalculating documents",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-fs",
+      "version": "0.2.3-alpha.3",
+      "description": "Model-facing filesystem tools (read, write, edit) over the DeepSeek Harness filesystem seam (ctx.fs)",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-fs-search",
+      "version": "0.2.3-alpha.3",
+      "description": "Model-facing filesystem discovery tools (glob, grep) backed by the packaged ripgrep binary (@vscode/ripgrep)",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-goal",
+      "version": "0.2.3-alpha.3",
+      "description": "Model-facing same-session goal tools with execution-time authority checks",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-jobs",
+      "version": "0.2.3-alpha.3",
+      "description": "Model-facing background job control tools (job_output, job_list, job_kill) over the ctx.jobs registry",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-present",
+      "version": "0.2.3-alpha.3",
+      "description": "Explicit workspace file delivery declarations for the DeepSeek Harness",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-pwsh",
+      "version": "0.2.3-alpha.3",
+      "description": "Model-facing pwsh tool over the bash executor seam",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-pwsh-persistent",
+      "version": "0.2.3-alpha.3",
+      "description": "Model-facing owner-scoped persistent PowerShell tool backed by the Harness PTY service",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-ralph",
+      "version": "0.2.3-alpha.3",
+      "description": "Model-facing fresh-agent Ralph loop over the workflow and subagent seams",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-registry-native",
+      "version": "0.2.3-alpha.3",
+      "description": "Native tool registry plugin",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-registry-ptc",
+      "version": "0.2.3-alpha.3",
+      "description": "PTC program execution, tool bindings, and generated SDK prompts",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-schedule",
+      "version": "0.2.3-alpha.3",
+      "description": "Model-facing scheduled task tools (schedule_create, schedule_list, schedule_view, schedule_edit) over the Host ctx.schedule service",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-session-control",
+      "version": "0.2.3-alpha.3",
+      "description": "Send model-authored messages to ordinary Web Sessions with acceptance receipts",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-session-query",
+      "version": "0.2.3-alpha.3",
+      "description": "Workspace-authorized model-facing session history search, trace, and event read tools",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-skill",
+      "version": "0.2.3-alpha.3",
+      "description": "Model-facing skill loading tool for the DeepSeek Harness",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-str-replace-editor",
+      "version": "0.2.3-alpha.3",
+      "description": "Model-facing view, create, literal replace, and line insert tool over the Harness filesystem service",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-subagent",
+      "version": "0.2.3-alpha.3",
+      "description": "Model-facing subagent delegation tool over the ctx.subagents seam",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-subagent-control",
+      "version": "0.2.3-alpha.3",
+      "description": "Shared messaging, interruption, and child discovery tools for subagents",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-terminal",
+      "version": "0.2.3-alpha.3",
+      "description": "Six model-facing persistent PTY tools with owner isolation and generic background-job integration",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-todo",
+      "version": "0.2.3-alpha.3",
+      "description": "Model-facing todo_write tool over the DeepSeek Harness event-sourced session log",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-web",
+      "version": "0.2.3-alpha.3",
+      "description": "Model-facing web tools (web_search, web_fetch) over the DeepSeek Harness web capability seam (ctx.web)",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-workflow",
+      "version": "0.2.3-alpha.3",
+      "description": "Model-facing workflow tool: run a JavaScript orchestration script over ctx.workflowEngine",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-tool-workspace-dependencies",
+      "version": "0.2.3-alpha.3",
+      "description": "The load_workspace_dependencies tool: absolute paths into a bundled Python, Node.js, and pnpm payload",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-tools",
+      "version": "0.2.3-alpha.3",
+      "description": "Tool registry and execution pipeline for the DeepSeek Harness",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-typert-loader",
+      "version": "0.2.3-alpha.3",
+      "description": "Loader integration for generated Typert package contributions",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-typert-protocol",
+      "version": "0.2.3-alpha.3",
+      "description": "Compiler-independent Remote metadata and Typert provider protocols",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-typert-registry",
+      "version": "0.2.3-alpha.3",
+      "description": "Runtime registry for generated package reflection and Zod schemas",
+      "booted": true,
+      "dsh": {
+        "client": {
+          "inject": [],
+          "platform": "web",
+          "immediately": true
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-upstream-skills",
+      "version": "0.2.3-alpha.3",
+      "description": "Host Service of CLI app plugins: each plugin registers its entry skill and a pinned directory of the vendor's GitHub repository, and the Service downloads that directory into the DSH cache and lists the entry skill over it",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-user-approval",
+      "version": "0.2.3-alpha.3",
+      "description": "User-approval seam (ctx.approval) for the DeepSeek Harness: one-shot permission decisions dispatched to composed answerers over the approval/request waterfall, fail-closed by default",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-user-questions",
+      "version": "0.2.3-alpha.3",
+      "description": "Abstract user-questions seam (ctx.userQuestions) for asking the human during agent runs",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-util-code-language",
+      "version": "0.2.3-alpha.3",
+      "description": "Single file-extension to syntax-highlighting language table shared by Client code surfaces and the Host read card",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-util-crypto",
+      "version": "0.2.3-alpha.3",
+      "description": "Zero-dependency browser-safe UUID and byte-encoding helpers",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-util-ripgrep",
+      "version": "0.2.3-alpha.3",
+      "description": "Packaged ripgrep resolution and subprocess streaming helpers",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-util-text-search",
+      "version": "0.2.3-alpha.3",
+      "description": "Multilingual fuzzy filtering for in-memory search lists",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-util-time",
+      "version": "0.2.3-alpha.3",
+      "description": "Strict instant and IANA zone parsing, millisecond spans, and bounded Cron/RRULE recurrence arithmetic",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-util-values",
+      "version": "0.2.3-alpha.3",
+      "description": "Duplicate-install-safe value primitives for the DeepSeek Harness",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-util-workspace-path",
+      "version": "0.2.3-alpha.3",
+      "description": "Browser-safe Workspace path and display helpers",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-web",
+      "version": "0.2.3-alpha.3",
+      "description": "Abstract web access capability seam (ctx.web) for the DeepSeek Harness \u2014 search/fetch provider registry, registration-order-independent selection, request/result vocabulary, and the WebError taxonomy",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-web-app",
+      "version": "0.2.3-alpha.3",
+      "description": "The dsh browser-surface bundle: the web patch layer over dsh-base plus the runtime glue plugin (frontend dist serving, bash runtime variables, URL line)",
+      "booted": false,
+      "dsh": {
+        "bundle": {
+          "patch": [
+            "./cordis.patch.yml",
+            "./presets/standard.patch.yml",
+            "./presets/ptc.patch.yml",
+            "./presets/minimal.patch.yml",
+            "./presets/cordis.patch.yml"
+          ]
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-web-deepseek-api",
+      "version": "0.2.3-alpha.3",
+      "description": "DeepSeek Search and Fetch API providers for the DeepSeek Harness web capability seam (ctx.web)",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-web-fetch-http",
+      "version": "0.2.3-alpha.3",
+      "description": "Anonymous HTTP(S) fetch provider for the DeepSeek Harness web capability seam (ctx.web)",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-web-frontend",
+      "version": "0.2.3-alpha.3",
+      "description": "Web application entry: vite build over the @deepseek-ai/dsh-client-web shell library; dist/ served by apps/cli's dsh web",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-web-search-deepseek",
+      "version": "0.2.3-alpha.3",
+      "description": "DeepSeek-backed search provider (native web_search via the Anthropic-compatible API) for the DeepSeek Harness web capability seam (ctx.web)",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-wecom",
+      "version": "0.2.3-alpha.3",
+      "description": "WeCom plugin: the official wecom-cli with its skills, and authorization from the Plugins page",
+      "booted": false,
+      "dsh": {
+        "bundle": {
+          "patch": "./cordis.patch.yml"
+        }
+      }
+    },
+    {
+      "name": "@deepseek-ai/dsh-win32-process",
+      "version": "0.2.3-alpha.3",
+      "description": "Shared low-level Win32 process, stdio, and Job Object primitives",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-workflow",
+      "version": "0.2.3-alpha.3",
+      "description": "Workflow capability seam: ctx.workflowEngine service, run vocabulary, and workflow/* events",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-workflow-ptc",
+      "version": "0.2.3-alpha.3",
+      "description": "Workflow orchestration in the shared sandboxed Node PTC runtime",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-working-directory",
+      "version": "0.2.3-alpha.3",
+      "description": "Session working directories with durable changes and model context",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-workspace",
+      "version": "0.2.3-alpha.3",
+      "description": "Workspace entity registry (ctx.workspaceRegistry): durable workspace records with validated session attachment over the domain data form for the DeepSeek Harness",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/dsh-workspace-changes",
+      "version": "0.2.3-alpha.3",
+      "description": "Per-turn workspace file changes recorded from git working-tree snapshots and whole-file captures, with per-file comparisons, for the DeepSeek Harness",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/libreoffice-kit",
+      "version": "0.2.4",
+      "description": "Convert, recalculate, and render Office documents with prebuilt LibreOffice",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/libreoffice-kit-linux-x64-glibc",
+      "version": "0.2.4",
+      "description": "Prebuilt LibreOfficeKit engine for linux-x64-glibc",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/node-addon-system",
+      "version": "0.1.2",
+      "description": "Prebuilt system primitives: a Linux Landlock launcher and asynchronous POSIX flock through stable Node-API",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/node-addon-system-linux-x64",
+      "version": "0.1.2",
+      "description": "Linux x64 system binaries: static Landlock launcher and glibc/musl Node-API flock addons",
+      "booted": false,
+      "dsh": null
+    },
+    {
+      "name": "@deepseek-ai/schemastery",
+      "version": "3.20.0-alpha.2",
+      "description": "Type driven schema validator",
+      "booted": false,
+      "dsh": null
+    }
+  ]
+}

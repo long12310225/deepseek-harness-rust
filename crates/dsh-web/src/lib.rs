@@ -84,13 +84,13 @@ pub use boot::{
     render_index_injections, render_row,
 };
 pub use client_modules::{
-    CLIENT_MODULE_MANIFEST, CLIENT_MODULES_ID, ClientIsolation, ClientModuleInventory,
-    ClientModuleRow, ClientModuleSource, ClientModuleTable, EmptyClientModules,
-    HASH_REVISION_LENGTH, IMMUTABLE_CACHE, MAX_COMBO_URL_BYTES, ManifestClientModules,
-    PACKAGE_ASSET_SEGMENT, PLUGIN_ROUTE, PluginResponse, QUEUE_SCRIPT, RESOURCE_METHODS,
-    WebBootBatch, WebBootBatchPhase, WebBootEntry, WebBootGraph, artifact_revision,
-    boot_injections, framed_hash, order_by_module_graph, package_asset_media_type, short_hash,
-    strip_client_suffix,
+    CLIENT_MODULE_MANIFEST, CLIENT_MODULES_ID, ClientAsset, ClientAssetSource, ClientIsolation,
+    ClientModuleInventory, ClientModuleRow, ClientModuleSource, ClientModuleTable,
+    EmptyClientModules, HASH_REVISION_LENGTH, IMMUTABLE_CACHE, MAX_COMBO_URL_BYTES,
+    ManifestClientModules, PACKAGE_ASSET_SEGMENT, PLUGIN_ROUTE, PluginResponse, QUEUE_SCRIPT,
+    RESOURCE_METHODS, WebBootBatch, WebBootBatchPhase, WebBootEntry, WebBootGraph,
+    artifact_revision, boot_injections, framed_hash, order_by_module_graph,
+    package_asset_media_type, short_hash, strip_client_suffix,
 };
 pub use commands::{COMMANDS_METHODS, CommandFailure, CommandSource, CommandsApi};
 pub use credentials::{
@@ -157,11 +157,11 @@ pub use read_aloud::{READ_ALOUD_METHODS, ReadAloudApi, SessionReplies};
 pub use remote_access::{REMOTE_ACCESS_METHODS, RemoteAccessApi};
 pub use rpc::{
     CREDENTIAL_METHODS, CallOutcome, Dispatcher, EVENT_RESULT_ENDPOINT, EVENT_STREAM_ENDPOINT,
-    GATEWAY_METHODS, MethodSpec, RpcFailure, SESSION_METHODS, SETTINGS_METHODS, SettingsView,
-    WORKSPACE_METHODS, address_session_id, assert_arguments, decode_payload, decode_prompt,
-    empty_event_payload, expected_revision, find_method, follow_snapshot, method_specs,
-    optional_count, path_ops, quoted, request_object, request_string, required_arg,
-    required_object_arg, session_state, split_endpoint,
+    GATEWAY_METHODS, MethodSpec, RemoteFallback, RemoteStreams, RpcFailure, SESSION_METHODS,
+    SETTINGS_METHODS, SettingsView, WORKSPACE_METHODS, address_session_id, assert_arguments,
+    decode_payload, decode_prompt, empty_event_payload, expected_revision, find_method,
+    follow_snapshot, method_specs, optional_count, path_ops, quoted, request_object,
+    request_string, required_arg, required_object_arg, session_state, split_endpoint,
 };
 pub use schedule_api::{SCHEDULE_METHODS, ScheduleApi};
 pub use search_deepseek::{
@@ -171,7 +171,8 @@ pub use search_deepseek::{
     citation_snippets, map_anthropic_response,
 };
 pub use server::{
-    RecoveryPage, ServerState, WebAuth, WebServerConfig, WebServerHandle, start_server,
+    BootRevisionSource, IndexInjectionSource, RecoveryPage, ServerState, WebAuth, WebServerConfig,
+    WebServerHandle, start_server,
 };
 pub use session_references::{SESSION_REFERENCE_METHODS, SessionReferencesApi};
 pub use session_status::{SESSION_STATUS_METHODS, SessionStatusApi};

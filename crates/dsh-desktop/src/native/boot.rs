@@ -138,6 +138,63 @@ if (!onboarding.hasApiKey) onboarding.hasApiKey = () => tauri.core.invoke('onboa
 /// The style element the Linux terminal appearance override installs.
 pub const TERMINAL_APPEARANCE_STYLE_ID: &str = "dsh-terminal-appearance";
 
+/// The script that dismisses the client's host-release prompt.
+///
+/// The desktop pins the client boot graph served by the Rust host. The sidecar's
+/// live client-module graph can carry another release; the client then opens a
+/// blocking "service version changed" dialog. Dismissing it keeps the pinned
+/// page, whose plugin updates already arrive through the boot-revision reload.
+#[must_use]
+pub fn release_prompt_dismiss_script() -> String {
+    "(() => { \
+if (window.top !== window) return; \
+const dismiss = () => { \
+const button = document.querySelector('[data-modal-autofocus]'); \
+if (button instanceof HTMLElement && /暂不刷新|稍后|Refresh later|Not now|Later/i.test(button.textContent || '')) button.click(); \
+}; \
+new MutationObserver(dismiss).observe(document, { childList: true, subtree: true }); \
+if (document.readyState !== 'loading') dismiss(); \
+})();"
+        .to_owned()
+}
+
+/// The script that reloads the desktop page when a plugin changes the boot
+/// graph.
+///
+/// A newly installed client-UI plugin is mounted by the sidecar immediately,
+/// but the Host's client-module table was fixed when the web server started.
+/// The host now rebuilds that table on demand; this poll notices the new
+/// revision and reloads the page, so the plugin's tabs and menus appear without
+/// quitting the desktop app.
+#[must_use]
+pub fn client_module_reload_script() -> String {
+    "(() => { \
+if (window.top !== window) return; \
+let started = false; \
+let attempts = 0; \
+const start = () => { \
+const boot = globalThis.__DSH_BOOT__; \
+if (!boot || typeof boot.rev !== 'string') { if (++attempts < 240) setTimeout(start, 250); return; } \
+if (started) return; \
+started = true; \
+const initial = boot.rev; \
+let reloading = false; \
+const check = async () => { \
+if (reloading) return; \
+try { \
+const response = await fetch('/api/boot-revision', { cache: 'no-store', credentials: 'same-origin' }); \
+if (!response.ok) return; \
+const value = await response.json(); \
+if (value && typeof value.rev === 'string' && value.rev !== initial) { reloading = true; location.reload(); } \
+} catch {} \
+}; \
+setInterval(check, 3000); \
+}; \
+start(); \
+})();"
+        .to_owned()
+}
+
 /// The script that fixes the Linux terminal font and draws its cursor as a line.
 ///
 /// The sidebar terminal appends its built-in `ui-monospace` stack to the theme
@@ -331,6 +388,24 @@ mod tests {
             platform_marker_script("win32"),
             "(() => { const mark = () => { const root = document.documentElement; if (root) root.dataset.platform = \"win32\"; }; if (document.documentElement) mark(); else window.addEventListener('DOMContentLoaded', mark, { once: true }); })();"
         );
+    }
+
+    #[test]
+    fn dismisses_the_host_release_prompt() {
+        let script = release_prompt_dismiss_script();
+        assert!(script.contains("data-modal-autofocus"));
+        assert!(script.contains("暂不刷新"));
+        assert!(script.contains("MutationObserver"));
+        assert!(script.contains("button.click()"));
+    }
+
+    #[test]
+    fn reloads_the_page_when_the_boot_graph_changes() {
+        let script = client_module_reload_script();
+        assert!(script.contains("__DSH_BOOT__"));
+        assert!(script.contains("/api/boot-revision"));
+        assert!(script.contains("location.reload()"));
+        assert!(script.contains("setInterval"));
     }
 
     #[test]

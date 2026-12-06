@@ -1,9 +1,12 @@
 //! Live in-process Sessions whose prompts run one turn through a host runner.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::io::Write;
 use std::sync::{Arc, Mutex};
 
-use dsh_session::{SessionArtifact, SessionHandle, SessionHeader, SessionStore};
+use dsh_session::{
+    SessionArtifact, SessionEvent, SessionHandle, SessionHeader, SessionPersist, SessionStore,
+};
 use dsh_types::SessionId;
 use dsh_web::{
     CreateSessionRequest, CreatedSession, EventHub, PromptRequest, RenamedSession,
@@ -31,6 +34,90 @@ pub struct LiveSessions {
     sessions: Mutex<HashMap<String, SessionHandle>>,
     runner: Option<Arc<dyn TurnRunner>>,
     hub: Mutex<Option<Arc<dsh_web::EventHub>>>,
+    directory: Option<Arc<dsh_web::SessionDirectory>>,
+}
+
+/// Append-only mirror of one Session log on disk.
+#[derive(Debug)]
+struct DirectoryPersist {
+    root: std::path::PathBuf,
+    session_id: String,
+    initialized: Mutex<bool>,
+}
+
+impl DirectoryPersist {
+    fn new(root: std::path::PathBuf, session_id: String, initialized: bool) -> Self {
+        Self {
+            root,
+            session_id,
+            initialized: Mutex::new(initialized),
+        }
+    }
+
+    fn path(&self) -> std::path::PathBuf {
+        self.root.join(format!("{}.jsonl", self.session_id))
+    }
+
+    fn write_full(&self, artifact: &SessionArtifact) {
+        let path = self.path();
+        let write = || -> Result<(), String> {
+            std::fs::create_dir_all(&self.root)
+                .map_err(|error| format!("cannot create {}: {error}", self.root.display()))?;
+            let text = artifact
+                .write_jsonl_v4()
+                .map_err(|error| format!("cannot serialize {}: {error}", path.display()))?;
+            let temporary = path.with_extension("jsonl.tmp");
+            std::fs::write(&temporary, text)
+                .map_err(|error| format!("cannot write {}: {error}", temporary.display()))?;
+            std::fs::rename(&temporary, &path)
+                .map_err(|error| format!("cannot replace {}: {error}", path.display()))?;
+            *self
+                .initialized
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = true;
+            Ok(())
+        };
+        if let Err(error) = write() {
+            eprintln!("[sessions] {error}");
+        }
+    }
+}
+
+impl SessionPersist for DirectoryPersist {
+    fn append(&self, header: &SessionHeader, event: &SessionEvent) {
+        let path = self.path();
+        let initialized = self
+            .initialized
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if !*initialized || !path.is_file() {
+            let artifact = SessionArtifact {
+                header: header.clone(),
+                inherited_event_count: None,
+                events: vec![event.clone()],
+            };
+            drop(initialized);
+            self.write_full(&artifact);
+            return;
+        }
+        let write = || -> Result<(), String> {
+            let mut file = std::fs::OpenOptions::new()
+                .append(true)
+                .open(&path)
+                .map_err(|error| format!("cannot append {}: {error}", path.display()))?;
+            let mut line = event.json_row().to_string();
+            line.push('\n');
+            file.write_all(line.as_bytes())
+                .map_err(|error| format!("cannot append {}: {error}", path.display()))
+        };
+        if let Err(error) = write() {
+            eprintln!("[sessions] {error}");
+        }
+    }
+
+    fn replace(&self, artifact: &SessionArtifact) {
+        self.write_full(artifact);
+    }
 }
 
 impl std::fmt::Debug for LiveSessions {
@@ -48,10 +135,38 @@ impl LiveSessions {
     ///
     /// Returns the diagnostic when the seeded Session cannot be opened.
     pub fn new(runner: Option<Arc<dyn TurnRunner>>, seed: Option<&str>) -> Result<Self, String> {
+        Self::build(runner, seed, None)
+    }
+
+    /// Build the source with session logs persisted under `root`.
+    ///
+    /// # Errors
+    ///
+    /// Returns the diagnostic when the directory cannot be opened or the seeded
+    /// Session cannot be written.
+    pub fn persistent(
+        runner: Option<Arc<dyn TurnRunner>>,
+        seed: Option<&str>,
+        root: impl Into<std::path::PathBuf>,
+    ) -> Result<Self, String> {
+        let root = root.into();
+        std::fs::create_dir_all(&root)
+            .map_err(|error| format!("cannot create {}: {error}", root.display()))?;
+        let directory = dsh_web::SessionDirectory::open(&root)
+            .map_err(|error| format!("cannot open session directory: {}", error.message))?;
+        Self::build(runner, seed, Some(Arc::new(directory)))
+    }
+
+    fn build(
+        runner: Option<Arc<dyn TurnRunner>>,
+        seed: Option<&str>,
+        directory: Option<Arc<dsh_web::SessionDirectory>>,
+    ) -> Result<Self, String> {
         let source = Self {
             sessions: Mutex::new(HashMap::new()),
             runner,
             hub: Mutex::new(None),
+            directory,
         };
         if let Some(session_id) = seed {
             let handle = source.handle(session_id);
@@ -64,6 +179,33 @@ impl LiveSessions {
                 .map_err(|error| format!("cannot seed session {session_id}: {error}"))?;
         }
         Ok(source)
+    }
+
+    /// Wrap a store with this source's persistence sink, when configured.
+    fn persisted(
+        &self,
+        session_id: &str,
+        store: SessionStore,
+        existed_on_disk: bool,
+    ) -> SessionHandle {
+        match &self.directory {
+            Some(directory) => SessionHandle::with_persist(
+                store,
+                Arc::new(DirectoryPersist::new(
+                    directory.root().to_path_buf(),
+                    session_id.to_owned(),
+                    existed_on_disk,
+                )),
+            ),
+            None => SessionHandle::new(store),
+        }
+    }
+
+    /// Load a persisted Session log into memory, if the directory has one.
+    fn load(&self, session_id: &str) -> Option<SessionHandle> {
+        let directory = self.directory.as_ref()?;
+        let artifact = directory.artifact(session_id).ok()?;
+        Some(self.persisted(session_id, SessionStore::from_artifact(artifact), true))
     }
 
     /// Publish later appended events on the host's hub.
@@ -139,36 +281,69 @@ impl LiveSessions {
 
     /// The handle for one Session, created when the host has not opened it yet.
     fn handle(&self, session_id: &str) -> SessionHandle {
+        if let Some(handle) = self
+            .sessions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(session_id)
+            .cloned()
+        {
+            return handle;
+        }
+        let (handle, existed) = match self.load(session_id) {
+            Some(handle) => (handle, true),
+            None => {
+                let mut header =
+                    SessionHeader::new(SessionId::new(session_id), dsh_session::now_millis());
+                header.cwd = std::env::current_dir()
+                    .ok()
+                    .map(|cwd| cwd.to_string_lossy().into_owned());
+                (
+                    self.persisted(session_id, SessionStore::new(header), false),
+                    false,
+                )
+            }
+        };
+        if !existed {
+            handle.persist_current();
+        }
         let mut sessions = self
             .sessions
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         sessions
             .entry(session_id.to_owned())
-            .or_insert_with(|| {
-                let mut header =
-                    SessionHeader::new(SessionId::new(session_id), dsh_session::now_millis());
-                header.cwd = std::env::current_dir()
-                    .ok()
-                    .map(|cwd| cwd.to_string_lossy().into_owned());
-                SessionHandle::new(SessionStore::new(header))
-            })
+            .or_insert(handle)
             .clone()
     }
 
-    /// Existing handle, or the oracle's conflict failure for an unknown Session.
+    /// Existing handle (loading from disk when needed), or the oracle's
+    /// conflict failure for an unknown Session.
     fn existing(&self, session_id: &str) -> Result<SessionHandle, SessionFailure> {
-        let sessions = self
+        if let Some(handle) = self
             .sessions
             .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        sessions.get(session_id).cloned().ok_or_else(|| {
-            SessionFailure::new(
-                "session/conflict",
-                format!("session {session_id:?} has no readable log"),
-                json!({ "sessionId": session_id }),
-            )
-        })
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(session_id)
+            .cloned()
+        {
+            return Ok(handle);
+        }
+        if let Some(handle) = self.load(session_id) {
+            let mut sessions = self
+                .sessions
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            return Ok(sessions
+                .entry(session_id.to_owned())
+                .or_insert(handle)
+                .clone());
+        }
+        Err(SessionFailure::new(
+            "session/conflict",
+            format!("session {session_id:?} has no readable log"),
+            json!({ "sessionId": session_id }),
+        ))
     }
 }
 
@@ -260,6 +435,25 @@ impl SessionSource for LiveSessions {
                 summary
             })
             .collect();
+        if let Some(directory) = &self.directory {
+            // The index is rebuilt from the logs, so a Session written by a
+            // previous host lifetime appears here without loading its events.
+            if directory.refresh().is_ok()
+                && let Ok(persisted) = directory.list()
+            {
+                let live: HashSet<String> = summaries
+                    .iter()
+                    .map(|summary| summary.session_id.clone())
+                    .collect();
+                for mut summary in persisted {
+                    if live.contains(summary.session_id.as_str()) {
+                        continue;
+                    }
+                    summary.agent_available = true;
+                    summaries.push(summary);
+                }
+            }
+        }
         summaries.sort_by_key(|row| std::cmp::Reverse(row.updated_at));
         Ok(summaries)
     }
@@ -269,9 +463,15 @@ impl SessionSource for LiveSessions {
     }
 
     fn flush(&self, session_id: &str) -> Result<(), SessionFailure> {
-        // The live log is already in memory, but an unknown Session still
-        // fails here exactly as the oracle's pre-read flush does.
+        // The live log is already in memory and mirrored on append, but an
+        // unknown Session still fails here exactly as the oracle's pre-read
+        // flush does.
         self.existing(session_id)?;
+        if let Some(directory) = &self.directory
+            && let Err(error) = directory.refresh()
+        {
+            eprintln!("[sessions] refresh: {}", error.message);
+        }
         Ok(())
     }
 
@@ -355,14 +555,26 @@ impl SessionSource for LiveSessions {
             .sessions
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        if let Some(requested) = &request.session_id
-            && let Some(handle) = sessions.get(requested)
-            && handle.snapshot().events.is_empty()
-        {
-            return Ok(CreatedSession {
-                session_id: requested.clone(),
-                agent_preset: request.agent_preset.clone(),
-            });
+        if let Some(requested) = &request.session_id {
+            if let Some(handle) = sessions.get(requested)
+                && handle.snapshot().events.is_empty()
+            {
+                return Ok(CreatedSession {
+                    session_id: requested.clone(),
+                    agent_preset: request.agent_preset.clone(),
+                });
+            }
+            if !sessions.contains_key(requested)
+                && self
+                    .directory
+                    .as_ref()
+                    .is_some_and(|directory| directory.artifact(requested).is_ok())
+            {
+                return Ok(CreatedSession {
+                    session_id: requested.clone(),
+                    agent_preset: request.agent_preset.clone(),
+                });
+            }
         }
         let session_id = request
             .session_id
@@ -375,10 +587,9 @@ impl SessionSource for LiveSessions {
         );
         header.cwd = Some(request.cwd.clone());
         header.agent_preset = request.agent_preset.clone();
-        sessions.insert(
-            session_id.clone(),
-            SessionHandle::new(SessionStore::new(header)),
-        );
+        let handle = self.persisted(&session_id, SessionStore::new(header), false);
+        handle.persist_current();
+        sessions.insert(session_id.clone(), handle);
         Ok(CreatedSession {
             session_id,
             agent_preset: request.agent_preset.clone(),
@@ -436,6 +647,19 @@ impl SessionSource for LiveSessions {
                 break;
             }
         }
+        if let Some(directory) = &self.directory
+            && directory.refresh().is_ok()
+            && let Ok(persisted) = directory.search(query, limit)
+        {
+            for item in persisted.items {
+                if !items
+                    .iter()
+                    .any(|live| live.session_id == item.session_id && live.snippet == item.snippet)
+                {
+                    items.push(item);
+                }
+            }
+        }
         let has_more = items.len() > limit;
         items.truncate(limit);
         Ok(dsh_web::SessionSearchValue { items, has_more })
@@ -447,27 +671,16 @@ impl SessionSource for LiveSessions {
         at_seq: Option<u64>,
         origin: Option<&str>,
     ) -> Result<String, SessionFailure> {
-        let mut sessions = self
-            .sessions
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let source = sessions
-            .get(session_id)
-            .ok_or_else(|| {
-                SessionFailure::new(
-                    "session/conflict",
-                    format!("session {session_id:?} is not known to this host"),
-                    json!({ "sessionId": session_id }),
-                )
-            })?
-            .snapshot();
+        let source = self.existing(session_id)?.snapshot();
         let new_id = uuid::Uuid::new_v4().to_string();
         let child =
             dsh_web::fork_artifact(&source, &new_id, at_seq, origin, dsh_session::now_millis())?;
-        sessions.insert(
-            new_id.clone(),
-            SessionHandle::new(SessionStore::from_artifact(child)),
-        );
+        let handle = self.persisted(&new_id, SessionStore::from_artifact(child), false);
+        handle.persist_current();
+        self.sessions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(new_id.clone(), handle);
         Ok(new_id)
     }
 
@@ -557,6 +770,44 @@ mod tests {
         assert_eq!(event.data["content"][0]["text"], "check the queue");
         assert_eq!(runner.spawns.load(Ordering::SeqCst), 0);
         assert_eq!(runner.continuations.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn persists_and_reloads_a_session_log() {
+        let directory = tempfile::tempdir().expect("session root");
+        let sessions = LiveSessions::persistent(None, None, directory.path()).expect("sessions");
+        SessionSource::create(
+            &sessions,
+            &CreateSessionRequest {
+                session_id: Some("persisted".to_owned()),
+                cwd: "/tmp".to_owned(),
+                agent_preset: None,
+            },
+        )
+        .expect("create");
+        SessionSource::prompt(
+            &sessions,
+            &PromptRequest {
+                request_id: "request-1".to_owned(),
+                session_id: "persisted".to_owned(),
+                mode: "queue".to_owned(),
+                content: vec![json!({ "type": "text", "text": "remember this" })],
+                client_time_zone: None,
+            },
+        )
+        .expect("prompt");
+        drop(sessions);
+
+        let reopened = LiveSessions::persistent(None, None, directory.path()).expect("reopen");
+        let listed = SessionSource::list(&reopened).expect("list");
+        assert!(listed.iter().any(|row| row.session_id == "persisted"));
+        let artifact = SessionSource::artifact(&reopened, "persisted").expect("artifact");
+        assert!(
+            artifact
+                .events
+                .iter()
+                .any(|event| event.data.to_string().contains("remember this"))
+        );
     }
 
     #[test]

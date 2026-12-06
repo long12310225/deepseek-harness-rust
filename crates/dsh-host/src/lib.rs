@@ -9,11 +9,14 @@ pub mod client_surfaces;
 pub mod commands;
 pub mod diagnostics;
 pub mod file_references;
+pub mod forge_panel;
 pub mod plugin_inventory;
 pub mod profile;
+pub mod remote_fallback;
 pub mod runner;
 pub mod workspace;
 pub mod workspace_files;
+pub use dsh_agent_loop::{Inbox, InboxState, InboxTarget};
 pub use workspace::{WorkspaceStore, workspace_store, workspace_store_with_documents};
 pub use workspace_files::LiveWorkspaceFiles;
 pub mod schedule;
@@ -35,7 +38,12 @@ pub use diagnostics::{
     CHOOSE_WORKSPACE_ENDPOINT, CLIENT_REQUIRED_NAMESPACES, default_home, status,
 };
 pub use file_references::LiveFileReferences;
+pub use forge_panel::{CompositeRemoteFallback, ForgePanelRemotes};
 pub use plugin_inventory::BridgePluginInventory;
+pub use remote_fallback::{
+    BridgeBootRevision, BridgeClientAssets, BridgeIndexInjections, BridgeRemoteStreams,
+    BridgeRemotes, CompositeRemoteStreams, ForgePanelStreams, index_injections,
+};
 pub use runner::{run_continuation, run_turn};
 pub use schedule::{LiveScheduleSink, schedule_runtime, schedule_service, spawn_schedule_loop};
 pub use sessions::{LiveSessions, TurnRunner, cursor_of};
@@ -137,12 +145,39 @@ pub fn settings_with_bridge(
     let mut config = SettingsStoreConfig::new(home, "playwright")
         .with_namespace(NamespaceSpec::new(DEEPSEEK_SETTINGS_NS, deepseek_schema()))
         .with_namespace(NamespaceSpec::new(PLUGIN_MARKET_NS, plugin_market_schema()));
+    let mut aliases = std::collections::BTreeMap::new();
+    let mut known = std::collections::HashSet::from([
+        DEEPSEEK_SETTINGS_NS.to_owned(),
+        PLUGIN_MARKET_NS.to_owned(),
+    ]);
     for descriptor in descriptors {
-        let mut spec = NamespaceSpec::from_standard(
-            descriptor.ns.clone(),
-            &descriptor.schema,
-            descriptor.value.clone(),
-        )?;
+        // The sidecar's loader id carries an `include:` prefix; the client
+        // settings namespaces use the plugin's public name (`ui-theme`,
+        // `agent-loop`, ...). Seed the public name and remember the loader id
+        // for write-back.
+        let public_ns = descriptor
+            .ns
+            .strip_prefix("include:")
+            .unwrap_or(&descriptor.ns)
+            .to_owned();
+        if !known.insert(public_ns.clone()) {
+            continue;
+        }
+        aliases.insert(public_ns.clone(), descriptor.ns.clone());
+        let mut value = descriptor.value.clone();
+        if cfg!(target_os = "linux")
+            && public_ns == "ui-theme"
+            && let Some(object) = value.as_object_mut()
+        {
+            let empty = object
+                .get("terminalFontFamily")
+                .and_then(Value::as_str)
+                .is_none_or(str::is_empty);
+            if empty {
+                object.insert("terminalFontFamily".to_owned(), json!("monospace"));
+            }
+        }
+        let mut spec = NamespaceSpec::from_standard(public_ns, &descriptor.schema, value)?;
         if descriptor.applies == "live" {
             spec.schema = spec.schema.volatile();
         }
@@ -155,16 +190,17 @@ pub fn settings_with_bridge(
         return Ok(view);
     };
     let bridge = Arc::clone(bridge);
+    let aliases = Arc::new(aliases);
     Ok(view.with_write_hook(Arc::new(
         move |ns: &str, mode: SettingsHookMode, value: &Value| {
-            if !ns.starts_with("include:") {
+            let Some(target) = aliases.get(ns).cloned() else {
                 return;
-            }
+            };
             let Ok(handle) = tokio::runtime::Handle::try_current() else {
                 return;
             };
             let bridge = Arc::clone(&bridge);
-            let ns = ns.to_owned();
+            let ns = target;
             let value = value.clone();
             handle.spawn(async move {
                 match mode {
@@ -920,7 +956,7 @@ mod tests {
             .as_array()
             .expect("namespaces")
             .iter()
-            .find(|namespace| namespace["ns"] == "include:fixture-basic")
+            .find(|namespace| namespace["ns"] == "fixture-basic")
             .expect("fixture namespace");
         assert_eq!(namespace["value"], json!({"greeting": "hi"}));
         assert_eq!(namespace["schema"]["type"], "object");

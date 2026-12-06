@@ -140,6 +140,33 @@ impl PermissionSetup {
     /// # Errors
     ///
     /// The diagnostic of the first event the session refuses to append.
+    /// The sandbox/approval runtime-context sections for this setup.
+    #[must_use]
+    pub fn runtime_context(&self, cwd: &std::path::Path) -> Vec<dsh_agent_loop::RuntimeSection> {
+        let sandbox = match self.preset.name {
+            "read-only" => "Current DSH file policy: read-only. Any available operation enforced by the DSH file sandbox cannot modify files in the standing mode. Do not refuse a required modification from this policy alone: try an available tool normally and follow any denial and escalation guidance it returns.".to_owned(),
+            "workspace-write" => format!(
+                "Current DSH file policy: workspace-write. Any available operation enforced by the DSH file sandbox may modify files under the session workspace: {}. Some platform temporary areas may also be writable.",
+                serde_json::to_string(&cwd.to_string_lossy()).unwrap_or_else(|_| "\"\"".to_owned())
+            ),
+            _ => "Current DSH file policy: danger-full-access. The DSH file sandbox does not restrict file modifications by available operations.".to_owned(),
+        };
+        let approval = match self.approval_policy {
+            dsh_interaction::ApprovalPolicy::Never => "Approval prompts are disabled in this session: actions that require approval are rejected automatically — do not request sandbox escalation (do not set `sandbox_permissions`).".to_owned(),
+            dsh_interaction::ApprovalPolicy::Ask => "Approval prompts are enabled in this session: operations that require approval may ask through the configured answerers; without an available answerer, the request fails closed.".to_owned(),
+        };
+        vec![
+            dsh_agent_loop::RuntimeSection {
+                name: "sandbox:policy".to_owned(),
+                text: sandbox,
+            },
+            dsh_agent_loop::RuntimeSection {
+                name: "approval:policy".to_owned(),
+                text: approval,
+            },
+        ]
+    }
+
     pub fn record(&self, session: &SessionHandle) -> Result<(), String> {
         dsh_permissions::record_preset_selection(session, *self.preset, self.approval_policy)
     }

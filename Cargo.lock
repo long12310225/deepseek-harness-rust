@@ -1150,6 +1150,7 @@ dependencies = [
  "dsh-tools",
  "dsh-types",
  "dsh-web",
+ "dsh-workspace-changes",
  "serde",
  "serde_json",
  "sha2",
@@ -1268,6 +1269,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "dsh-tools",
+ "reqwest 0.12.28",
  "serde",
  "serde_json",
  "sha2",

@@ -123,9 +123,10 @@ pub struct McpToolInfo {
 /// A connected stdio MCP server.
 pub struct McpClient {
     name: String,
-    child: Child,
-    stdin: ChildStdin,
-    reader: BufReader<ChildStdout>,
+    child: Option<Child>,
+    stdin: Option<ChildStdin>,
+    reader: Option<BufReader<ChildStdout>>,
+    http: Option<crate::http::StreamableHttpTransport>,
     next_id: u64,
     closed: bool,
     protocol_version: String,
@@ -142,38 +143,43 @@ impl McpClient {
     /// [`DEFAULT_REQUEST_TIMEOUT_MS`]; a caller that configured
     /// `startupTimeoutMs` wraps `connect` plus the initial `list_tools`.
     pub async fn connect(config: &McpServerConfig) -> Result<Self, McpError> {
-        let McpTransport::Stdio {
-            command,
-            args,
-            env,
-            cwd,
-        } = &config.transport
-        else {
-            return Err(McpError::UnsupportedTransport {
-                server: config.server_name.clone(),
-                transport: "streamable-http",
-            });
+        let (child, stdin, reader, http) = match &config.transport {
+            McpTransport::Stdio {
+                command,
+                args,
+                env,
+                cwd,
+            } => {
+                let mut command_builder = Command::new(command);
+                command_builder
+                    .args(args)
+                    .env_clear()
+                    .envs(child_env(env))
+                    .stdin(std::process::Stdio::piped())
+                    .stdout(std::process::Stdio::piped())
+                    .stderr(std::process::Stdio::null())
+                    .kill_on_drop(true);
+                if let Some(directory) = cwd {
+                    command_builder.current_dir(directory);
+                }
+                let mut child = command_builder.spawn()?;
+                let stdin = child.stdin.take().ok_or(McpError::Closed)?;
+                let stdout = child.stdout.take().ok_or(McpError::Closed)?;
+                (Some(child), Some(stdin), Some(BufReader::new(stdout)), None)
+            }
+            McpTransport::StreamableHttp { url, headers } => (
+                None,
+                None,
+                None,
+                Some(crate::http::StreamableHttpTransport::new(url, headers)?),
+            ),
         };
-        let mut command_builder = Command::new(command);
-        command_builder
-            .args(args)
-            .env_clear()
-            .envs(child_env(env))
-            .stdin(std::process::Stdio::piped())
-            .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::null())
-            .kill_on_drop(true);
-        if let Some(directory) = cwd {
-            command_builder.current_dir(directory);
-        }
-        let mut child = command_builder.spawn()?;
-        let stdin = child.stdin.take().ok_or(McpError::Closed)?;
-        let stdout = child.stdout.take().ok_or(McpError::Closed)?;
         let mut client = Self {
             name: config.server_name.clone(),
             child,
             stdin,
-            reader: BufReader::new(stdout),
+            reader,
+            http,
             next_id: 1,
             closed: false,
             protocol_version: CLIENT_PROTOCOL_VERSION.to_owned(),
@@ -217,6 +223,9 @@ impl McpClient {
                 version: info.get("version")?.as_str()?.to_owned(),
             })
         });
+        if let Some(http) = &mut client.http {
+            http.set_protocol_version(client.protocol_version.clone());
+        }
         client
             .notify("notifications/initialized", json!({}))
             .await?;
@@ -254,13 +263,26 @@ impl McpClient {
     }
 
     async fn write_message(&mut self, message: &Value) -> Result<(), McpError> {
+        if let Some(http) = &mut self.http {
+            if let Some(method) = message.get("method").and_then(Value::as_str) {
+                return http
+                    .notify(
+                        method,
+                        message.get("params").cloned().unwrap_or(Value::Null),
+                        DEFAULT_REQUEST_TIMEOUT_MS,
+                    )
+                    .await;
+            }
+            return http.send(message, DEFAULT_REQUEST_TIMEOUT_MS).await;
+        }
+        let stdin = self.stdin.as_mut().ok_or(McpError::Closed)?;
         let mut line = message.to_string();
         line.push('\n');
-        self.stdin
+        stdin
             .write_all(line.as_bytes())
             .await
             .map_err(|error| McpError::Wire(error.to_string()))?;
-        self.stdin
+        stdin
             .flush()
             .await
             .map_err(|error| McpError::Wire(error.to_string()))
@@ -299,6 +321,9 @@ impl McpClient {
         }
         let id = self.next_id;
         self.next_id += 1;
+        if let Some(http) = &mut self.http {
+            return http.request(id, method, params, timeout_ms).await;
+        }
         self.write_message(&json!({
             "jsonrpc": "2.0",
             "id": id,
@@ -315,7 +340,8 @@ impl McpClient {
                 return Err(McpError::Timeout);
             }
             line.clear();
-            let read = tokio::time::timeout(remaining, self.reader.read_line(&mut line)).await;
+            let reader = self.reader.as_mut().ok_or(McpError::Closed)?;
+            let read = tokio::time::timeout(remaining, reader.read_line(&mut line)).await;
             match read {
                 Err(_) => {
                     self.abort();
@@ -370,7 +396,9 @@ impl McpClient {
 
     fn abort(&mut self) {
         self.closed = true;
-        let _ = self.child.start_kill();
+        if let Some(child) = &mut self.child {
+            let _ = child.start_kill();
+        }
     }
 
     /// Discover every advertised tool, following the server's page cursors.
@@ -523,9 +551,9 @@ impl McpClient {
         if self.closed {
             return false;
         }
-        match self.child.try_wait() {
-            Ok(None) => true,
-            Ok(Some(_)) | Err(_) => false,
+        match &mut self.child {
+            Some(child) => matches!(child.try_wait(), Ok(None)),
+            None => self.http.is_some(),
         }
     }
 
@@ -535,9 +563,12 @@ impl McpClient {
             return true;
         }
         self.closed = true;
-        let _ = self.child.start_kill();
+        let Some(child) = &mut self.child else {
+            return true;
+        };
+        let _ = child.start_kill();
         matches!(
-            tokio::time::timeout(Duration::from_millis(timeout_ms), self.child.wait()).await,
+            tokio::time::timeout(Duration::from_millis(timeout_ms), child.wait()).await,
             Ok(Ok(_))
         )
     }
@@ -545,7 +576,9 @@ impl McpClient {
     /// Kill the child without waiting; used by synchronous teardown paths.
     pub fn kill_now(&mut self) {
         self.closed = true;
-        let _ = self.child.start_kill();
+        if let Some(child) = &mut self.child {
+            let _ = child.start_kill();
+        }
     }
 }
 

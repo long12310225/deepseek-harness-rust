@@ -157,6 +157,27 @@ class Sidecar {
             case "client/modules":
                 this.requireInitialized();
                 return { modules: this.host.clientModules() };
+            case "client/release":
+                this.requireInitialized();
+                return this.host.clientRelease();
+            case "client/graph":
+                this.requireInitialized();
+                return this.host.clientGraph();
+            case "client/asset":
+                this.requireInitialized();
+                return this.host.clientAsset(params);
+            case "index/injections":
+                this.requireInitialized();
+                return this.host.indexInjections();
+            case "remote/invoke":
+                this.requireInitialized();
+                return this.host.invokeRemote(params);
+            case "remote/stream/open":
+                this.requireInitialized();
+                return this.host.openRemoteStream(params);
+            case "remote/stream/cancel":
+                this.requireInitialized();
+                return this.host.cancelRemoteStream(params);
             case "plugins/list":
                 this.requireInitialized();
                 return { plugins: this.host.currentPlugins() };

@@ -190,6 +190,7 @@ async fn run_headless(options: HeadlessInvocation) -> i32 {
     if let Err(message) = permissions.record(&agent.session) {
         return fail(&options, &message);
     }
+    let runtime_context = permissions.runtime_context(&cwd);
     let mut pipeline = permissions.pipeline;
     if let Err(message) = dsh_cli::spill::mount_from_env(&mut pipeline) {
         return fail(&options, &message);
@@ -221,6 +222,7 @@ async fn run_headless(options: HeadlessInvocation) -> i32 {
         Err(error) => return fail(&options, &error),
     };
     let mut config = LoopConfig::new(provider, model);
+    config.runtime_context = runtime_context;
     config.working_dir = cwd.clone();
     config.system = Some(surface.system.clone());
     config.pre_step = surface.pre_step.clone();
@@ -532,17 +534,21 @@ fn run_sdk_app(profile: &str, args: &[String]) -> i32 {
 
 /// Serve newline-delimited JSON-RPC until shutdown or stdin EOF.
 async fn run_sdk() -> i32 {
-    let mut lines = BufReader::new(tokio::io::stdin()).lines();
+    let (line_tx, mut line_rx) = tokio::sync::mpsc::unbounded_channel();
+    tokio::spawn(async move {
+        let mut lines = BufReader::new(tokio::io::stdin()).lines();
+        while let Ok(Some(line)) = lines.next_line().await {
+            if line_tx.send(line).is_err() {
+                break;
+            }
+        }
+    });
     let mut stdout = tokio::io::stdout();
     let mut state: Option<SdkState> = None;
     loop {
-        let line = match lines.next_line().await {
-            Ok(Some(line)) => line,
-            Ok(None) => return 0,
-            Err(error) => {
-                eprintln!("dsh: {error}");
-                return 1;
-            }
+        let line = match line_rx.recv().await {
+            Some(line) => line,
+            None => return 0,
         };
         match sdk_app::parse_frame(&line) {
             Frame::Request { id, method, params } => {
@@ -591,9 +597,11 @@ async fn run_sdk() -> i32 {
                             false,
                         ),
                         Some(current) => {
-                            let response = run_sdk_prompt(current, &id, &params, &mut stdout).await;
+                            let response =
+                                run_sdk_prompt(current, Some(&id), &params, &mut stdout).await;
                             match response {
-                                Ok(frame) => (frame, false),
+                                Ok(Some(frame)) => (frame, false),
+                                Ok(None) => continue,
                                 Err(message) => {
                                     eprintln!("dsh: {message}");
                                     return 1;
@@ -617,8 +625,17 @@ async fn run_sdk() -> i32 {
                     return 0;
                 }
             }
-            // Malformed lines, notifications, and stray responses are ignored.
-            Frame::Response { .. } | Frame::Notification { .. } | Frame::Ignored => {}
+            Frame::Notification { method, params } => {
+                if method == "session/prompt"
+                    && let Some(current) = state.as_mut()
+                    && let Err(message) = run_sdk_prompt(current, None, &params, &mut stdout).await
+                {
+                    eprintln!("dsh: {message}");
+                    return 1;
+                }
+            }
+            // Malformed lines and stray responses are ignored.
+            Frame::Response { .. } | Frame::Ignored => {}
         }
     }
 }
@@ -651,10 +668,10 @@ fn initialize_state(params: &serde_json::Map<String, Value>) -> SdkState {
 /// Drive one `session/prompt` through the agent loop and project its events.
 async fn run_sdk_prompt(
     current: &mut SdkState,
-    id: &Value,
+    id: Option<&Value>,
     params: &serde_json::Map<String, Value>,
     stdout: &mut tokio::io::Stdout,
-) -> Result<Value, String> {
+) -> Result<Option<Value>, String> {
     let session_id = params
         .get("sessionId")
         .and_then(Value::as_str)
@@ -709,6 +726,7 @@ async fn run_sdk_prompt(
     } else {
         Arc::from(openai_adapter(&current.provider)?)
     };
+    let runtime_context = permissions.runtime_context(&current.cwd);
     let mut pipeline = permissions.pipeline;
     dsh_cli::spill::mount_from_env(&mut pipeline)?;
     let pipeline = Arc::new(pipeline);
@@ -739,6 +757,7 @@ async fn run_sdk_prompt(
     )
     .await?;
     let mut config = LoopConfig::new(current.provider.clone(), current.model.clone());
+    config.runtime_context = runtime_context;
     config.system = Some(surface.system.clone());
     config.working_dir = current.cwd.clone();
     let agent_loop = AgentLoop::new(adapter.as_ref(), &surface.registry, &pipeline, config);
@@ -821,16 +840,19 @@ async fn run_sdk_prompt(
         ),
     )
     .await;
+    let Some(id) = id else {
+        return Ok(None);
+    };
     match result {
-        Ok(outcome) => Ok(sdk_app::success_response(
+        Ok(outcome) => Ok(Some(sdk_app::success_response(
             id,
             json!({"messageId": outcome.user_message_id}),
-        )),
-        Err(error) => Ok(sdk_app::error_response(
+        ))),
+        Err(error) => Ok(Some(sdk_app::error_response(
             id,
             sdk_app::INTERNAL_ERROR,
             &error.to_string(),
-        )),
+        ))),
     }
 }
 
