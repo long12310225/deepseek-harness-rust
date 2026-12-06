@@ -17,7 +17,10 @@ pub mod runner;
 pub mod workspace;
 pub mod workspace_files;
 pub use dsh_agent_loop::{Inbox, InboxState, InboxTarget};
-pub use workspace::{WorkspaceStore, workspace_store, workspace_store_with_documents};
+pub use workspace::{
+    WorkspaceStore, attach_sessions_to_workspaces, repair_sidecar_workspace_bootstrap,
+    workspace_store, workspace_store_with_documents,
+};
 pub use workspace_files::LiveWorkspaceFiles;
 pub mod schedule;
 pub mod sessions;

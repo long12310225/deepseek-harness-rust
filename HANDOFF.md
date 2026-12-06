@@ -5782,3 +5782,16 @@ needs a fixture-driven session-order test before changing the loop.
   the short lexical spelling, fixing extra `add-dirs` roots.
 - AppImage bundling succeeds when the download proxy is available; PTC image
   `additionalContexts` still needs an image token calculator/attachment seam.
+
+## Round update - plugin host root fixes (D-225)
+
+- Plugin routes: `/plugins/*` is asset-first, sidecar-route-second; arbitrary
+  plugin web routes no longer collide with client modules.
+- State: session/workspace unary and stream calls delegate to the sidecar;
+  settings stays in the Rust host. This restores the persisted session sidebar
+  and workspace grouping.
+- Log format: the loop emits `tool/call` before `tool/result`; startup repairs
+  legacy unpaired results to the exact `TOOL_NOT_STARTED` shape.
+- Sidecar workspace bootstrap is reset when initialized with no memberships.
+- Verified live: history loads (`hello`, 46.4K tokens), memory `/plugins/lingshu`
+  is 200, desktop control `/dsh-windows-mcp/state` is 200.

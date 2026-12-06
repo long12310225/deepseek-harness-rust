@@ -961,6 +961,7 @@ impl BackendHost for WebHost {
         let mut bridge_handle = None;
         let mut live_sessions: Option<Arc<dsh_host::LiveSessions>> = None;
         if let Some(home) = &self.config.host_home {
+            dsh_host::repair_sidecar_workspace_bootstrap(home);
             let bridge = match start_bridge(self.config.sidecar.as_ref()).await {
                 Ok(bridge) => bridge,
                 Err(message) => {
@@ -1018,6 +1019,14 @@ impl BackendHost for WebHost {
                 None => dsh_host::market(settings.clone())?,
             };
             let attachments = dsh_host::attachment_store(home)?;
+            let workspace = dsh_host::workspace_store(home)?;
+            if let Some(sessions) = &live_sessions {
+                let attached =
+                    dsh_host::attach_sessions_to_workspaces(sessions.as_ref(), workspace.as_ref());
+                if attached > 0 {
+                    eprintln!("[host] attached {attached} persisted session(s) to workspaces");
+                }
+            }
             config = config
                 .with_settings(settings)
                 .with_credentials(dsh_host::credentials_at(home)?)
@@ -1031,7 +1040,7 @@ impl BackendHost for WebHost {
                     dsh_host::BridgeCommands::new(bridge.as_ref()),
                 )))
                 .with_workspace(dsh_web::WorkspaceApi::new(
-                    dsh_host::workspace_store(home)? as Arc<dyn dsh_web::WorkspaceSource>
+                    workspace as Arc<dyn dsh_web::WorkspaceSource>,
                 ))
                 .with_file_uploads(dsh_web::FileUploadsApi::new(Arc::new(
                     dsh_host::LiveFileUploads::new(Arc::clone(&attachments)),

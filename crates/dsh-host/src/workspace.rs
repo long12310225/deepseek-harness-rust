@@ -561,8 +561,88 @@ impl WorkspaceSource for WorkspaceStore {
 /// # Errors
 ///
 /// The registry file cannot be loaded.
+/// Let the sidecar's workspace registry rebuild its memberships when it was
+/// initialized before the persisted session headers were available.
+///
+/// The official `dsh-workspace` bootstrap runs only while `initialized` is
+/// false. The sidecar can open it before session persistence finishes loading,
+/// leaving every workspace with an empty `sessionIds` list forever. Resetting
+/// the flag is safe and idempotent; the next sidecar boot groups sessions by
+/// cwd again.
+pub fn repair_sidecar_workspace_bootstrap(home: &Path) {
+    let path = home.join("storages").join("workspace.json");
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return;
+    };
+    let Ok(mut value) = serde_json::from_str::<Value>(&text) else {
+        return;
+    };
+    let initialized = value
+        .pointer("/global/initialized")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    if !initialized {
+        return;
+    }
+    let all_empty = value
+        .pointer("/tables/workspaces")
+        .and_then(Value::as_object)
+        .is_none_or(|workspaces| {
+            workspaces.values().all(|workspace| {
+                workspace
+                    .get("sessionIds")
+                    .and_then(Value::as_array)
+                    .is_none_or(Vec::is_empty)
+            })
+        });
+    if !all_empty {
+        return;
+    }
+    if let Some(global) = value.get_mut("global").and_then(Value::as_object_mut) {
+        global.insert("initialized".to_owned(), Value::Bool(false));
+    }
+    if let Ok(serialized) = serde_json::to_string_pretty(&value) {
+        let temporary = path.with_extension("json.tmp");
+        if std::fs::write(&temporary, serialized + "\n").is_ok() {
+            let _ = std::fs::rename(temporary, path);
+        }
+    }
+}
+
 pub fn workspace_store(home: &Path) -> Result<Arc<WorkspaceStore>, String> {
     WorkspaceStore::at_home(home).map(Arc::new)
+}
+
+/// Attach persisted Sessions whose cwd names a registered Workspace.
+///
+/// The sidecar can create Sessions outside the Rust host's `session/create`
+/// path, so those Sessions never receive a workspace membership. The client
+/// groups the sidebar by Workspace and otherwise hides them. This startup
+/// reconciliation makes the durable history visible by cwd. It is idempotent
+/// and returns how many memberships were added.
+pub fn attach_sessions_to_workspaces(
+    sessions: &dyn dsh_web::SessionSource,
+    workspace: &dyn WorkspaceSource,
+) -> usize {
+    let Ok(summaries) = sessions.list() else {
+        return 0;
+    };
+    let baseline = workspace.baseline();
+    let mut attached = 0;
+    for summary in summaries {
+        let Some(cwd) = summary.cwd.as_deref() else {
+            continue;
+        };
+        for item in &baseline.items {
+            if workspace
+                .attach_session(&item.workspace_id, &summary.session_id, cwd)
+                .is_ok()
+            {
+                attached += 1;
+            }
+        }
+    }
+    attached
 }
 
 /// Compose one registry whose default Workspace is an explicit directory.
@@ -798,5 +878,53 @@ mod tests {
             .expect("create");
         let notice = receiver.recv().await.expect("increment");
         assert_eq!(notice["type"], "upsert");
+    }
+    #[test]
+    fn attach_sessions_to_workspaces_reconciles_by_cwd() {
+        let directory = tempfile::tempdir().expect("home");
+        let path = directory.path().join("project");
+        std::fs::create_dir_all(&path).expect("project");
+        let sessions = dsh_web::MemorySessions::new();
+        let created = dsh_web::SessionSource::create(
+            &sessions,
+            &dsh_web::CreateSessionRequest {
+                session_id: Some("history".to_owned()),
+                cwd: path.to_string_lossy().into_owned(),
+                agent_preset: None,
+            },
+        )
+        .expect("session");
+        let workspace = super::workspace_store(directory.path()).expect("workspace");
+        workspace.create(&path.to_string_lossy()).expect("create");
+        assert_eq!(
+            super::attach_sessions_to_workspaces(&sessions, workspace.as_ref()),
+            1
+        );
+        assert_eq!(
+            workspace.baseline().items[0].session_ids,
+            vec![created.session_id]
+        );
+        assert_eq!(
+            super::attach_sessions_to_workspaces(&sessions, workspace.as_ref()),
+            1,
+            "reconciliation stays idempotent"
+        );
+    }
+
+    #[test]
+    fn repairs_an_empty_sidecar_workspace_bootstrap() {
+        let directory = tempfile::tempdir().expect("home");
+        let storages = directory.path().join("storages");
+        std::fs::create_dir_all(&storages).expect("storages");
+        let path = storages.join("workspace.json");
+        std::fs::write(
+            &path,
+            r#"{"global":{"initialized":true},"tables":{"workspaces":{"a":{"sessionIds":[]}}}}"#,
+        )
+        .expect("write");
+        super::repair_sidecar_workspace_bootstrap(directory.path());
+        let value: Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).expect("read")).expect("json");
+        assert_eq!(value["global"]["initialized"], false);
     }
 }
