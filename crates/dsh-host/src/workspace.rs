@@ -634,9 +634,6 @@ pub fn attach_sessions_to_workspaces(
             continue;
         };
         for item in &baseline.items {
-            if cwd != item.path {
-                continue;
-            }
             if workspace
                 .attach_session(&item.workspace_id, &summary.session_id, cwd)
                 .is_ok()
