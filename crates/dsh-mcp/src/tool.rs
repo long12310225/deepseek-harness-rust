@@ -13,7 +13,8 @@ use crate::registry::McpServer;
 use async_trait::async_trait;
 use dsh_tools::{Tool, ToolContext, ToolError, ToolOutput, assert_supported_json_schema};
 use serde_json::{Value, json};
-use std::sync::Arc;
+use std::collections::BTreeSet;
+use std::sync::{Arc, RwLock};
 
 /// One discovered tool with its resolved public name.
 #[derive(Clone, Debug, PartialEq)]
@@ -187,13 +188,43 @@ pub fn extract_text(mcp_content: &[Value], tool_name: &str) -> String {
 pub struct McpTool {
     server: Arc<McpServer>,
     discovered: DiscoveredTool,
+    agents: Option<Arc<RwLock<BTreeSet<String>>>>,
 }
 
 impl McpTool {
     /// Bind one discovered tool to its live connection.
     #[must_use]
     pub fn new(server: Arc<McpServer>, discovered: DiscoveredTool) -> Self {
-        Self { server, discovered }
+        Self {
+            server,
+            discovered,
+            agents: None,
+        }
+    }
+
+    /// Bind one on-demand tool to the agents that loaded it.
+    #[must_use]
+    pub fn scoped(
+        server: Arc<McpServer>,
+        discovered: DiscoveredTool,
+        agents: Arc<RwLock<BTreeSet<String>>>,
+    ) -> Self {
+        Self {
+            server,
+            discovered,
+            agents: Some(agents),
+        }
+    }
+
+    /// Add one agent to this scoped tool's allow-list; returns whether it was new.
+    pub fn add_agent(&self, agent_id: &str) -> bool {
+        let Some(agents) = &self.agents else {
+            return false;
+        };
+        agents
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(agent_id.to_owned())
     }
 
     /// The upstream wire name.
@@ -245,6 +276,19 @@ impl Tool for McpTool {
         &self.discovered.description
     }
 
+    fn visible_to(&self, agent_id: Option<&str>) -> bool {
+        let Some(agents) = &self.agents else {
+            return true;
+        };
+        let Some(agent_id) = agent_id else {
+            return false;
+        };
+        agents
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .contains(agent_id)
+    }
+
     fn parameters(&self) -> Value {
         self.discovered.input_schema.clone()
     }
@@ -258,6 +302,15 @@ impl Tool for McpTool {
         arguments: &Value,
         context: &ToolContext,
     ) -> Result<ToolOutput, ToolError> {
+        if !self.visible_to(context.agent_id.as_deref()) {
+            return Err(ToolError::new(
+                MCP_TOOL_ERROR,
+                format!(
+                    "Tool \"{}\" is not loaded for this agent",
+                    self.discovered.raw_name
+                ),
+            ));
+        }
         let raw_name = &self.discovered.raw_name;
         if self.discovered.task_required {
             return Err(ToolError::new(

@@ -305,7 +305,8 @@ impl<'a> AgentLoop<'a> {
                 self.config.model.clone(),
                 messages,
             );
-            options.tools = self.tools.schemas();
+            let agent_id = agent.id.as_str();
+            options.tools = self.tools.schemas_for(Some(agent_id));
             options.system = if self.config.system.is_some()
                 && !agent
                     .session

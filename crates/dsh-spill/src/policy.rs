@@ -388,9 +388,11 @@ impl AsyncPostToolPolicy for SpillToolPolicy {
         context: &ToolContext,
     ) -> PostDecision {
         if call.name == "read" || context.parent_call_id.is_some() {
-            // The oracle skips text-only PTC nested results here; their display
-            // copy is bounded by the separate dispatch-log path. This port has
-            // no image pricing, so it keeps every nested result inline too.
+            // The oracle skips text-only PTC nested results here and bounds
+            // image-bearing ones with its model image pricing plus a PTC-mode
+            // additionalContexts message. This port has no image token
+            // calculator or attachment seam yet, so nested results stay inline;
+            // their dispatch-log copy is still bounded by the separate policy.
             return PostDecision::Accept {
                 content: None,
                 value: None,

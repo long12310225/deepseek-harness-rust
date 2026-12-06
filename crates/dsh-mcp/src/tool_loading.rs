@@ -13,8 +13,8 @@ use crate::tool::{DiscoveredTool, McpTool};
 use async_trait::async_trait;
 use dsh_tools::{Tool, ToolContext, ToolError, ToolOutput, ToolRegistry};
 use serde_json::{Value, json};
-use std::collections::BTreeSet;
-use std::sync::Arc;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::{Arc, RwLock};
 
 /// Raw name of the loader tool inside the server's `mcp__<serverName>__`
 /// namespace.
@@ -85,6 +85,7 @@ pub struct McpToolLoader {
     description: String,
     server: Arc<McpServer>,
     registry: ToolRegistry,
+    loaded: Arc<RwLock<BTreeMap<String, Arc<McpTool>>>>,
 }
 
 impl McpToolLoader {
@@ -99,6 +100,7 @@ impl McpToolLoader {
             ),
             server,
             registry,
+            loaded: Arc::new(RwLock::new(BTreeMap::new())),
         }
     }
 
@@ -116,7 +118,7 @@ impl McpToolLoader {
             .collect()
     }
 
-    fn load(&self, requested: &Value) -> Result<String, ToolError> {
+    fn load(&self, requested: &Value, agent_id: &str) -> Result<String, ToolError> {
         let names = requested
             .get("tools")
             .and_then(Value::as_array)
@@ -170,15 +172,35 @@ impl McpToolLoader {
                 .get(raw.as_str())
                 .copied()
                 .expect("requested name was validated");
-            if self.registry.get(&tool.public_name).is_some() {
-                present.push(tool.public_name.clone());
+            if let Some(existing) = self
+                .loaded
+                .read()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .get(&tool.public_name)
+                .cloned()
+            {
+                let added = existing.add_agent(agent_id);
+                if added {
+                    loaded.push(tool.public_name.clone());
+                } else {
+                    present.push(tool.public_name.clone());
+                }
                 continue;
             }
-            let definition: Arc<dyn Tool> =
-                Arc::new(McpTool::new(Arc::clone(&self.server), tool.clone()));
+            let agents = Arc::new(RwLock::new(BTreeSet::from([agent_id.to_owned()])));
+            let mcp = Arc::new(McpTool::scoped(
+                Arc::clone(&self.server),
+                tool.clone(),
+                Arc::clone(&agents),
+            ));
+            let definition: Arc<dyn Tool> = Arc::clone(&mcp) as Arc<dyn Tool>;
             self.registry
                 .register(definition)
                 .map_err(|error| ToolError::new(MCP_TOOL_ERROR, error))?;
+            self.loaded
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .insert(tool.public_name.clone(), mcp);
             loaded.push(tool.public_name.clone());
         }
         let mut lines: Vec<String> = Vec::new();
@@ -224,9 +246,15 @@ impl Tool for McpToolLoader {
     async fn execute(
         &self,
         arguments: &Value,
-        _context: &ToolContext,
+        context: &ToolContext,
     ) -> Result<ToolOutput, ToolError> {
-        let text = self.load(arguments)?;
+        let Some(agent_id) = context.agent_id.as_deref() else {
+            return Err(ToolError::new(
+                MCP_TOOL_ERROR,
+                format!("{} requires an agent identity", self.name),
+            ));
+        };
+        let text = self.load(arguments, agent_id)?;
         Ok(ToolOutput {
             value: Value::String(text.clone()),
             content: vec![json!({"type": "text", "text": text})],
