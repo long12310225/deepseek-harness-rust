@@ -47,28 +47,31 @@ fn reads_absolute_paths_and_local_tarballs() {
             path: absolute.to_owned(),
         }
     );
-    assert_eq!(
-        parse_install_spec("file:/plugins/dsh-x").expect("spec"),
-        ParsedInstallSpec::Path {
-            spec: "file:/plugins/dsh-x".to_owned(),
-            path: "/plugins/dsh-x".to_owned(),
-        }
-    );
-    assert_eq!(
-        parse_install_spec("link:/plugins/dsh-x").expect("spec"),
-        ParsedInstallSpec::Path {
-            spec: "link:/plugins/dsh-x".to_owned(),
-            path: "/plugins/dsh-x".to_owned(),
-        }
-    );
-    assert_eq!(
-        parse_install_spec("/packs/dsh-x-1.0.0.tgz").expect("spec"),
-        ParsedInstallSpec::Tarball {
-            spec: "/packs/dsh-x-1.0.0.tgz".to_owned(),
-            path: Some("/packs/dsh-x-1.0.0.tgz".to_owned()),
-            host: None,
-        }
-    );
+    #[cfg(unix)]
+    {
+        assert_eq!(
+            parse_install_spec("file:/plugins/dsh-x").expect("spec"),
+            ParsedInstallSpec::Path {
+                spec: "file:/plugins/dsh-x".to_owned(),
+                path: "/plugins/dsh-x".to_owned(),
+            }
+        );
+        assert_eq!(
+            parse_install_spec("link:/plugins/dsh-x").expect("spec"),
+            ParsedInstallSpec::Path {
+                spec: "link:/plugins/dsh-x".to_owned(),
+                path: "/plugins/dsh-x".to_owned(),
+            }
+        );
+        assert_eq!(
+            parse_install_spec("/packs/dsh-x-1.0.0.tgz").expect("spec"),
+            ParsedInstallSpec::Tarball {
+                spec: "/packs/dsh-x-1.0.0.tgz".to_owned(),
+                path: Some("/packs/dsh-x-1.0.0.tgz".to_owned()),
+                host: None,
+            }
+        );
+    }
 }
 
 #[test]
@@ -237,11 +240,7 @@ fn expands_a_home_relative_local_dependency() {
         return;
     };
     let profile = std::path::Path::new("/profiles/p1");
-    let expected = format!(
-        "link:{}{}plugins",
-        home.to_string_lossy(),
-        std::path::MAIN_SEPARATOR
-    );
+    let expected = format!("link:{}/plugins", home.to_string_lossy().replace('\\', "/"));
     assert_eq!(
         dependency_spec("dsh-x", "link:~/plugins", profile, None),
         expected

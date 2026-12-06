@@ -195,7 +195,9 @@ async fn follows_local_git_changes_without_the_sidecar() {
         .expect("restore");
     assert!(!git_stdout(root.path(), &["diff", "--name-only"]).contains("a.txt"));
     assert_eq!(
-        std::fs::read_to_string(root.path().join("a.txt")).expect("read"),
+        std::fs::read_to_string(root.path().join("a.txt"))
+            .expect("read")
+            .replace("\r\n", "\n"),
         "one\n"
     );
 }

@@ -289,7 +289,7 @@ impl WorktreeService {
                 .await
                 .map_err(map_working_directory)?;
             let created = CreatedWorktree {
-                path: canonical,
+                path: crate::removal::simplify_path(canonical),
                 branch: branch.clone(),
                 base_commit: base_commit.clone(),
                 repository_root: repository_root.clone(),

@@ -51,7 +51,7 @@ fn agent(session: SessionHandle) -> Agent {
 }
 
 fn canonical(path: &Path) -> PathBuf {
-    std::fs::canonicalize(path).expect("canonical fixture")
+    simplify(std::fs::canonicalize(path).expect("canonical fixture"))
 }
 
 fn quote(path: &Path) -> String {
@@ -356,4 +356,18 @@ async fn disposal_rejects_later_operations() {
         WorkingDirectoryError::Unavailable("working-directory service disposed".to_owned())
     );
     assert_eq!(set.code(), "WORKING_DIRECTORY_UNAVAILABLE");
+}
+
+fn simplify(path: std::path::PathBuf) -> std::path::PathBuf {
+    #[cfg(windows)]
+    {
+        let text = path.to_string_lossy();
+        if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+            return std::path::PathBuf::from(format!(r"\\{rest}"));
+        }
+        if let Some(rest) = text.strip_prefix(r"\\?\") {
+            return std::path::PathBuf::from(rest);
+        }
+    }
+    path
 }

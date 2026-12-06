@@ -42,6 +42,20 @@ fn git_status(cwd: &Path) -> std::process::Output {
         .expect("git status")
 }
 
+fn simplify(path: PathBuf) -> PathBuf {
+    #[cfg(windows)]
+    {
+        let text = path.to_string_lossy();
+        if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+            return PathBuf::from(format!(r"\\{rest}"));
+        }
+        if let Some(rest) = text.strip_prefix(r"\\?\") {
+            return PathBuf::from(rest);
+        }
+    }
+    path
+}
+
 struct Fixture {
     _temp: TempDir,
     root: PathBuf,
@@ -50,7 +64,7 @@ struct Fixture {
 impl Fixture {
     fn new() -> Self {
         let temp = tempfile::tempdir().expect("temp");
-        let root = std::fs::canonicalize(temp.path()).expect("canonical");
+        let root = simplify(std::fs::canonicalize(temp.path()).expect("canonical"));
         git(&root, &["init", "-b", "main"]);
         git(&root, &["config", "core.autocrlf", "false"]);
         git(&root, &["config", "user.name", "Worktree fixture"]);
