@@ -13,6 +13,10 @@ fn canonical_existing(path: &Path) -> Option<PathBuf> {
     std::fs::canonicalize(path).ok().map(simplify_windows)
 }
 
+pub(crate) fn simplify_path(path: PathBuf) -> PathBuf {
+    simplify_windows(path)
+}
+
 #[cfg(windows)]
 fn simplify_windows(path: PathBuf) -> PathBuf {
     let text = path.to_string_lossy();
