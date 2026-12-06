@@ -15,10 +15,16 @@ tauri-build.workspace = true
 tauri = { workspace = true, features = ["tray-icon", "image-ico", "image-png"] }
 dsh-web = { path = "../../crates/dsh-web", version = "0.1.0" }
 dsh-desktop = { path = "../../crates/dsh-desktop", version = "0.1.0" }
+serde.workspace = true
 serde_json.workspace = true
+reqwest.workspace = true
+base64 = "0.22"
 url.workspace = true
 uuid.workspace = true
 
 [features]
 default = ["custom-protocol"]
 custom-protocol = ["tauri/custom-protocol"]
+
+[dev-dependencies]
+tempfile.workspace = true

@@ -3,6 +3,10 @@
   "private": true,
   "type": "module",
   "main": "index.js",
+  "exports": {
+    "./client": "./client.js",
+    "./assets/*": "./assets/*"
+  },
   "dsh": {
     "client": {
       "platform": "web",

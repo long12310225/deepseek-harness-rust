@@ -1484,3 +1484,2486 @@ The recursive async split is implemented as an explicit pending stack in
 `fetch`: a chunk whose every result is `too-large` is split into two and pushed
 back, so no async recursion is required. The order of insertion is not
 observable to the service, which keys results by change request.
+
+## D-046 - Connector locale tables are static per-language arrays
+
+`dsh-connector-feishu::locales` and `dsh-connector-wecom::locales` port the
+oracle `locales.ts` tables.
+
+- **Static arrays.** Each language is a `static [(&str,&str); N]`; lookup is a
+  linear scan (the tables hold 30–43 keys). The English table is the required
+  fallback, matching the oracle's `dictionaries.en`.
+- **Interpolation.** `text(language, key, param)` replaces `{name}` and `{id}`
+  with the single presenter parameter; an absent parameter leaves the
+  placeholder as written. The connector presenters pass the app id, bot id, or
+  user name as that parameter.
+- **Host resolution.** `dictionaries()` returns a `BTreeMap` for
+  `dsh-cli-account::account_text`; the connector `presentation` callbacks take a
+  `Text` function, so a host can resolve the active language here without the
+  connector depending on a browser locale service.
+- **Skill providers.** The Feishu and WeCom `skills.rs` providers were already
+  ported and remain the composition point; no new provider was needed for the
+  locale unit.
+
+## D-047 - Plugin update planning is pure; execution stays with the host
+
+`crates/dsh-plugin-manager::update` ports the eligibility and planning half of
+the oracle's `updateBundle`.
+
+- **Pure decisions.** `update_refusal` receives installed-bundle facts and
+  returns either a target (registry copy with its parsed spec, or a Git copy
+  pinned to a full commit) or the oracle's diagnostic. It touches no registry,
+  Git host, or profile file.
+- **Local plan checks.** `plan_git_update` requires a pinned spec in the saved
+  repository directory; `plan_registry_update` refuses a caller Git spec and
+  returns the exact `name@version` spec with `saveExact`. The oracle's registry
+  existence/bundle/compatibility checks and the Git reachability check run after
+  these local refusals and remain host-side.
+- **Versions.** Both installed and target versions are parsed with the semver
+  crate after stripping a leading `v`/`V`, matching `semver.valid`/`semver.gt`;
+  an invalid or non-newer target keeps the oracle's
+  `{version} is not a version newer than the installed {from}` text.
+- **Execution deferred.** pnpm remove/install/restore, HMR removal/restore,
+  build approvals, progress events, the client UI's upgrade flow, and mounting
+  the market service in a product host are not part of this unit.
+
+## D-048 - The fixture host mounts an empty market; the desktop shell stays static
+
+The market service and `pluginMarket/*` API are mounted on the browser fixture
+host.
+
+- **Empty default indexes.** The oracle's market config defaults `indexes` to an
+  empty list; the fixture host mounts the service with that default and a
+  `plugin-market` settings namespace. A test asserts `listIndexes` returns `[]`;
+  the UI adds sources through `setIndexes`, which persists to the same settings
+  store.
+- **Static profile facts.** `StaticProfile::default()` reports no installed
+  bundles and the crate version as the runtime version. The e2e host does not
+  read the real profile tree yet; listing annotations therefore show
+  not-installed statuses until a profile-backed `ProfileFacts` is composed.
+- **Desktop shell.** `dsh-desktop`'s `WebHost` still starts a static/auth-only
+  `WebServerConfig`; it mounts no sessions, settings, credentials, or market.
+  Adding the same composition there belongs to the product-host unit, not this
+  fixture wiring.
+- **Upgrade execution.** W7.4m plans an update; the pnpm remove/install/restore
+  flow, build approvals, progress events, and the client UI's upgrade call
+  remain for the host that owns the plugin manager (the Node sidecar or its
+  Rust proxy).
+
+## D-049 - Spill uses an async post-execute policy mounted from the CLI
+
+- **Async seam.** `ToolPipeline.async_post` holds `AsyncPostToolPolicy`
+  implementations that receive the call, result, and `ToolContext` and run
+  after every synchronous `post` policy. The sync trait is unchanged, so
+  existing pipelines and tests are unaffected.
+- **Adapter.** `dsh-spill::SpillToolPolicy` owns the budget and an
+  `Arc<dyn SpillStore>`; it builds a short-lived `SpillPolicy` per call. `read`
+  results are skipped to avoid a read → spill → read loop. A successful bound
+  replaces content; any failure keeps the inline content and calls the warning
+  sink with the policy's reason.
+- **Mount.** `dsh-cli::spill::mount_from_env` appends the policy when
+  `DSH_SPILL_MAX_INLINE_TOKENS` is set; `DSH_SPILL_ROOT` overrides the store
+  root. The same `Arc<ToolPipeline>` is shared by root and child loops, so the
+  policy applies to every tool call in the surface.
+- **Not ported.** The oracle's PTC dispatch-log copies, nested-call skips, and
+  registry-owned value replacements remain specific to those call sites; the
+  single `bound_tool_result` replacement is the shared path.
+
+## D-050 - request/header logging uses a canonical JSON envelope
+
+- **Envelope.** The loop serializes `provider`, `model`, optional
+  `maxTokens`/`temperature`/`reasoningEffort`/`stop`, and the ordered tool
+  schemas into `{"header":{"config":…,"tools":…}}`. An empty tool list is
+  omitted so equality matches request construction. The compaction
+  `routed_request` reader already consumes this shape.
+- **Reasons.** `initial`/`resume` come from the first request's baseline
+  presence, `change` from JSON inequality, and `series` from an unchanged
+  header at a later turn's first step. `startsSeries` is attached to
+  initial/resume/change at step 1 only.
+- **Baseline.** `SessionHandle::latest_event_data("request/header")` reads the
+  latest envelope from the shared log; the loop tracks a per-instance
+  `request_header_logged` flag with an atomic so `run_turn(&self)` stays
+  concurrent-safe.
+- **Deferred.** The oracle's tool-addition/removal `developer/message` events and
+  the surface-generation forced series are not written; the port has no
+  surface-generation counter at this layer. JSON equality is otherwise
+  equivalent to `headerEquals` for the canonical shape.
+
+## D-051 - The SDK app composes the full surface per prompt
+
+- **Composition.** `run_sdk_prompt` now builds an `Arc<dyn LlmAdapter>` and calls
+  `wiring::compose_selected` with the same `SurfaceRequest` the headless app
+  uses: base tools, delegation/team, compaction, environment-selected
+  MCP/LSP/Office, prompt sections, and the spill policy mounted from
+  `DSH_SPILL_MAX_INLINE_TOKENS`.
+- **Lifetime.** The surface owns the `SubagentManager` and service handles, so it
+  is disposed after each prompt. Tools and services are therefore recreated on
+  the next prompt; the Agent, session log, and working directory persist in
+  `SdkState`.
+- **Deferred.** A per-session surface that survives prompts, a real
+  `session/wait`/continuation, and exact SDK event-stream parity with the oracle
+  remain.
+
+## D-052 - The CLI starts the plugin sidecar from environment paths
+
+- **Environment seam.** `DSH_SIDECAR_ENTRY` enables the bridge; it requires
+  `DSH_PROFILE_DIR`, with optional `DSH_SIDECAR_NODE` and
+  `DSH_HARNESS_VERSION`. The profile is referenced by explicit directory, not by
+  a Harness-home name, because the port does not own a profile root yet.
+- **Composition order.** The bridge starts before `compose_selected`; its live
+  tools are registered into the mutable registry before the `ToolRegistrySlot`
+  is published, so root and child loops see them. `ToolSurface::dispose` shuts
+  the sidecar down after draining the subagent manager; bridge tools are then
+  dropped with the registry.
+- **Hot reload deferred.** The registry is fixed after publish; a sidecar
+  inventory change from a reload is not reflected until the W7.5 dynamic
+  registry unit.
+- **SDK.** The SDK prompt passes no bridge; each prompt already composes a fresh
+  surface, and a per-session sidecar would need explicit lifetime ownership.
+
+## D-053 - Published tool registries are interior-mutable; reloads resync coarsely
+
+- **RwLock registry.** `ToolRegistry` holds `RwLock<BTreeMap<String, Arc<dyn
+  Tool>>>`; mutation methods take `&self`. This preserves the existing call
+  sites (a `&mut` still coerces) and lets a published `Arc<ToolRegistry>` accept
+  sidecar tools after the slot is published. Reads clone the tool `Arc` under
+  the read lock before any await, so the async execute path stays `Send`.
+- **Reload stream.** The CLI subscribes to `PluginBridge::reloads()` before the
+  initial registration. Each reload removes the names it installed and
+  registers the bridge's current tool set; `ReloadStream` emits after the
+  bridge pump applied the inventory, avoiding the raw-notification race.
+- **Coarse resync.** The whole sidecar tool set is replaced on each reload
+  rather than applying the `ReloadEvent` delta. Tool in-process state is
+  therefore lost across a reload; a per-tool diff is a follow-up. The brief
+  window where sidecar tools are absent is accepted because a reload already
+  changes the live inventory.
+- **Lifetime.** The reload task is aborted in `ToolSurface::dispose` before the
+  bridge shuts down; the bridge owns the tool disposers and the registry drops
+  its `Arc`s with the surface.
+
+## D-054 - Native file drag uses a host sink seam
+
+- **Seam.** `NativeDragSink::start_drag(path)` is the only native operation the
+  export layer needs. `DragFiles::take_for_native_drag` performs the retained
+  take first (starting the 60 s delivery grace) and then calls the sink, so the
+  file survives the native receiver's open race.
+- **Unsupported shell.** `UnsupportedNativeDrag` returns a clear message instead
+  of pretending a drag started. This build's Tauri shell has no drag-out
+  plugin, so the binding is deferred; the staged file/request/name logic and the
+  seam are complete and tested.
+- **Failure behavior.** A sink refusal leaves the file in the prepared state
+  with its grace scheduled; callers see the sink's message and do not retry
+  blindly.
+
+## D-055 - Plugin update executes as remove+install+restore in the sidecar
+
+- **Execution location.** The oracle's `updateBundle` runs in the profile's
+  plugin-manager plugin; the port's sidecar host owns package operations, so
+  `plugins/update` composes the existing `uninstallPlugin`/`installPlugin`
+  primitives there. The Rust update planner stays authoritative for eligibility
+  and version checks; the sidecar executes the approved target.
+- **No intermediate reload.** `updatePlugin` calls the package primitives
+  directly and returns; the `plugins/update` handler reloads the host once after
+  success. A failed update restores the saved spec before returning, so the
+  loaded tree still matches the profile.
+- **Restore spec.** The manifest stores a registry range (`^1.0.0`), not a full
+  spec, so restore uses `name@range` unless the saved value already looks like a
+  complete git/path/URL spec. A restore failure throws one `InstallError` whose
+  message includes both the update and restore failures.
+- **Deferred.** The client UI's upgrade call and the profile `pluginManager`
+  Remote proxy are not ported; the Rust bridge API is ready for that proxy.
+
+## D-056 - Settings accepts standard JSON Schema from `settings/describe`
+
+- **Shape.** The sidecar reports each namespace's schema as standard JSON
+  Schema (`type`/`properties`/`required`/`items`/`additionalProperties`/`enum`/
+  `const`/`anyOf`/`default`), not the local `Schema` envelope. The new parser
+  maps that projection into the typed `Schema` the settings service walks.
+- **Metadata.** `default` is copied, object-level `required` marks its child
+  nodes, `volatile`/`x-volatile` sets the volatile flag, and `role`/`x-role`
+  maps `secret`/`credential-ref`. Unknown node kinds become `Any`; `$ref` and
+  `definitions` are deliberately not resolved.
+- **Not wired yet.** The host must still create `NamespaceSpec`s from the bridge
+  descriptors and route writes back to the profile patch, since the sidecar's
+  `settings/update` is intentionally unsupported.
+
+## D-057 - Bridge descriptors seed local settings namespaces; live implies volatile
+
+- **Seeding.** A sidecar `settings/describe` row becomes a `NamespaceSpec` with
+  `Schema::from_standard_json` and the descriptor's value as the composition
+  base. The host can compose these before opening the store, so the settings
+  UI sees the profile namespaces without the sidecar owning writes.
+- **Volatile mapping.** The descriptor's `applies: "live"` means the namespace's
+  fields can change without remounting; the seeder marks the schema root volatile
+  so `volatile_form` includes the namespace. A `restart` descriptor stays
+  non-volatile and is omitted from the form, matching the oracle.
+- **Write path deferred.** Updates still write the local settings document.
+  The sidecar's `settings/update` is intentionally unsupported; the config
+  editor must write the profile patch and reload for writes to reach the
+  sidecar plugins.
+
+## D-058 - Sidecar startup is shared; the fixture host seeds profile settings
+
+- **One starter.** The environment contract and `start`/`start_from_env` live in
+  `dsh-plugin-bridge`; `dsh-cli::sidecar` re-exports them. The entry requires a
+  profile directory, and optional node/version overrides remain.
+- **Fixture host.** `dsh-e2e-host` starts the sidecar when configured, reads
+  `settings/describe`, and opens its local settings store with the fixture
+  namespaces plus the sidecar descriptors (W8.1b's volatile mapping). The
+  sidecar handle lives until the server exits.
+- **Read-only seeding.** The sidecar intentionally does not implement
+  `settings/update`; writes still go to the local settings document. A config
+  editor that writes the profile patch and reloads the sidecar is the remaining
+  W8.1 write path. Market annotations still use the static profile facts, not
+  the sidecar inventory.
+
+## D-059 - Market annotations seed from sidecar bundle names, not full manifest facts
+
+- **What the bridge exposes.** `ProfileInfo` lists selected bundle names but not
+  installed versions, update sources, or exact-version exemptions. The fixture
+  host therefore annotates each bundle as installed with availability
+  `installation`; the optional fields remain `None`.
+- **Static fallback.** Without a sidecar, the e2e host keeps
+  `StaticProfile::default()` (no bundles). `market_with_profile` is the shared
+  composition point for richer facts later.
+- **Remaining.** A profile-manifest payload (versions, sources, exemptions) and
+  the `pluginManager` Remote proxy are needed for full listing/update parity.
+
+## D-060 - The sidecar profile payload carries installed package facts
+
+- **Shape.** `ProfileInfo.installed` lists direct dependencies plus selected
+  bundles with `version`, `source`, and `bundle`. The Rust field is defaulted so
+  an older payload still deserializes.
+- **Market mapping.** Bundle rows use availability `installation`, plain
+  dependencies `profile`; a git/URL source yields update kind `git`, every other
+  source `registry`. Versions and sources are passed through.
+- **Remaining.** Exact-version compatibility exemptions are still absent from
+  the payload (the bridge `Exemptions` map stays empty in the fixture host), and
+  the client `pluginManager` Remote proxy is still open.
+
+## D-061 - The sidecar profile payload carries exact-version exemptions
+
+- **Source.** The sidecar reads `<profile>/compatibility.json` directly and
+  includes only records whose values are string arrays; a missing or malformed
+  file yields an empty map, as the Rust compatibility reader's warning path does.
+- **Transport.** `ProfileInfo.exemptions` is a defaulted
+  `BTreeMap<String, Vec<String>>`, so older payloads still deserialize and the
+  market's `ProfileFacts` can return it unchanged.
+- **Remaining.** The compatibility file's warnings are not transported; only the
+  granted exemptions are needed for listing annotations today.
+
+## D-062 - Bundle listing ports the package/selection/removal core first
+
+- **Facts.** `list_bundles` unions recorded dependencies, the profile's selected
+  bundles, installation-shipped packages, the official catalog, and readable
+  installed manifests. It reports availability (`installation`/`profile`/
+  `missing`), version/description, selection, optional/official, removable and
+  `management-required`, and the W7.4m update kind.
+- **Source reconstruction.** A recorded registry range (`^1.0.0`) becomes the
+  full `name@range` spec; git/path/URL/alias values are kept verbatim. This is
+  what `update_refusal` expects and what the UI passes to an update.
+- **Deferred.** Manifest meta translations, bundle rows/overrides, catalog
+  platform checks, `listedByDefault`, and the compatibility error field are not
+  read. The web `pluginManager` route and the UI's other methods remain.
+
+## D-063 - pluginManager/listBundles is served by the web host over a bundle source
+
+- **Namespace.** `dsh-web::plugin_manager` declares `pluginManager/listBundles`
+  and returns the raw `BundleInfo[]` value; the remote wrapper adds the
+  `{ok,value}` envelope. `PluginManagerApi::unavailable` keeps the namespace
+  unmounted for hosts without a profile source.
+- **Source.** The e2e host converts the sidecar's installed rows into a
+  `ProfileSnapshot` and calls `list_bundles` with an empty listing context, so
+  installation/catalog/protected facts are not yet supplied.
+- **Freshness.** The sidecar `ProfileInfo` is the initialize snapshot; a later
+  install/update does not refresh it, so the listing reflects the profile at
+  boot. A future profile-refresh or per-call manifest read removes the restart
+  requirement.
+- **Remaining.** Only `listBundles` is routed; enable/disable, install requests,
+  detail, version listing, and remove are still missing from the Remote surface.
+
+## D-064 - Published versions come from the package manager's JSON view
+
+- **Query.** `plugins/versions` runs `view <name> versions --json` through the
+  configured package-manager invocation, with stderr captured separately so the
+  JSON stdout is parseable. The operation timeout and output caps match the
+  install runner.
+- **Shape.** The sidecar returns the registry's version strings verbatim; the
+  Rust side owns semver ordering/filtering and compatibility. A single string
+  and an array are both accepted, and a non-string entry is refused.
+- **Remaining.** The web `pluginManager/listVersions`/`updateBundle` routes and
+  the UI's upgrade call are not yet ported; the version list does not carry
+  deprecation/bundle/compatibility facts.
+
+## D-065 - listVersions/updateBundle are served with partial version facts
+
+- **Version list.** The web route filters the sidecar's `pnpm view` versions by
+  semver against the installed version and returns the oracle's `listed`
+  envelope. `bundle` is optimistically `true`; `tags`, `publishedAt`,
+  `deprecated`, and compatibility are not available from the current query, and
+  `registry` is `null` (pnpm's configured registry).
+- **Update.** The route validates freshness, then delegates to the bridge's
+  `plugins/update`; the bridge report becomes the oracle's
+  `{changed, application, stage, target, version}` result. Failures become a
+  failed `ChangeResult` with `operation-error` rather than an RPC failure.
+- **Not emitted.** `plugin-manager/update-state` progress events and request
+  cancellation are not wired. The sidecar `ProfileInfo` snapshot is not refreshed
+  after an update, so a following `listBundles` may still show the old version
+  until restart.
+- **Remaining methods.** enable/disable, install requests, detail, remove, and
+  registries are still absent from the Remote surface.
+
+## D-066 - The bridge refreshes profile facts after a package operation
+
+- **Sidecar method.** `profile/describe` returns `{profile: ProfileInfo}` from
+  the host's current composition; package handlers reload before answering, so
+  the payload carries the new dependency/bundle state.
+- **Bridge.** The initialize profile stays immutable for `profile()`; a
+  `Mutex<Option<ProfileInfo>>` override is written by `refresh_profile()` and
+  read by `profile_snapshot()`. Install, uninstall, repair, and update call the
+  refresh after a successful operation; a refresh failure is ignored so it
+  cannot turn a completed package operation into an error.
+- **Consumers.** The e2e bundle source uses `profile_snapshot()`, so listings
+  are fresh after an install/update. `initialize_result().profile` remains the
+  boot snapshot for callers that need it.
+
+## D-067 - Bundle enable/disable writes the profile selection and reloads
+
+- **Write.** `plugins/set-bundle-enabled` edits `dsh.profile.bundles` through the
+  sidecar manifest helpers, rejects a package that is not installed or declares
+  no `dsh.bundle`, and reloads after a write. A no-op selection change still
+  reloads (the handler is uniform) but reports `changed: false`.
+- **Wire.** The sidecar returns `{ok, change, ...inventory}`; the Rust bridge
+  parses `change` and refreshes `profile_snapshot`. The web route maps it to
+  `{changed, application: "applied", stage: "enable", target, enabled, bundle?}`
+  so the UI's `ChangeResult` contract is satisfied.
+- **Remaining.** Plugin-row enable (patch entry selection), install requests,
+  detail, remove, and registries are not routed.
+
+## D-068 - removeBundle reuses the bridge uninstall
+
+- **Route.** `pluginManager/removeBundle` takes `name`, calls the source's
+  `remove`, and translates success/failure to the oracle's `ChangeResult`. The
+  source owns the package-manager call so a host without the bridge reports the
+  action unavailable.
+- **E2E source.** It calls `PluginBridge::uninstall` with pnpm's default
+  invocation and lets the bridge refresh the profile snapshot; a package failure
+  becomes `{changed: false, application: failed, stage: remove,
+  error: {code: operation-error}}`.
+- **Remaining.** Install requests/progress, bundle detail, plugin-row enable, and
+  registry facts are still missing.
+
+## D-069 - listPlugins projects the sidecar's live rows
+
+- **Projection.** Each sidecar `PluginRow` becomes
+  `{entryId: id, moduleName: name, enabled, fiberPhase, patchId: id}`.
+  `enabled` is false only for `disabled`/`disposed`; `loading`, `unloading`,
+  `active`, and `failed` map directly, other states map to `pending`.
+- **Optimistic IDs.** `patchId` is the live entry id, so the UI can offer a
+  toggle; rows the host cannot address would need the oracle's
+  `readOnlyReason: unaddressable`, which the sidecar does not report yet.
+- **Remaining.** Plugin-row enable writes, install requests/progress, detail,
+  and registries are not routed.
+
+## D-070 - registries answers null until the host reads registry configuration
+
+- **Default.** The web route returns the oracle shape with no configured
+  registry, an empty fallback list, and `resolved: null`; the profile host can
+  override the source method once it reads plugin-manager config or pnpm's own
+  registry.
+- **Why.** The sidecar protocol has no registry-configuration or `pnpm config
+  get registry` query yet; returning null matches the oracle's "could not be
+  read" state rather than inventing a registry.
+
+## D-071 - installBundle is synchronous until the request/progress system lands
+
+- **Route.** `pluginManager/installBundle` accepts the oracle's spec and options
+  fields (`enabled`, `saveExact`, `registry`), forwards them to the source, and
+  returns a `ChangeResult`. `requestId` and `approvedBuilds` are accepted by the
+  UI but ignored here.
+- **Execution.** The e2e source uses the bridge's install request; the sidecar
+  reloads as part of install. If `enabled` is false and the install added a
+  bundle, the source calls `setBundleEnabled(false)` and the bridge refreshes
+  the profile snapshot. A failure is a failed `ChangeResult`, not an RPC error.
+- **Not ported.** Install progress events, `waitForInstall`, `cancelInstall`,
+  build-script approval, and the install log stream remain; detail and
+  plugin-row enable are also still missing.
+
+## D-072 - waitForInstall reads a synchronous install cache
+
+- **Cache.** `installBundle` stores its result under `options.requestId` when one
+  is supplied. `waitForInstall` returns that value or null, matching the UI's
+  recovery path for a lost reply.
+- **Cancel.** The install request is synchronous, so `cancelInstall` always
+  answers `not-running`; there is no phase to cancel. The oracle's `installing`/
+  `cancelling` progress and `too-late` states need the asynchronous request
+  system.
+- **Remaining.** Progress events, real cancellation, bundle detail, and
+  plugin-row enable are not ported.
+
+## D-073 - Bundle detail starts with the installed README
+
+- **Local half.** `plugins/bundle-detail` reads the installed package's README
+  (Markdown/plain by filename) and bounds it to 1 MiB. It refuses an uninstalled
+  name with the install-failure code and answers `{status: none}` when no README
+  exists.
+- **Wire.** The bridge forwards the raw `BundleDetail` value; the web route
+  `pluginManager/readBundleDetail` ignores the language/options fields for now
+  and returns that value.
+- **Remaining.** `meta.detail` language chains, detail images, and npm-file
+  documents (offered versions) are not ported.
+
+## D-074 - Plugin-row enablement appends or updates a YAML override
+
+- **Writer.** `plugins/set-plugin-enabled` parses `cordis.patch.yml`, updates a
+  map with the entry id whose keys are only `id`/`disabled`, or appends
+  `{id, disabled: !enabled}`. Bundles and home layers are untouched; the Loader
+  applies later patches, so the override wins.
+- **YAML dependency.** The sidecar declares `yaml` directly (it was already in
+  the workspace lock as an include-package dependency) so the document API is
+  available under pnpm's isolation.
+- **Simplified.** The oracle removes an override that matches the composed
+  default and preserves comments/anchors; the port keeps one override per row.
+  Disabling a row whose dependents still load can leave those rows `failed`
+  rather than `disabled`, which the tests accept as not-active.
+
+## D-075 - Install-spec inspection is local-first
+
+- **Path specs.** The sidecar reads the package manifest, checks the profile's
+  selected/dependency names, and validates `dsh.bundle`; accepted results carry
+  name/version/description and `bundle: true`.
+- **Registry/git/tarball.** Without a registry lookup these are accepted with
+  `bundle: null`; the install's own sidecar validation remains authoritative.
+  Known names are still refused as `already-installed`, and a tarball path must
+  exist.
+- **Remaining.** Registry metadata (bundle, version) and the npm
+  `bundle: boolean` determination are not read during inspection.
+
+## D-076 - chrono is accepted with an unmaintained-advisory exception
+
+- **Advisory.** RUSTSEC-2026-0543 marks `chrono` unmaintained; it has no
+  security impact and no fixed upgrade. `dsh-schedule` (calendar arithmetic) and
+  `dsh-session-query` (timestamp formatting) use it pervasively, so a migration
+  to `jiff`/`time` is a separate, larger unit.
+- **Gate configuration.** `deny.toml` and `.cargo/audit.toml` ignore exactly
+  that advisory; `cargo deny check` passes and `cargo audit` exits 0. The other
+  unmaintained/yanked warnings cargo-audit reports (including `glib` through
+  Tauri) are allowed by its default warning mode.
+- **Follow-up.** Replace chrono with a maintained date/time crate once the
+  schedule/session-query callees are ported to its API.
+
+## D-077 - Settings writes persist through the Loader and a web write hook
+
+- **Sidecar write.** `settings/update` uses the Loader entry identified by the
+  namespace, merges the partial config, and calls `Entry::update`, which
+  persists the options through the parent tree and restarts the entry as
+  needed. This is the oracle config-editor behavior rather than a raw YAML
+  patch.
+- **Bridge freshness.** After a successful update the bridge re-reads
+  `settings/describe` into `LiveState.settings`; the notification only carries
+  the revision, so the value must be re-read.
+- **Web hook.** `SettingsView::with_write_hook` receives the patch after a
+  successful `Update`; the e2e host spawns `PluginBridge::update_settings` for
+  `include:*` namespaces. The local settings document remains the UI's read
+  source, and the hook's async failure is contained (not surfaced to the
+  original HTTP write).
+- **Not forwarded.** `settings/replace` and `settings/mutate` do not invoke the
+  hook; the desktop product host still mounts a static shell.
+
+## D-078 - Bundle detail uses the Rust plugin-detail reader in the profile host
+
+- **Wire shape.** The oracle's `BundleDetail` is `{status: found, origin:
+  locale|readme, path, markdown}` or `{status: none}`; the earlier
+  `mediaType`/`document` fields were a port mistake and are removed.
+- **Profile host.** The e2e/product source reads the installed package through
+  `dsh-plugin-detail`: `language_chain` from the requested language, locale
+  `meta.detail` files first, then the README, bounded to 1 MiB. The sidecar's
+  `plugins/bundle-detail` remains a README-only fallback for hosts without the
+  Rust reader.
+- **Remaining.** Detail images (`readBundleImage`) and npm-file documents are
+  still not served.
+
+## D-079 - Replace and mutate settings writes forward a full section
+
+- **Sidecar.** `settings/replace` sets the Loader entry's config to the provided
+  section; `settings/update` merges. Both persist through `Entry::update` and
+  reload.
+- **Hook modes.** The settings write hook receives `Update` with the patch,
+  `Replace` with the section, and `Mutate` with the resulting user section as
+  `Replace`; the e2e host calls `update_settings` or `replace_settings` on the
+  bridge accordingly.
+- **Semantics.** Mutate is resolved against the local store first, then the
+  whole user section replaces the sidecar config; a concurrent sidecar change is
+  not re-merged. This matches the local store's authority for the UI.
+
+## D-080 - Market profile facts carry the shipped runtime version
+
+- **Why.** `BridgeProfile::runtime_version` previously fell back to
+  `CARGO_PKG_VERSION` (0.1.0), which is not the Harness version compatibility
+  checks use. The e2e host now passes its `PRODUCT_VERSION`
+  (0.2.3-alpha.3), and the facts are built from `profile_snapshot()` so a
+  post-install update is reflected.
+- **Scope.** A host with a different shipped version supplies it at
+  construction; no global version constant is assumed.
+
+## D-081 - A shared dsh-host crate composes the product services
+
+- **Extraction.** Settings, credentials, market, plugin-manager namespace, and
+  the profile snapshot live in `dsh-host`; the e2e fixture re-exports them and
+  keeps its home-based wrappers.
+- **Desktop.** `WebHostConfig::with_host_home(Some(home))` makes the desktop
+  host start the env-configured sidecar, seed settings from its descriptors,
+  and mount settings/credentials/market/plugin-manager. Without a home the
+  static/auth-only shell remains. The Tauri shell passes
+  `default_host_home()` (`$DSH_HOME` or `~/.dsh`).
+- **Lifetime.** The bridge is stored beside the web handle and shut down on
+  `stop`.
+- **Remaining.** The desktop has no live session source/turn runner (the e2e
+  `LiveSessions` is still fixture-only), so the chat surface is not composed.
+
+## D-082 - The desktop chat runner is environment-credentialed and tool-empty
+
+- **Shared source.** `dsh-host` owns `LiveSessions` and the `TurnRunner` trait;
+  `run_turn` runs the agent loop and publishes events to the web hub. The e2e
+  and desktop hosts differ only in their runner.
+- **Desktop runner.** It builds a `DeepSeekAdapter` from
+  `DeepSeekConfig::from_env()` with `DEEPSEEK_MODEL`/`DEEPSEEK_PROVIDER`
+  overrides and mounts `LiveSessions` when configured; otherwise the host keeps
+  `MemorySessions` (prompt append only). The tool registry/pipeline is empty,
+  so chat works but tools are not mounted.
+- **Remaining.** Resolve the credential the Models page writes through the
+  credentials service, compose the full surface/tools/prompt sections, and add
+  the remaining UI long tail.
+
+## D-083 - The desktop runner resolves the onboarding credential
+
+- **Resolution.** `dsh-host::resolve_credential` opens the local credential
+  provider over `$DSH_HOME` and resolves one reference through keychain,
+  document, and environment layers.
+- **Desktop.** The runner uses `DEEPSEEK_API_KEY_REF` (default
+  `DEEPSEEK_API_KEY`) and builds a standard DeepSeek config from the resolved
+  key; when the store has none it falls back to `DeepSeekConfig::from_env()`.
+  This connects the Models page's credential write to chat.
+- **Remaining.** The profile's `apiKeyEnv` and model-route fields are not read
+  yet (the reference is a fixed default), and the runner still has an empty
+  tool surface.
+
+## D-084 - The desktop runner reads the profile model route
+
+- **Route.** `runner_route` prefers the `llm-deepseek` settings namespace
+  (or any `llm-*` namespace): `models[0]` selects the model, `apiKeyEnv` the
+  credential reference, and the namespace suffix the provider. Environment
+  variables override the fallbacks when the namespace is absent.
+- **Credential.** The reference is resolved from `$DSH_HOME`'s credential store
+  first; `DeepSeekConfig::from_env()` remains the fallback.
+- **Remaining.** Base URL/context window are not read from the model catalog,
+  and the runner still uses an empty tool registry/pipeline.
+
+## D-085 - The desktop runner composes the full local surface per prompt
+
+- **Composition.** Each turn builds permissions/sandbox/fs, mounts spill, and
+  calls `compose_selected` with the environment selection before running the
+  turn; the surface is disposed after the turn, mirroring the SDK app's
+  per-prompt surface.
+- **Shared loop.** `dsh_host::run_turn` accepts a `TurnContext` carrying the
+  adapter, route, registry, pipeline, Session, cursor, prompt, source, and hub.
+  The e2e fixture uses an empty registry/pipeline; the desktop uses the composed
+  surface.
+- **Sidecar tools.** The desktop runner passes `bridge: None`: the host-lifetime
+  plugin bridge is not yet registered in the per-prompt surface because
+  `ToolSurface::dispose` would shut the shared bridge down. An ownership flag or
+  a bridge-tool projection is the follow-up.
+
+## D-086 - Bridge ownership is explicit per surface
+
+- **Flag.** `SurfaceRequest.bridge_owned` controls whether `ToolSurface::dispose`
+  shuts down the shared plugin bridge. The CLI's process-lifetime surface owns
+  it; per-prompt surfaces (SDK/desktop) register the current bridge tools but
+  leave the bridge alive.
+- **Desktop.** The runner holds the host bridge and passes it to every
+  per-prompt composition; each surface registers the live sidecar tools and its
+  reload task, aborted on dispose. Tools therefore refresh per turn.
+- **Remaining.** Install/update progress events, detail images/npm documents,
+  native drag, child settlement, GitLab UI, and STT host/inference remain.
+
+## D-087 - Client modules come from the sidecar inventory
+
+- **Sidecar.** `dsh.client` packages resolve `exports[./client]` (string or
+  import/default/require) against the package directory; a package without it is
+  skipped with a diagnostic. The row includes the absolute bundle path.
+- **Host.** `dsh-host` builds web client-module rows from the bridge inventory,
+  deriving the revision from the bundle's size and mtime, and mounts them on the
+  web server. Both e2e and desktop hosts do this when a bridge exists.
+- **Assets.** `exports[./assets/*]` resolves to the package directory and is
+  carried through the bridge row to the web row. The entry's
+  `__unstable_enable_client_isolation` mode maps to the web `ClientIsolation`.
+  The npm-offered bundle manifest remains.
+
+## D-088 - PTC and the sidecar require Node 24 on PATH
+
+- **Toolchain.** Node 24.23.0 is installed through `pnpm env use --global 24`
+  and lives at `/home/long/.local/share/pnpm/bin`. The system Node 22 lacks
+  TypeScript type stripping, so PTC's script runtime fails there.
+- **Gates.** With Node 24 on PATH, `cargo test -p dsh-ptc` passes 28 tests,
+  `cargo test --workspace` passes 2357 single-threaded, and the sidecar
+  build/test passes 29/29. With Node 22, the workspace passes 2329 excluding PTC
+  and the sidecar build still succeeds with an engine warning.
+- **Frontend.** The reduced vendored frontend still cannot be source-built; the
+  prebuilt `dist` is served. This is a repository-vendor limitation, not a Node
+  version issue.
+
+## D-089 - Forwarded events broadcast and the bare-shell fixture
+
+- **Delivery.** The oracle keeps a delivery table per forwarded event and sends
+  a new `waterfall` to every answering Client generation; a Client that opens
+  later receives the pending events, and the first answer settles the event for
+  all. `dsh-web::RemoteEvents` now does the same instead of choosing one map
+  entry: `PendingEvent.client_ids` lists the generations, `open` replays pending
+  frames, `close` drops only that generation's delivery, and `resolve` accepts
+  any generation the event reached. A stale tab can no longer swallow an
+  approval (mux unit test covers broadcast, replay, and settle).
+- **Fixture.** The e2e host's `--no-client-modules` flag composes
+  `EmptyClientModules` instead of merely skipping the bridge source, because
+  `WebServerConfig` otherwise serves `client-modules.json` beside the dist and
+  the product UI still mounts. The bare host is what the boot missing-preload
+  and approval-transport specs use; the shared host publishes the bridge rows
+  and exercises the mounted product UI, matching the oracle's split between a
+  composed host and the shell's own failure view.
+- **Toolchain.** The Playwright suite's dependencies live in
+  `tools/playwright` and `tools/mock-llm` and are installed with `npm ci`; both
+  `node_modules` trees are git-ignored. `npm test` in `tools/playwright` runs
+  all 14 specs.
+
+## D-090 - App replay runs through the normalizer with a repaired manifest
+
+- **Invocation.** The working gate is the one `compat/README.md` documents:
+  start `tools/mock-llm`, set `DSH_CASE_BIN` to the absolute Rust binary (a
+  relative path breaks because `case-run.mjs` runs in each case's scratch
+  directory), and replay with `--build "node compat/oracle/case-run.mjs"`.
+  Replaying the binary directly skips the Node crash-framing filter and the
+  recorded credentials/turn behavior.
+- **Manifest.** `rust/app-cases/rust-anything.cases.json` held stale digests for
+  197 cases and marked no `stdout` wildcard although 19 expected stdout files
+  contain `[..]`. Both were recomputed from the checked-in case files; no
+  expected output file was changed. `211/211` now pass.
+- **Failed-turn stdout.** The oracle prints the folded final text (empty when no
+  assistant message was committed) and a newline before reporting a failed
+  turn. `dsh --profile headless` printed only stderr on `LoopError::Llm`, so 18
+  missing-credential trap cases lost their blank stdout line. The CLI now
+  prints the text before the error diagnostic in the non-JSON path, matching
+  `io.stdout.write(outcome.text + '\n')`.
+
+
+## D-091 - Version listings carry ordered publication times and dist-tags
+
+- **Sidecar.** `plugins/versions` asks for `versions time dist-tags` and accepts
+  the three shapes pnpm prints (one string, a bare version array, or the
+  multi-field object). Dist-tags are returned as an ordered array of
+  `{tag, version}` so registry order survives the JSON boundary.
+- **Bridge.** `VersionList` carries `publishedAt` and `Vec<DistTag>`;
+  `dsh-host` forwards both into `dsh_web::VersionListing`.
+- **Web.** `pluginManager/listVersions` adds `publishedAt` and the tags that
+  point at each version, caps newer versions at the oracle's default 20, and
+  reports the remainder as `omitted`.
+- **Remaining.** Each version's `deprecated`, `bundle`, and DSH compatibility
+  still need the per-version manifest query; this unit does not guess them.
+
+
+## D-092 - Version listings evaluate bundle, deprecation, and compatibility
+
+- **Sidecar.** `plugins/version-facts` runs `pnpm view <name>@<version> name
+  version engines peerDependencies deprecated dsh --json`, accepts the object or
+  the last array entry, and returns the raw `engines`/`peerDependencies`,
+  a non-empty deprecation message, and whether `dsh.bundle` is an object.
+- **Host.** `dsh-host` rebuilds the manifest from those facts and calls the
+  ported `preflight::evaluate` with `bridge.harness_version()` and
+  `bridge.version_exemptions()`. An unexempted issue becomes the oracle's
+  `{name, version, runtimeVersion, requirements}` projection.
+- **Web.** `PluginManagerSource::version_facts` defaults to a compatible
+  `bundle: true` result for hosts without registry access; `listVersions`
+  lowers `bundle` and adds `deprecated`/`incompatible` from the source.
+
+
+## D-093 - Installed-bundle detail images reuse the detail file contract
+
+- **Route.** `GET /api/plugin-manager/detail-file?bundle=&document=&path=` mirrors
+  the market image route: auth through the index admission, GET/HEAD only,
+  `no-store`, `nosniff`, sandbox CSP, 400 `invalid` for missing parameters, 404
+  `not found` for an absent image, and the detail-failure statuses otherwise.
+- **Source.** `BundleSource::detail_image` defaults to `None`; `dsh-host` reads
+  the document-relative path through the profile's `local_files` root with the
+  oracle's 5 MiB image bound and returns the resolved media type. The document
+  path includes the `node_modules/<bundle>` prefix the host's
+  `readBundleDetail` returns, so the image path is already profile-relative.
+- **Remaining.** Offered bundles read from npm file CDNs still need the
+  `sources` route parameter and an `NpmFiles` source.
+
+
+## D-094 - The root outlives its subagent tree
+
+- **Manager.** `SubagentManager::subtree_running` checks a descendant's
+  `ChildStatus::Running` recursively; `wait_for_subtree_settlement` waits on a
+  `Notify` fired after `settle` appends the settlement message, and cancellation
+  returns `Cancelled`.
+- **Loop.** `AgentLoop::continue_turn` runs a turn over the Session's existing
+  user input (the settlement notice) without appending a new prompt; the
+  original `run_turn` is the same path with the initial prompt append.
+- **Hosts.** The headless CLI and `dsh-host::runner` both loop while the subtree
+  is running or a `subagent-settled` user message appears after the last
+  `turn/end`, then finish the outer turn. The e2e live runner mounts no
+  delegation manager and keeps the one-turn path.
+
+
+## D-095 - The SDK runtime projects subagent lifecycles
+
+- **Sink.** `run_sdk_prompt` installs a manager lifecycle sink that records
+  notifications; `subagent.started` carries the parent/child session ids for
+  every activation, and `subagent.finished` is emitted only when `local` and
+  carries provider, `agentId`/`childSessionId`, `status` (`ok` only for
+  `completed`), `stopReason`, and `lastAssistantMessage` when present.
+- **Ordering.** The port's SDK transport already buffers `session.event`
+  notifications until the turn ends; the lifecycle notifications are drained
+  and written before those events. The SDK prompt also uses the W3.2a tree-idle
+  continuation so settlements complete before the turn result.
+
+
+## D-096 - The desktop host mounts read-aloud over the profile credentials
+
+- **Composition.** `dsh_host::read_aloud_at(home, LiveSessions)` opens
+  `<home>/.credentials.yaml` as the `DeepSeekAuth` credential source, builds
+  the DeepSeek TTS provider with the default provider id, registers it in
+  `TextToSpeech`, and calls `ReadAloudApi::with_source` with the profile
+  sessions. The desktop WebHost mounts the result with `with_read_aloud`.
+- **Test.** A host composition test builds the API over an empty temporary
+  home and `MemorySessions` and asserts the controller is mounted; the debug
+  AppImage/deb rebuild with the new provider dependencies.
+
+
+## D-097 - Official bundle membership comes from the pinned name tables
+
+- **Data.** `dsh_plugin_manager::official` ports the oracle's name-only
+  `official-bundles` exports: on-demand and connector catalogs, shipped optional
+  bundles, protected/hidden/desktop-only sets, extension/More/experimental
+  orders, and the default profile list.
+- **Listing.** `listing_context` marks the optional bundles as installation
+  owned and optional, and the on-demand/connector names as an official catalog,
+  so `list_bundles` produces `official` rows with installation/missing
+  availability before profile metadata exists.
+- **Remaining.** The generated catalog's localized titles, descriptions, and
+  icons, and the row-level injection of `PROTECTED_PLUGINS`, are later units.
+
+
+## D-098 - Offered catalog entries carry their generated display metadata
+
+- **Data.** The oracle's generated on-demand/connector `meta` objects (localized
+  titles/descriptions and data-URI icons) are embedded as
+  `crates/dsh-plugin-manager/assets/official-catalog.json`.
+- **Shape.** `BundleMeta` has localized `title`/`description` maps and an
+  optional `icon`; `BundleInfo.meta` is present only for official catalog rows,
+  so both the list and detail payloads expose the oracle's shape.
+- **Remaining.** Shipped optional bundles read their locale/title/icon from their
+  own package metadata, which is a separate localization unit.
+
+
+## D-099 - Installed bundle metadata comes from its locale directory
+
+- **Reader.** `dsh_host::installed_plugin_meta` reads the installed
+  `package.json` and `locale/{de,en,es,fr,ja,pt,ru,zh}.json` files through the
+  profile's `LocalFiles`. Locale `meta.title`/`meta.description` become the
+  maps, with the manifest name/description as the English fallback.
+- **Icon.** A relative manifest `icon` is read within the package, limited to
+  256 KiB and SVG/PNG/JPEG/WebP, and emitted as a data URI; absolute or
+  parent-escaping paths are ignored.
+- **Listing.** Rows without catalog metadata and with a non-missing
+  availability are enriched in the host's `listBundles`; catalog rows keep the
+  generated metadata from D-098.
+
+
+## D-100 - Linux mounts the desktop runtime with a DOM shortcut adapter
+
+- **Failure.** The vendored client marks the webview as `desktop` from
+  `<html data-platform>` and `dsh-client-shortcuts` throws
+  `Desktop keyboard bridge unavailable` when `window.dshDesktop.keyboard` is
+  absent, which cascaded into the required layout/sidebar/chat entries and the
+  `Failed to load plugins` panel.
+- **Linux fix.** The Tauri initialization script now defines
+  `dshDesktop.protocolVersion = 1` and a no-op `keyboard.subscribe`/
+  `closeWindow` only on Linux. Linux passes `native = false` to the client's
+  keyboard installer, so DOM gestures still dispatch; the capability merely
+  satisfies startup. The Playwright desktop-runtime case mounts the shell with
+  this bridge and asserts the product UI appears.
+- **Deferred.** macOS and Windows require the native keyboard collector and
+  keep the startup refusal until that bridge is ported; the Linux-only guard
+  avoids silently disabling their native input path.
+
+## D-106 - The desktop composes both directory-picker capabilities
+
+- **Oracle.** `directory-picker-auto` samples the host once at boot and mounts
+  exactly one backend: `native` (OS chooser) or `browse` (in-app listing and
+  child creation). The controller refuses a verb the composed backend cannot
+  serve (`directory-picker/unavailable` with the served `capability`).
+- **Port.** `crates/dsh-directory-picker` carries the pure seam: the native
+  plan/pick (`native.rs`), the bounded browse listing and child creation over
+  the local filesystem (`browse.rs`), the backend resolver (`resolve.rs`), and
+  the client-safe listing types. `dsh-web` serves the `directoryPicker`
+  namespace over the same crate, so the host never depends on the desktop
+  shell.
+- **Composition.** The desktop supervisor mounts both capabilities together so
+  the client's Choose Workspace (`directoryPicker/pick`) and a browser client's
+  in-app listing (`list`/`createDirectory`) both work without a second boot
+  path. The capability refusal is still produced when only one backend is
+  mounted (the fixture host composes browse only).
+- **Deviations.** Names order by Rust string comparison instead of
+  `localeCompare`; OS error text is Rust's; and `pick` runs synchronously on
+  the dispatch thread (a dialog blocks that request, as the Tauri command
+  does). The targeted path, symlink, truncation, and error-code behavior
+  mirrors `directory-picker-browse` and `directory-picker.host` specs.
+
+## D-107 - The desktop owns a shipped web profile and its package set
+
+- **Oracle.** `PROFILE_TEMPLATES.web` is
+  `['@deepseek-ai/dsh-base', '@deepseek-ai/dsh-web-app']`; the profile template
+  sets `autoInstallPeers: false` because bundles resolve from the installation's
+  own `node_modules` via app-boot's loader interception.
+- **Port.** `crates/dsh-host/src/profile.rs` writes the same four files
+  (`package.json`, `pnpm-workspace.yaml`, `cordis.yml`, `cordis.patch.yml`),
+  upgrades an old manifest without dropping user fields, and reports packages
+  missing under the hoisted `node_modules`.
+- **Install set.** Because the Rust desktop has no separate `@deepseek-ai/dsh`
+  installation process, the profile hosts the installation: the bootstrap
+  installs `@deepseek-ai/dsh` (whose closure provides `dsh-base`, `dsh-web-app`,
+  cordis, the loader, and the tools) plus the `dsh-web-app` peer
+  `@deepseek-ai/dsh-shell-env`, and writes `autoInstallPeers: true` so pnpm
+  resolves the peer closure (`dsh-error`, `dsh-scope`, …). Verified on
+  0.2.3-alpha.3: the sidecar composes the full web profile (222 plugins,
+  ~80 client modules).
+- **Default start.** The shell locates the sidecar entry (dev tree, then the
+  app resource directory) and passes a `DesktopSidecar` to the host; the
+  supervisor bootstraps `$DSH_HOME/profiles/web` and starts the bridge by
+  default. `DSH_SIDECAR_ENTRY`/`DSH_PROFILE_DIR` remain a developer override.
+  Installing missing packages is gated on `DSH_BOOTSTRAP_INSTALL=1` so a
+  first-launch network install does not block the window; a prepared profile
+  (shipped or pre-installed) starts with no gate.
+
+## D-108 - Serve the core client roster merged with the sidecar rows
+
+- **Problem.** The sidecar's `client/modules` returns plugin-provided browser
+  modules only; it does not include the frontend's core roster
+  (`dsh-client-connection`, `dsh-client-modules`, `dsh-typert-registry`, the
+  renderer, …). Serving those rows alone left `connection` and `remote`
+  unprovided, so `dsh-api-gateway`, `dsh-api-remotes`, `locale`, and the whole
+  shell stayed pending: "web boot: 4 required entries did not activate".
+- **Fix.** `dsh_host::merged_client_modules` returns the vendored
+  `client-modules.json` roster first and appends the sidecar rows, de-duplicated
+  by id with the sidecar row winning. The desktop and e2e host use it whenever a
+  bridge is configured.
+- **Evidence.** With the merged roster the real Tauri webview boots the web
+  profile: 83 boot rows (30 core + 53 plugin rows after de-duplication), the
+  shell mounts, and no "Failed to load plugins" panel appears
+  (`tests/desktop/bridge.mjs`, opt-in). The merge unit test covers ordering and
+  de-duplication.
+
+## D-109 - Workspace registry and Session create/rename
+
+- **Oracle.** `SessionCommands.create` rejects `workspaceId` + `cwd` together,
+  resolves the Workspace path or `cwd`/default, creates a Session, then attaches
+  it; `rename` normalizes the title (strip OSC/CSI/ESC/control/directional
+  characters, collapse whitespace, cap at `maxTitleBytes: 80`) and appends a
+  `session/title` event. `WorkspaceRegistry` canonicalizes the directory with
+  `realpath`, keys by canonical path, titles by basename, prepends new
+  workspaces, and keeps registry-global archive/pin sets plus per-workspace
+  session order; `workspace/follow` streams a baseline then increments.
+- **Port.** `crates/dsh-web/src/workspace.rs` owns the `workspace` namespace,
+  argument validation, failure mapping, and the baseline/increment stream;
+  `crates/dsh-host/src/workspace.rs` owns the durable registry. Session create
+  and rename are new `SessionSource` methods implemented by `MemorySessions`,
+  `SessionDirectory`, and `LiveSessions`; the dispatcher resolves the workspace
+  path, creates the Session with that cwd, and attaches it.
+- **Deviations.** The registry persists one atomic JSON document
+  (`$DSH_HOME/workspaces.json`) instead of a storage-domain KV table. Archive
+  activity checks (`workspace/session-active`) are not composed, so a listed
+  Session archives directly. `follow` is served over the real mux stream with a
+  broadcast channel; a lagged reader receives a fresh `replace` baseline.
+- **Evidence.** 8 registry tests (identity, ISO instants, order, attach
+  validation, archive/pin, persistence, broadcast), 7 namespace tests, 3 RPC
+  create/rename tests, and `tests/e2e/workspace.spec.ts` (2/2) driving
+  `workspace/create` → `session/create` → `session/rename` → archive/delete on
+  the real host. The existing approval spec now asserts the composed operations.
+
+## D-110 - workspaceFiles text/list/stat over the Session workspace root
+
+- **Oracle.** A `workspaceFileScopeId` names a Session; the host derives the
+  workspace root from that Session (sandbox workspace root, else the stored
+  header cwd). `list` speaks workspace-relative paths with a `{name, type,
+  size?}` child shape and an entry cap; `stat` reports `{absolutePath, version,
+  bytes}`; `read` returns `{…stat, offset, text, lines, eof}` with 1-based
+  lines, a final-newline rule, a `maxLines` cap, NUL/UTF-8 text rejection, and
+  an opaque freshness token.
+- **Port.** `crates/dsh-web/src/workspace_files.rs` owns the namespace and
+  argument decoding; `crates/dsh-host/src/workspace_files.rs`
+  (`LiveWorkspaceFiles`) resolves the scope through `SessionSource::artifact`,
+  joins relative paths against the header `cwd`, and reads with `std::fs`.
+  `workspaceFiles/readBytes` remains the binary sibling in `workspace_bytes`.
+- **Deviations.** The oracle's sandbox policy and `outside-workspace`
+  confinement are not composed yet; `search` and `changes` are still absent
+  (DP2.3b). The version token is `"<size>:<mtime_nanos>"`; the oracle token is
+  equally opaque. `list` rejects an empty path like the oracle, so the client
+  passes the absolute workspace root.
+- **Evidence.** 6 host tests (listing/type/size, truncation, stat, paging and
+  EOF, binary/oversize rejection, absolute paths and unknown scope), 3
+  namespace tests, and `tests/e2e/workspace.spec.ts` (3/3) driving
+  `workspaceFiles/list|stat|read` after a real `session/create`.
+
+## D-111 - workspaceFiles search over a bounded native walk
+
+- **Oracle.** `workspaceFiles/search` trims the query (blank → `gateway/bad-request`),
+  resolves the workspace root, lists files with ripgrep, matches names
+  (case-insensitive substring) or `/`-joined paths when the query contains `/`,
+  infers ancestor directories of matches, sorts by depth then path, and caps
+  results (`maxResults`) and discovery (`maxEntries`), reporting `truncated`
+  and `incomplete`.
+- **Port.** `LiveWorkspaceFiles::search` walks the workspace with `std::fs`,
+  applies literal exclusions (a name at any depth, or a path/subtree), honors
+  `includeHidden`, and always excludes `.git`. Matches are de-duplicated by
+  path and sorted by `(depth, path)`; the caps default to 512 results and
+  100000 files and are overridable for tests.
+- **Deviations.** The port does not parse `.gitignore`/global excludes or run
+  ripgrep, so `respectGitignore` currently only governs `.git` (which is always
+  excluded) and `incomplete` reflects the file cap rather than an rg exit.
+  Symlinked entries are skipped like ripgrep. This is sufficient for the file
+  tree's search box; a full ignore-rule port is DP6 work.
+- **Evidence.** 4 host search tests (case-insensitive name + inferred ancestor,
+  path query, exclusions/hidden/VCS, truncation/incompleteness) and the
+  `workspaceFiles/search` assertions in `tests/e2e/workspace.spec.ts`.
+
+## D-112 - workspaceFiles/changes as a version-diff watch stream
+
+- **Oracle.** `workspaceFiles/changes(workspaceFileScopeId, path)` emits
+  `{kind:'ready'}` after the watcher initializes, then a
+  `{kind:'change', change:{absolutePath, version}|{absolutePath, absent}}`
+  frame for each filesystem observation of that target.
+- **Port.** `LiveWorkspaceFiles::changes` resolves the scope/target, takes an
+  initial version, opens an `mpsc` channel with a `CancellationToken`, and
+  spawns a task that emits `ready` then polls the target every 400 ms. A file's
+  version is `size:mtime`; a directory's is a hash of its sorted
+  `name:size:mtime` child rows, so child edits that change size or mtime are
+  observed. A target that disappears produces `absent: true`; reappearance
+  produces a present frame. `WorkspaceFilesApi::open_changes` forwards frames
+  onto the mux; the server cancels the task on `end`/`cancel`/socket close.
+- **Deviation.** The oracle consumes `fs/observed` from a native watcher; this
+  port polls, so latency is up to 400 ms and an edit that preserves both size
+  and mtime is missed. No `watch-unsupported` path is needed.
+- **Evidence.** 2 host tests (ready → present change → absent; missing target
+  and unknown scope) and `tests/e2e/workspace.spec.ts` driving a real WebSocket
+  mux watch while the test edits and removes the file.
+
+## D-113 - fileReferences/list over the Agent workspace
+
+- **Oracle.** `fileReferences/list(agentId, query)` returns at most 20
+  `{path, kind}` candidates for `@` completion. A bare query ranks a bounded
+  (50000-entry) workspace index; a query with `/` lists the live directory and
+  ranks its children; hidden entries are skipped unless the query is explicit
+  (starts with `.` or contains `/.`); excluded directory basenames (`.git`,
+  `node_modules`, `dist`, `build`, `out`, `coverage`, `target`, …) are never
+  traversed or offered; scoring is name exact/prefix/includes, then path
+  includes, then subsequence; ties sort directory-first, then shorter path,
+  then text.
+- **Port.** `crates/dsh-host/src/file_references.rs` (`LiveFileReferences`)
+  resolves `agentId` through `SessionSource::artifact` cwd, walks the index or
+  the requested directory with `std::fs`, skips symlinks, and implements the
+  oracle's score/tie rules. `crates/dsh-web/src/file_references.rs` owns the
+  namespace and argument decoding.
+- **Deviation.** No cross-query index cache/invalidation; each bare query
+  walks up to the entry cap. An unknown Agent answers
+  `gateway/lookup-not-found` with `{field:"agentId"}` (the oracle's lookup
+  error shape).
+- **Evidence.** 6 host tests (name/path ranking, empty root order, directory
+  queries, hidden rules, subsequence, caps/unknown agent), 3 namespace tests,
+  and `fileReferences/list` assertions in `tests/e2e/workspace.spec.ts`.
+
+## D-114 - Bootstrap repair CLI and the product recovery document
+
+- **Plan Phase 1.** A missing or broken web profile must not leave a silent
+  half-working shell. The desktop needs a first-launch install path and a
+  product-level recovery surface instead of the client UI.
+- **Repair CLI.** `dsh-status --ensure-web-profile [--install] [--version <v>]`
+  writes/upgrades `$DSH_HOME/profiles/web` and, with `--install`, runs
+  `bootstrap_web_profile` through pnpm (`DSH_PNPM`/`DSH_SIDECAR_NODE`
+  overridable). It prints `{ok, profile, installed}` on success and
+  `{ok:false, error}` with the exact `pnpm add` command on failure, exiting 1.
+  `dsh_host::profile::PRODUCT_VERSION` is now the single version source.
+- **Recovery surface.** `WebServerConfig::with_recovery(RecoveryPage)` serves a
+  minimal escaped HTML document at the document route with HTTP 503 instead of
+  the shell. The desktop supervisor sets it when bridge startup fails for any
+  reason other than missing packages; a missing package (install disabled) is a
+  documented degraded static shell, so the DP0.3 smoke and a first launch
+  without network still render.
+- **Evidence.** `dsh-status` arg test, supervisor fatal/degraded classifier
+  test, recovery-page escaping test, and a real-server test asserting `/`
+  answers 503 with the repair command and not the shell. The CLI was run against
+  the prepared `/tmp/dshweb2home` (`ok:true`) and an empty home (`ok:false`
+  with the exact pnpm command).
+
+## D-115 - Plugin-manager version exemptions
+
+- **Oracle.** `pluginManager/listVersionExemptions()` returns
+  `{exemptions, warnings}` from the profile compatibility file;
+  `setVersionExemption(packageVersion, runtimeVersion, enabled, acceptRisk?)`
+  validates the exact identity, requires `acceptRisk` for grants, rejects a
+  grant for a runtime other than the running one, rewrites
+  `compatibility.json`, and returns a `ChangeResult`.
+- **Port.** The bridge already had `read_profile_compatibility` and
+  `set_version_exemption`; this round exposed them:
+  `PluginBridge::compatibility()` and
+  `PluginBridge::set_version_exemption_for(package_version, runtime_version,
+  enabled, accept_risk)` (the existing method still grants for the harness
+  version). `BundleSource` gained `version_exemptions`/
+  `set_version_exemption`; `PluginManagerApi` serves the two endpoints with the
+  oracle's argument names, and `BridgeBundleSource` returns
+  `{exemptions, warnings}` and a successful `ChangeResult`.
+- **Deviation.** The returned `ChangeResult` reports `application: "applied"`;
+  the oracle's change pipeline may report `restart-required` for startup-only
+  profiles and re-evaluate live plugins. Our host writes the file and the next
+  bridge start applies it.
+- **Evidence.** A namespace test covering list, set, and missing-argument
+  refusal; the bridge's existing preflight tests cover validation, risk
+  acknowledgement, runtime mismatch, and rewritability. `pluginManager` now has
+  no missing client endpoints.
+
+## D-116 - pluginInventory/list projected from the sidecar loader
+
+- **Oracle.** `pluginInventory/list()` returns
+  `{entries: [{entryId, moduleName, enabled, fiberPhase, diagnostic?, meta?}],
+  managementAvailable, agentPresets?}` read directly from the Cordis loader.
+- **Port.** `crates/dsh-host/src/plugin_inventory.rs` maps the bridge's
+  `PluginRow`s (`id`, `name`, `state`) to `entryId`, `moduleName`, `enabled`,
+  and `fiberPhase`. `disabled` rows are `enabled:false` with a null phase;
+  `pending`/`loading`/`active`/`failed`/`unloading` map directly. With no
+  bridge the projection is `{entries: [], managementAvailable: false}` so the
+  namespace is always exported. `crates/dsh-web/src/plugin_inventory.rs` owns
+  the method spec and dispatch.
+- **Deviation.** Bundle `meta`, the failed-row `diagnostic`, and
+  `agentPresets` are not projected yet: the sidecar rows do not carry them.
+  `managementAvailable` is true exactly when a bridge/plugin manager is
+  mounted.
+- **Evidence.** 2 mapping tests (phases/disabled, empty unmanaged), 2 namespace
+  tests, and `tests/e2e/plugin-inventory.spec.ts` asserting the empty snapshot
+  on the real host.
+
+## D-117 - workspace/initializeDefault
+
+- **Oracle.** `workspace/initializeDefault()` asks the registry to register the
+  account's Documents directory when it exists and returns `{workspace}` or
+  `undefined`; repeat calls return the same registration.
+- **Port.** `WorkspaceStore` owns a `documents` path (default
+  `$HOME/Documents`, overridable with `with_documents`). The source's
+  `initialize_default` returns `None` when the directory is absent or not a
+  directory, otherwise registers it through the same canonical
+  `create` path. `WorkspaceApi` serves `workspace/initializeDefault` with no
+  arguments and returns `{"workspace": …}` or JSON `null`.
+- **Deployment.** The desktop uses `$HOME/Documents`; the e2e host uses
+  `<harness home>/Documents` so the fixture controls the default directory.
+- **Evidence.** 2 host tests (existing directory is registered idempotently;
+  missing directory yields none), a namespace null test, and
+  `tests/e2e/workspace.spec.ts` asserting real registration and idempotence.
+
+## D-118 - pluginRegistryProbe/fastest
+
+- **Oracle.** `pluginRegistryProbe/fastest()` races
+  `https://registry.npmjs.org/-/ping` and
+  `https://registry.npmmirror.com/-/ping`, returns the first successful
+  registry root (`new URL('/', endpoint).href`), returns `null` when disabled
+  or every registry fails, and caches the winner/unavailable answer for five
+  minutes.
+- **Port.** `crates/dsh-web/src/plugin_registry_probe.rs` races the endpoints
+  with `FuturesUnordered` (dropping the losers cancels the requests), exposes
+  `LiveRegistryProbe` with a configurable endpoint list/timeout for tests, and
+  caches with an `Arc<Mutex<Option<(Option<String>, Instant)>>>`. The
+  namespace answers `null` when disabled or when the probe errors.
+- **Deployment.** The desktop mounts the live probe; the e2e host mounts it
+  disabled unless `DSH_REGISTRY_PROBE=1`, so CI never depends on the public
+  network.
+- **Evidence.** 3 namespace tests (winner + cache single call, disabled/error →
+  null, unknown endpoint) and registry-root extraction; the e2e spec asserts
+  `null` on the disabled host.
+
+## D-119 - Verbatim file attachments and prompt receipt admission
+
+- **Oracle.** `fileUploads/upload(agent, {data, name?})` decodes canonical
+  base64, stores the bytes content-addressed (sha256), returns
+  `{receiptId, file:{attachmentId,name,bytes}}`, and stages the receipt under
+  the receiving Agent. `session/prompt` content may carry
+  `{type:'file', receiptId}`; the host resolves receipts to the durable
+  `FileAttachmentRef` before appending the user message, and an unknown/foreign
+  receipt is `session/attachment-invalid`.
+- **Port.** `crates/dsh-host/src/attachments.rs` stores objects under
+  `$DSH_HOME/attachments/objects/<sha256>`, sanitizes the leaf name, mints
+  UUID receipts scoped to the Agent (Session id), and exposes
+  `LiveFileUploads`. `crates/dsh-web/src/file_uploads.rs` owns the method spec
+  and dispatch; the dispatcher's `session/prompt` arm resolves file receipts
+  via `resolve_prompt_content` and both `append_prompt` and the host
+  `content_blocks` accept the resolved `file` block.
+- **Deviation.** Image uploads and `session/attachment` (image reads with
+  normalization) are not implemented; the composer's file attach works,
+  images keep the web fallback. Receipts are process-local (the oracle's are
+  Session-staged too) and objects are never garbage-collected yet.
+- **Evidence.** 3 store tests (content addressing/idempotent objects, name
+  sanitization, bad base64), 2 namespace tests, prompt-resolution and
+  append-file tests, and `tests/e2e/workspace.spec.ts` uploading base64,
+  resolving a receipt in `session/prompt`, checking the stored object bytes,
+  and rejecting an unknown receipt (6/6 in the file).
+
+## D-120 - session/search over the durable Session index
+
+- **Oracle.** `session/search({query})` trims the query, rejects empty, >500
+  UTF-16 units, or NUL with `gateway/bad-request`, then returns up to 20
+  `{sessionId, snippet}` hits with `hasMore` from user/assistant messages,
+  best first, without resuming an Agent.
+- **Port.** `SessionSource::search` is implemented by `MemorySessions` (message
+  bodies), `SessionDirectory` (the FTS5 `SessionIndex`), and `LiveSessions`
+  (in-memory snapshots). The dispatcher normalizes the query and serves
+  `session/search`; `SessionDirectory` filters current-surface user/assistant
+  rows and asks for a small over-fetch so filtering does not under-fill.
+- **Bug fixed.** Locally appended `user/message` events lacked `"role":"user"`,
+  so `derive_surface_messages` rejected them and the FTS index never saw the
+  text. `append_prompt` now writes the role, which also fixes message
+  projection for the index and any role-tagged consumer.
+- **Deviation.** `LiveSessions`/`MemorySessions` use a case-insensitive
+  substring rather than FTS ranking; `SessionDirectory` uses the real FTS
+  index. Raw FTS syntax in a query is accepted and an invalid expression is
+  reported as `gateway/bad-request`.
+- **Evidence.** 2 in-memory/FTS tests, a dispatcher test (hit + blank refusal),
+  and `tests/e2e/workspace.spec.ts` searching a real prompted message (7/7 in
+  the file).
+
+## D-121 - Host path opening for Session workspace actions
+
+- **Oracle.** `session/canOpenWorkspacePath()` reports whether the deployment
+  can hand a Session workspace path to a native desktop.
+  `session/openWorkspacePath({path, action?, application?})` verifies the Host
+  path, then opens or reveals it with the native file manager;
+  `session/workspacePathApplications({path})` lists file handlers and answers
+  empty when desktop opening is unavailable.
+- **Port.** `crates/dsh-web/src/path_actions.rs` plans `xdg-open` (Linux),
+  `open`/`open -R` (macOS), and `explorer /select,` / `cmd /C start` (Windows),
+  verifies a non-empty absolute existing path (`gateway/bad-request`), spawns
+  the opener without waiting, and returns `{opened:true}`. Application
+  discovery is not composed yet, so the application list is `[]` and opening
+  with an explicit application answers `gateway/bad-request`.
+- **Deviation.** Revealing a file opens its parent directory on Linux (no
+  file-manager-specific selection API); the oracle may select the item.
+- **Evidence.** 4 planner/validation tests and the e2e assertions for
+  `canOpenWorkspacePath`, the empty application list, and a missing-path
+  refusal (workspace spec 8/8).
+
+## D-122 - Desktop native IPC for the loopback document
+
+- **Oracle.** The Electron preload exposes `dshDesktop` only to the trusted
+  application frame: window/keyboard capabilities, the directory picker, file
+  actions, and related native bridges.
+- **Tauri v2 model.** The webview loads `http://127.0.0.1:<port>`, which is a
+  remote origin for Tauri; without a capability the ACL refuses app commands
+  (`directory_pick not allowed`). Two pieces were missing: `app.withGlobalTauri`
+  (so `window.__TAURI__` exists) and an app-command ACL.
+- **Port.** `tauri.conf.json` enables `withGlobalTauri`; `build.rs` declares the
+  app commands through `AppManifest::commands`, generating `allow-*`
+  permissions; `capabilities/loopback.json` grants `core:default` plus those
+  permissions to `http://127.0.0.1:*`/`http://localhost:*` on window `main`.
+  The shell injects the directory-picker script (it was previously built but
+  never injected) and `desktop_api_script` now exposes `openExternal`,
+  `deviceInfo`, `clipboard{read,write}`, and `window{state,quit}` over the
+  verified IPC.
+- **Native additions.** A `device_info` command returns
+  `host · platform arch`.
+- **Evidence.** The desktop smoke asserts `__TAURI__`, the picker global, and a
+  real awaited `deviceInfo()` (`localhost · linux x86_64`); a direct debug run
+  returned the fake-zenity workspace path through `__DSH_DIRECTORY_PICKER__.pick()`.
+  The boot-script test asserts the exposed command names.
+- **Remaining DP5.** `fileActions` (save/saveAs + clipboard image),
+  `fileDrag`, `browser`, `updates`, `textures`, context menus, and window
+  controls beyond the current command set.
+
+## D-123 - Desktop fileActions save and clipboard-image reads
+
+- **Oracle.** `dshDesktop.fileActions.save({url,name?,mediaType?,mode})`
+  returns `{status:'cancelled'}`, `{status:'requested'}`, or
+  `{status:'saved', path}`; `readClipboardImage(url)` returns original bytes
+  and MIME. `mode:'download'` writes without a picker; `saveAs` shows one.
+- **Port.** Tauri commands `file_save` and `read_url_bytes` fetch the source
+  host-side (`http(s)` and base64 `data:` URLs; blob URLs are not readable by
+  the host and answer an error), sanitize the leaf name, write to
+  `$DSH_DOWNLOAD_DIR`/`$HOME/Downloads` with collision suffixes for `download`,
+  or use a Zenity/KDialog save dialog for `saveAs`. The preload exposes them as
+  `dshDesktop.fileActions.save` / `.readClipboardImage` (bytes converted to a
+  `Uint8Array`), and the app-command ACL grants `allow-file-save` /
+  `allow-read-url-bytes`.
+- **Deviation.** `saveAs` uses Zenity/KDialog on Linux; macOS/Windows return
+  `cancelled` until their native save panels are ported. `requested` (a
+  download handoff that does not save immediately) is not produced.
+- **Evidence.** 2 command tests (data-URL decoding; name sanitization and
+  collision suffixes) and the desktop smoke calling
+  `fileActions.save({url:'data:text/plain;base64,aGk=',name:'smoke.txt'})`,
+  asserting `{status:'saved'}` and the saved bytes `hi`.
+
+## D-124 - commands/list and commands/execute over the sidecar
+
+- **Oracle.** `commands/list(agentId)` returns name-sorted immutable
+  descriptors; `commands/execute(agentId, line, submittedAttachments)` parses a
+  slash line, dispatches the handler, logs `command/run`/`command/done`, and
+  returns `{commandId, result}` or `undefined` for syntax/unknown names.
+- **Port.** `crates/dsh-web/src/commands.rs` owns the namespace and line
+  parsing; `crates/dsh-host/src/commands.rs` (`BridgeCommands`) projects the
+  bridge's `commands()` descriptors and dispatches through
+  `PluginBridge::execute_command`. The dispatcher validates the agent through
+  `SessionSource::artifact` and answers `session/not-found` for an unknown id,
+  mints a `commandId`, and normalizes a bare result to
+  `{kind:'success', text}`.
+- **Deviations.** Command attachments are rejected
+  (`gateway/bad-request`) because the sidecar command call does not carry the
+  host's staged receipts yet. The sidecar's bridge failure is mapped to
+  `commands/not-found` only when its message says not found/unknown; other
+  failures are `gateway/internal`. Descriptors omit the oracle's
+  `definitionId` (the bridge does not expose it).
+- **Evidence.** 4 namespace tests (list/execute, non-slash no-op, failure
+  mapping, parser), 1 host no-bridge test, the registration test, and
+  `tests/e2e/workspace.spec.ts` listing an empty registry, no-op dispatch, the
+  unavailable slash command, and an unknown agent (9/9 in the file).
+
+## D-125 - session/projections and session/wait
+
+- **Oracle.** `session/projections({sessionId})` returns a `sequenced` block
+  (`asOfSeq` + projection values) for an attached Session, cached hints during
+  migration, or null when absent. `session/wait({sessionId,…})` returns
+  `{reason:'idle'|'input-required'|'timeout', state, output}`.
+- **Port.** `session/projections` returns
+  `{kind:'sequenced', asOfSeq: cursor, values}` with the header
+  `workingDirectory`/`agentPreset` and the latest `session/title` title; an
+  unknown Session answers null. `session/wait` answers `idle` with the current
+  `session/state` and an empty bounded output, because the Rust host has no
+  in-flight turn state yet.
+- **Deviation.** Projection coverage is the three keys above; the oracle's
+  model/goal/image-limit projections and migration hints are not computed.
+  `wait` never blocks: it is a passive snapshot until the agent runner exposes
+  running state.
+- **Evidence.** A dispatcher test (sequenced title/cwd + idle wait) and the
+  e2e assertions after `session/rename` (workspace spec 9/9).
+
+## D-126 - llm provider directory
+
+- **Oracle.** `llm/listProviders()` returns registered `{id,name}` routes;
+  `listConfigurableProviders()` returns the dormant directory
+  (`{provider,displayName,settingsNs,settingsPath,…}`); `discoverModels`
+  interrogates an adapter-registered discovery or throws
+  `llm/model-discovery-rejected` with `{settingsNs, baseURL?}`.
+- **Port.** `crates/dsh-web/src/llm.rs` projects `listProviders` from
+  `dsh-model-catalog` (`ProviderInfo {id,name}`), answers an empty configurable
+  directory (the shipped catalog declares no dormant routes), and refuses
+  discovery with the oracle's code/message/details. The dispatcher mounts the
+  three endpoints directly (no host state).
+- **Deviation.** No adapter I/O: `discoverModels` never succeeds, and the
+  configurable directory stays empty until the catalog carries settings
+  namespaces.
+- **Evidence.** 2 namespace tests and the e2e provider/discovery assertions
+  (workspace 10/10).
+
+## D-127 - web/listProviders
+
+- **Oracle.** `web/listProviders()` returns `{search, fetch}` arrays of
+  registered `{id, title?, description?}` providers; availability does not
+  filter the lists.
+- **Port.** `crates/dsh-web/src/web_providers.rs` answers
+  `{search: [], fetch: [{id:"http", description:{en,zh}}]}`: the host composes
+  the anonymous HTTP(S) fetch provider and no search provider. The existing
+  `crates/dsh-web/src/web.rs` tool runtime is untouched (a first edit
+  accidentally overwrote it; it was restored byte-for-byte from `HEAD`).
+- **Deviation.** Search providers are empty; a deployment that mounts a search
+  provider must extend this projection.
+- **Evidence.** 2 namespace tests and the e2e assertion (workspace 10/10).
+
+## D-128 - skills/list over the local filesystem provider
+
+- **Oracle.** `skills/list({sessionId})` inspects the Session cwd, scans the
+  project/user/bundled skill roots, parses `SKILL.md` front matter, and returns
+  user-invocable `{name, path?, description, whenToUse?, modelInvocable}`
+  entries; an unknown Session is `session/not-found` and an absent registry is
+  `gateway/internal`.
+- **Port.** `crates/dsh-host/src/skills.rs` scans, in priority order, the
+  bundled root (`$DSH_BUNDLED_SKILL_DIR`), `<cwd>/.dsh/skills`,
+  `<cwd>/.agents/skills`, `$DSH_HOME/skills`, and `~/.agents/skills` up to four
+  levels deep, skips symlinks/hidden dirs, parses the top-level front matter
+  keys plus the nested `invocation.{modelInvocable,userInvocable}`, filters
+  `userInvocable: false`, and lets the first root to name a skill shadow later
+  ones. `crates/dsh-web/src/skills.rs` owns the method and `{skills}` wrapper.
+- **Deviation.** The parser handles inline YAML scalars (quoted or plain) and
+  the `invocation` block; block scalars, anchors, and provider-specific
+  metadata are not parsed. A skill whose directory lacks `SKILL.md` is ignored.
+- **Evidence.** 3 host tests (root priority/shadowing/filtering, unknown
+  Session, front-matter parsing), 2 namespace tests, and the e2e demo skill
+  (workspace 11/11).
+
+## D-129 - session/selectModel and initializeDefaultModel
+
+- **Oracle.** `selectModel({sessionId, provider, model, reasoningEffort?})`
+  resolves the selection and returns `{selected}`; `initializeDefaultModel()`
+  saves the first account model when no provider API key exists and returns
+  void.
+- **Port.** `selectModel` verifies the Session exists, resolves the exact route
+  through `dsh-model-catalog`, validates a supplied reasoning effort against the
+  route's efforts, and returns `{selected:{provider,model,reasoningEffort?}}`.
+  An unknown route/model is `session/provider-models-unavailable` with
+  `{provider}`; an unknown effort is `gateway/bad-request`.
+  `initializeDefaultModel` is a no-op returning `null`.
+- **Deviation.** The selection is not durably persisted on the Session or the
+  account default yet; the client shows the accepted selection for the open
+  view only. The account-provider default flow awaits the account namespace.
+- **Evidence.** A dispatcher test (catalog selection, unknown route,
+  initialize) and the e2e model-catalog selection (workspace 12/12).
+
+## D-130 - session/events history page
+
+- **Oracle.** `session/events({address:{kind:'session',sessionId},…})` is the
+  event-page alias of `session/page`: a `SessionEventsPage`
+  (`records`, `hasMore`, `cursor`) over a durable Session address.
+- **Port.** The dispatcher serves `session/events` through the existing
+  `session/page` handler and spec shape (`request` with `address`); the host's
+  existing `{records, hasMore, cursor}` response is already the events page.
+- **Deviation.** `subagent` addresses are refused by `address_session_id`
+  (no subagent catalog); `turnWindow` is ignored by the page handler.
+- **Evidence.** A dispatcher test (prompt → one record, cursor 1) and the e2e
+  history-page assertion after a prompt (workspace 12/12).
+
+## D-131 - session/fork
+
+- **Oracle.** `fork({sessionId, atSeq?, allowMigration?, origin?})` creates a
+  child Session from an inclusive source prefix (default: the log end),
+  returns `{sessionId}`, and marks the child seeded with its parent.
+- **Port.** `SessionSource::fork` is implemented by `MemorySessions`,
+  `SessionDirectory`, and `LiveSessions` through a shared `fork_artifact`:
+  copy the header (new UUID id, fresh createdAt, `parentSession` = source,
+  `isSeeded: true`, `seedLength`, optional `origin`), copy events `0..=atSeq`
+  (default the full log), and set `inheritedEventCount`. A cut beyond the log
+  answers `gateway/bad-request`.
+- **Deviation.** `allowMigration` is ignored (no migration state);
+  `atSeq` defaults to the full log rather than the latest completed turn.
+- **Evidence.** A dispatcher test (full fork cursor 2 with the copied title,
+  `atSeq:0` child cursor 1, beyond-log refusal) and the e2e fork after rename
+  (workspace 12/12).
+
+## D-132 - session/observeProjections stream
+
+- **Oracle.** `session/observeProjections({sessionId})` emits `{type:'ready'}`
+  then `{type:'projection', seq, changes:[{key,val}]}` for each committed event
+  that changes a client-visible projection.
+- **Port.** `Dispatcher::open_projections` sends `ready`, polls the Session
+  artifact every 500 ms, and on a cursor advance diffs the projection values
+  (cwd/agentPreset/title) against the previous set, emitting only changed keys
+  as a `projection` frame. The server cancels the task on end/cancel/socket
+  close; unknown Sessions answer `session/not-found`.
+- **Deviation.** Polling replaces the index's change feed, so latency is up to
+  500 ms; the projection key set remains the three keys from D-125.
+- **Evidence.** The e2e opens the real mux stream, renames the Session, and
+  observes `{seq:1, changes:[title]}`, then cancels (workspace 13/13).
+
+## D-133 - session/updateQueue
+
+- **Oracle.** `updateQueue({sessionId, itemId, action:{kind:'edit'|'remove'|'steer',
+  content?}})` mutates one pending live-Agent inbox item and returns
+  `{accepted:true}`.
+- **Port.** The endpoint validates the Session, `itemId`, and the action kind,
+  then answers `gateway/bad-request` with
+  `{sessionId,itemId,kind}` because this host has no pending inbox: prompts
+  append to the log immediately and no turn queue exists yet.
+- **Deviation.** Once the agent runner exposes running turns and a queue, this
+  endpoint should apply the edit/remove/steer to that queue instead of
+  refusing.
+- **Evidence.** A dispatcher test (no-pending refusal, unknown Session
+  conflict, invalid kind) and the e2e refusal assertion (workspace 13/13).
+
+## D-134 - session/attachment reads stored objects
+
+- **Oracle.** `attachment({sessionId, attachment:ImageAttachmentRef})` reads one
+  durable image blob, verifies id/format/bytes/dimensions, and returns the
+  supplied reference plus base64 `data`.
+- **Port.** `FileUploadsSource::read` (and `AttachmentStore::read_object`)
+  reads a stored object only for a 64-hex-char id (no traversal); the
+  dispatcher returns `{attachment, data}` with canonical base64 and answers
+  `session/attachment-invalid` for an unstored id.
+- **Deviation.** Image normalization/dimension verification and the image
+  upload route are not implemented; the endpoint serves any object stored by
+  `fileUploads/upload` and preserves the caller's reference fields, so images
+  work once their upload path lands.
+- **Evidence.** A host read-object test (safe ids + traversal rejection), a
+  dispatcher test (base64 + invalid id), and the e2e attachment read after a
+  real upload (workspace 13/13).
+
+## D-135 - productAnalytics is off
+
+- **Oracle.** The Desktop app may mount `productAnalytics` with a telemetry
+  sink: `enabled()`, `report(event)` (no-op when disabled), and a
+  `watchPolicy` stream of the current boolean policy.
+- **Port.** The Rust host has no telemetry destination, so the namespace is
+  mounted disabled: `enabled` returns false, `report` accepts and drops the
+  event (returns null), and `watchPolicy` streams a constant false then waits
+  for cancellation. This avoids sending unsolicited analytics.
+- **Deployment.** Enabling analytics requires a sink and a product decision;
+  the namespace shape is ready for that.
+- **Evidence.** A namespace test and the e2e unary + mux-stream assertions
+  (workspace 14/14).
+
+## D-136 - sessionStatus read records
+
+- **Oracle.** `sessionStatus/mark(sessionId, action)` advances the acknowledged
+  read turn (`acknowledge`) or raises/keeps a manual-unread reminder, and
+  `sessionStatus/follow` streams a baseline of `{sessionId, completedTurn,
+  failed, readTurn, manualUnread}` plus whole-record changes.
+- **Port.** `crates/dsh-web/src/session_status.rs` keeps the records in memory
+  (shared `Arc<Mutex<BTreeMap>>`), validates the action, updates the read
+  turn/manual flag, broadcasts `changed`, and streams the baseline + changes
+  with a lagging reader receiving a fresh baseline. The dispatcher validates
+  the Session; the server cancels the follow task on end/cancel/close.
+- **Deviation.** Turn completion is not produced yet, so `completedTurn` and
+  `failed` stay at their initial values and `acknowledge` therefore cannot
+  advance `readTurn`; `unread` works immediately.
+- **Evidence.** 3 namespace tests (mark, validation, follow baseline/change/end)
+  and the e2e mark + mux-stream assertion (workspace 15/15).
+
+## D-137 - messageFeedback over Session log events
+
+- **Oracle.** `messageFeedback/put` validates the note (non-blank, ≤8192 UTF-8
+  bytes), requires an append-origin assistant message, checks `ifVersion`
+  against the current item, appends `feedback/message-put`, and returns
+  `{ok:true,value:item}` or `{ok:false,error:{code,…}}`; `delete` version-checks
+  then appends `feedback/message-delete`; `list` derives current items.
+- **Port.** `crates/dsh-web/src/message_feedback.rs` derives items from the
+  Session artifact, validates the note/rating/target/version, and writes the
+  same events through the new `SessionSource::append_event` (memory, directory,
+  live). Business failures are result values, not RPC failures.
+- **Deviation.** The assistant-target check accepts an `assistant/message` whose
+  `message.id` or `id` matches; feedback is not mirrored to a separate durable
+  cache, but it is durable in the log. Concurrent writers are serialized by the
+  store lock rather than the oracle's per-session operation tail.
+- **Evidence.** 2 namespace tests (put/list/delete + version conflict; note
+  blank/too-large, target and session misses) and the e2e list/target/session
+  assertions (workspace 16/16).
+
+## D-138 - permissionPresets catalog and switch
+
+- **Oracle.** `permissionPresets/catalog` returns the configured preset options
+  (`read-only`, `workspace-write`, `danger-full-access` in the base+web
+  bundles), the same list as default options, and the composition default;
+  `set({sessionId, preset})` refuses an unknown preset or non-live Session and
+  appends `permission/preset` plus the sandbox/approval knob events, returning
+  the current selection.
+- **Port.** `crates/dsh-web/src/permission_presets.rs` serves the catalog with
+  the three base presets (`defaultPreset: workspace-write`) and appends the
+  three events through `SessionSource::append_event`, returning
+  `{currentValue}`. Unknown names/sessions answer `gateway/bad-request`.
+- **Deviation.** The catalog is static (no live `auto` contribution or user
+  settings); persisted-only sessions are accepted because the host cannot
+  distinguish them from live ones, and the projection is not yet read back (the
+  returned value is the written preset).
+- **Evidence.** 3 namespace tests (catalog, event sequence/knobs,
+  unknown preset/session) and the e2e catalog + switch + refusal (workspace
+  17/17).
+
+## D-139 - agentPresets roster, document, and switch
+
+- **Oracle.** `agentPresets/list` returns the declared roster ordered by `order`
+  then id with `isDefault`; `read({agentPreset})` returns the child-plugin list
+  YAML (or `agent-preset/not-found` with the available ids); `select(agent,
+  agentPreset)` refuses after the conversation has started
+  (`agent-preset/locked`) and recomposes the Agent's plugin tree.
+- **Port.** `crates/dsh-web/src/agent_presets.rs` serves the four web-bundle
+  presets (`standard` default, `ptc`, `minimal`, `cordis`), extracts the
+  `plugins:` block from the profile's shipped `presets/<id>.patch.yml` for
+  `read`, and for `select` appends a `session/agent-preset` event when the log
+  has no `turn/end` (otherwise `agent-preset/locked`). Session creation now
+  records the requested preset on the header, and the projection reads the
+  latest selection event over the header value.
+- **Deviation.** The roster is static (no user-defined presets), `select` does
+  not recompose the sidecar plugin tree (only records the selection), and the
+  read content is empty when the shipped patch directory is absent.
+- **Evidence.** 3 namespace tests (roster/read/not-found, select + lock,
+  `plugins:` extraction) and the e2e list/read/select/projection assertion
+  (workspace 18/18).
+
+## D-140 - settings/openSettingsDocument
+
+- **Oracle.** `openSettingsDocument()` awaits the provider's `prepareDocument`,
+  opens the resulting path in the Host text editor, and returns `{opened:true}`;
+  preparation/open failures are `gateway/internal`, cancellation
+  `gateway/cancelled`.
+- **Port.** `SettingsView::prepare_document` returns the composed store's
+  `settings.patch.json`, creating the directory and an empty `{}` document when
+  absent (or the absent-provider diagnostic). The dispatcher plans and spawns
+  the platform opener through `path_actions` and returns `{opened:true}`.
+- **Deviation.** No cancellation plumbing (synchronous call); the opener is the
+  OS default rather than a configurable text editor.
+- **Evidence.** 2 `SettingsView` tests (prepare creates the document; absent
+  provider refuses) and the e2e `opened:true` assertion (workspace 19/19).
+
+## D-141 - remoteAccess follow (owner baseline)
+
+- **Oracle.** `remoteAccess/follow` streams `{type:'baseline', owner:true}` for
+  the owner principal, or `{type:'baseline', owner:false, grants}` plus
+  upsert/remove frames for a non-owner.
+- **Port.** The launch-token client is the owner, so `crates/dsh-web/src/remote_access.rs`
+  emits `{type:'baseline', owner:true}` and waits for cancellation via the mux
+  stream. No per-resource grants exist to publish.
+- **Deviation.** No non-owner principals or grant/revoke publishing; a future
+  shared/remote principal needs the grants model.
+- **Evidence.** 2 namespace tests (unknown unary, owner baseline + end) and the
+  e2e mux baseline assertion (workspace 20/20).
+
+## D-142 - job namespace (no background jobs)
+
+- **Oracle.** `job/list` streams `{type:'rows', jobs}` for a Session's visible
+  background jobs, `job/follow` streams one job's output/settlement, and
+  `job/kill` admits a human cancellation or answers `job/not-found`.
+- **Port.** `crates/dsh-web/src/jobs.rs` streams one empty `rows` frame for
+  `job/list`, answers `job/not-found` with `{sessionId, jobId}` for
+  `job/kill`, and emits the same error frame for `job/follow`. The Rust host
+  runs no background shell jobs.
+- **Deviation.** Once the sidecar tool runtime owns jobs, these should proxy
+  the registry; until then a job can never exist.
+- **Evidence.** 2 namespace tests (kill miss, empty list stream) and the e2e
+  list/kill assertions (workspace 21/21).
+
+## D-143 - mcpManager without a manager
+
+- **Oracle.** `mcpManager/watch` streams the managed server views,
+  `restart(name)` remounts one configured/registered server (unknown throws),
+  and `probe(name)` connects/list/close and returns an `McpProbeResult`.
+- **Port.** The Rust host owns no MCP manager (the sidecar's MCP plugins do), so
+  `watch` streams an empty list and `probe`/`restart` answer
+  `gateway/bad-request` with `{name}` for an unknown server.
+- **Deviation.** No MCP servers can be configured or managed from this host
+  until the sidecar manager is proxied.
+- **Evidence.** 2 namespace tests (unknown probe/restart, empty watch) and the
+  e2e watch/probe assertions (workspace 22/22).
+
+## D-144 - sessionReferenceResolver candidates
+
+- **Oracle.** `candidates(agent, query)` lists other Sessions with
+  `{sessionId, label, displayTitle?, cwd?, sameWorkspace, createdAt, mention}`,
+  same-workspace first, text-ranked, and the canonical
+  `@[label](dsh-session:<base64url(JSON id)>)` mention.
+- **Port.** `crates/dsh-web/src/session_references.rs` lists the Session source,
+  excludes the requesting agent, derives the label from the latest
+  `session/title` (else the id), filters by a case-insensitive query over
+  label/id/cwd, sorts same-workspace then label/id, limits to 10, and encodes
+  the mention exactly (`URL_SAFE_NO_PAD` of `serde_json` id, label escaped).
+- **Deviation.** No projection-cache title lookup (reads each listed log), and
+  candidate ranking is same-workspace then label rather than the oracle's fuzzy
+  text-index order.
+- **Evidence.** 3 namespace tests (order/exclusion/mention, query filter,
+  unknown agent) and the e2e candidates/mention/filter (workspace 23/23).
+
+## D-145 - sessionFeedback, agentTeams, and toolResults
+
+- **Oracle.** `sessionFeedback/record` appends a `feedback/record` event and
+  returns `{ok:true,value:{recorded:true}}` (or a `session-not-found` result
+  union); `agentTeams/setEnabled` appends `team/mode` only on a change;
+  `toolResults/watch` streams `{available:false}` until a tool result is
+  indexed.
+- **Port.** `crates/dsh-web/src/misc_remotes.rs` appends the feedback event
+  (trimmed text, optional category), toggles `team/mode` for a live Session,
+  and streams a constant `{available:false}` for the tool-result watch. The
+  host never indexes tool results.
+- **Deviation.** Session feedback is text/category only (no anonymous user
+  id), Team mode has no root/subagent check, and tool results are never
+  available until an agent/tool index is composed.
+- **Evidence.** 3 namespace tests and the e2e record/toggle/watch assertions
+  (workspace 24/24).
+
+## D-146 - connectorAccounts and subagents without runtimes
+
+- **Oracle.** `connectorAccounts/watch` streams registered account operations,
+  `start`/`cancel` drive one account; `subagents/prompt`,
+  `interruptByUser`, and `selectModelByUser` control a local child Session.
+- **Port.** `crates/dsh-web/src/unavailable_remotes.rs` streams
+  `{accounts:[]}` for the connector watch, answers
+  `gateway/bad-request` (`{key}`) for unknown connector controls, and refuses
+  all three subagent controls with a "no subagent runtime" diagnostic.
+- **Deviation.** No connector accounts or subagent runtime exist until the
+  sidecar plugins are proxied; this is honest unavailability rather than a
+  silent no-op.
+- **Evidence.** 3 namespace tests and the e2e watch/start/prompt assertions
+  (workspace 25/25).
+
+## D-147 - officeKit, userQuestions, actionCards, pluginRecommendations
+
+- **Oracle.** `officeKit` renders Office documents and reports a generation;
+  `userQuestions/answer` replies to a live ask (`attachWait` streams the
+  remaining time); `actionCards/act` and `pluginRecommendations/describe`
+  resolve recommendation cards.
+- **Port.** `crates/dsh-web/src/unavailable_remotes.rs` answers
+  `gateway/bad-request` for the Office renderer and both card endpoints (the
+  card id is in details), `false` for `userQuestions/answer` (no pending
+  question), and ends the `attachWait` stream immediately.
+- **Deviation.** No document renderer, ask registry, or recommendation catalog
+  is composed; these answer honest unavailability rather than fabricate data.
+- **Evidence.** 1 namespace test (Office/cards/answer) plus the e2e
+  answer/Office/card assertions (workspace 25/25). A dispatcher-level test
+  caught the missing RPC dispatch arms for these four endpoints.
+
+## D-148 - goals lifecycle over Session events
+
+- **Oracle.** `goals/get` returns the current `GoalView` (snapshot + rounds,
+  timestamps, activation); `create` returns `{ref}`; `edit`/`pause`/`resume`/
+  `complete` are compare-and-set mutations returning the view; `clear` writes a
+  tombstone and returns the next `GoalRef`.
+- **Port.** `crates/dsh-web/src/goals.rs` folds `goal/change`/`goal/clear`
+  Session events, enforces the CAS revision per mutation, applies the phase
+  transitions (`active` → `paused`/`complete`, `paused`/`blocked` → `active`),
+  and derives `activation` from the durable phase (`armed` while active).
+  Errors: `goal/not-found`, `goal/stale-revision`, `goal/invalid-transition`,
+  `goal/already-current`, `gateway/bad-request`.
+- **Deviation.** `roundsStarted` stays zero because admitted goal-round user
+  messages are not folded yet; the `goal` session projection is not exposed
+  through `session/projections`.
+- **Evidence.** 2 namespace tests (full lifecycle, validation/stale ref) and
+  the e2e create/get/pause/resume/complete/clear (workspace 26/26).
+
+### D-148 follow-up - goals use the shared domain format
+
+The `goals` namespace now folds and writes through `dsh_goal`
+(`fold_goal`, `GoalSnapshotChange::to_value`, `GoalClearChange::to_value`), so
+its `goal/change` data is the same `{kind,version,operation,goal,roundsStarted,
+createdAt,updatedAt}` shape the goal tools and any projection consume. The wire
+view remains flat (`GoalSnapshot` fields + rounds/timestamps/activation).
+
+## D-149 - schedule namespace over dsh-schedule
+
+- **Oracle.** `schedule/create|list|catalog|view|edit|deleteInactive|
+  deliveryLimits` manage host-wide durable tasks (typed timing, targets,
+  optimistic `updatedAt`); `run` delivers one task now; `history` pages saved
+  deliveries.
+- **Port.** `crates/dsh-host/src/schedule.rs` opens
+  `$DSH_HOME/schedules.json` through `ScheduleService` and validates `session`
+  targets against `SessionSource` (creation advertised). `crates/dsh-web/src
+  /schedule_api.rs` maps the seven management endpoints, including
+  `ScheduleTiming::from_value`, the target union, the catalog projection, and
+  `schedule/input-invalid` mapping. `run`/`history` answer
+  `gateway/bad-request` (no delivery executor exists yet).
+- **Deviation.** No ticker/delivery loop, so tasks never fire and `run` is
+  unavailable; `session` targets validate existence but archive/delegation
+  checks are not composed.
+- **Evidence.** 2 namespace tests + 1 host test and the e2e
+  create/list/view/edit/delete/refusal (workspace 27/27).
+
+## D-150 - account is signed out
+
+- **Oracle.** `account/getState` reports `signed-out` or `credential-stored`
+  with an optional sign-in attempt and usage/top-up links; profile/balance/
+  notifications return null while signed out; `startSignIn` runs the OAuth
+  flow; `watch` streams the view and `watchExpiry` emits credential expiries.
+- **Port.** `crates/dsh-web/src/account_api.rs` answers the signed-out view
+  (`attempt:null`, empty link strings), null detail reads, `false` for
+  notification reports/running-task probes, the same view for cancel/sign-out,
+  and an explicit `gateway/bad-request` for `startSignIn` (no OAuth client).
+  `watch` emits one signed-out frame then idles; `watchExpiry` has no replay.
+- **Deviation.** No DeepSeek Platform client, links, or sign-in; the account
+  panel shows signed out and sign-in fails with a clear diagnostic.
+- **Evidence.** 2 namespace tests and the e2e state/profile/sign-in/watch
+  assertions (workspace 28/28).
+
+## D-151 - terminal roster and PTY allocation
+
+- **Oracle.** `terminal/environment|shells|list|create|rename|close|watch|
+  retain` manage Session-scoped PTYs (client-generated ids, dimensions,
+  titles, retention keep-alive); `attach` carries a bidirectional
+  frame/input RemoteStream.
+- **Port.** `crates/dsh-web/src/terminal_api.rs` registers
+  `dsh_terminal::PtyBackend::bash()`, resolves the cwd from the Session,
+  validates ids/dimensions, allocates through `TerminalService::spawn_session`,
+  tracks client-id metadata in memory, maps snapshots to `WebTerminalInfo`,
+  polls the roster for `watch`, and emits `{type:'retained'}` keep-alives.
+  Limits mirror the controller defaults (4096 input bytes, 2 MiB buffered,
+  500×200, 1000 scrollback). `attach` answers `gateway/invocation-unavailable`
+  because the mux has no client→server stream input frame (D-151).
+- **Deviation.** No interactive attach/render stream yet; titles/shell/control
+  metadata is process-local; retention quota and sandbox-mode fields are not
+  modelled.
+- **Evidence.** 2 namespace tests and the e2e environment/shells/create/rename/
+  list/attach-refusal/close (workspace 29/29).
+
+## D-152 - dynamicCordisRunner without a dynamic Cordis runtime
+
+- **Oracle.** `dynamicCordisRunner/*` runs process-local dynamic Cordis
+  plugins (host/client halves, approvals, invoke, inspect) over a registry.
+- **Port.** `crates/dsh-web/src/dynamic_runner.rs` answers the contract's
+  non-mutating shapes: `inventory` `[]`, `resolveRequestRun`/
+  `resolveInspectQuery` `{accepted:false}`, `syncInspectManifest`/failure
+  reports `null`, `runHostHalf` `{ok:false,message}`, `invoke`
+  `{ok:false,code:'plugin-not-running',…}`, settle/stop/undefine
+  `{ok:false,reason:'plugin-missing',…}`, and `getClientCode`
+  `gateway/bad-request`.
+- **Deviation (architectural).** The Rust host has no Cordis runtime, so no
+  dynamic plugin can be defined or run; this closes the client descriptor
+  matrix with honest unavailability rather than a silent no-op.
+- **Evidence.** A namespace test and the e2e inventory/resolve/invoke/stop/
+  sync/getClientCode assertions (workspace 30/30). **The parity audit now
+  reports 0 missing client endpoints.**
+
+## D-153 - Desktop activates the native directory-picker client surface
+
+- **Problem.** Serving `directoryPicker` on the host was not enough: the
+  web-app bundle lists no directory-picker client module, so
+  `ui-workspace`'s directory-flow slots stayed empty and the Choose Workspace
+  button did nothing (`flowAvailable` false).
+- **Port.** `crates/dsh-host/src/client_surfaces.rs` appends the installed
+  `@deepseek-ai/dsh-client-ui-directory-picker-native` row (bundle, version,
+  `dsh.client.inject`, locale assets) to the merged core+bridge roster when the
+  profile carries it. The desktop supervisor wraps the merged source with
+  `directory_picker_surface(modules, profile/node_modules)`. The native surface
+  uses `__DSH_DIRECTORY_PICKER__` when present, else the remote
+  `uiWorkspace.pickDirectory()`, and registers all three directory-flow slots.
+- **Evidence.** The bridge webview now serves 84 rows including the surface;
+  `tests/desktop/workspace.mjs` clicks the workspace affordance, the fake
+  Zenity chooser returns the temp workspace, and the workspace appears with a
+  new session (no plugin-failure panel). `bridge.mjs` remains the roster smoke.
+- **Recovery note.** A first edit accidentally overwrote the untracked
+  `crates/dsh-host/src/client_modules.rs`; it was restored byte-for-byte from
+  the session-diff snapshot, and the new surface lives in its own module.
+
+## D-154 - Window controls on `dshDesktop.window`
+
+- **Preload inventory.** `dshDesktop` now exposes `protocolVersion`,
+  `keyboard`, `openExternal`, `deviceInfo`, `clipboard{read,write}`,
+  `fileActions{save,readClipboardImage}`, and
+  `window{state,quit,minimize,toggleMaximize,setFullscreen,close}`.
+  `fileDrag`, `browser`, `updates`, and `textures` remain omitted: their client
+  modules fall back to web behavior and the Linux shell has no native
+  implementation for them yet.
+- **Port.** Tauri commands `window_minimize`, `window_toggle_maximize`,
+  `window_set_fullscreen`, and `window_close` are declared through
+  `AppManifest::commands`, granted in `capabilities/loopback.json`, and invoked
+  from the injected script (only when `__TAURI__` exists).
+- **Evidence.** The desktop smoke calls `toggleMaximize`, `setFullscreen(false)`,
+  and `state()` and asserts boolean/state results (`localhost · linux x86_64`,
+  window state 1280×820). Boot-script tests assert the command names.
+
+## D-155 - Plugin manager and Discover UI in the desktop product
+
+- **Problem.** The plugin-manager client UI was served by the bridge profile,
+  but the plugin-market client surface (`@deepseek-ai/dsh-client-ui-plugin-market`)
+  was not in the roster, so the Discover tab never mounted.
+- **Port.** `product_surfaces` appends both the native directory-picker and the
+  plugin-market client rows when the installed profile carries them (generic
+  `append_surface`). The plugin manager page is reachable from the sidebar
+  "插件" control and renders installed bundles plus the Discover tab.
+- **Evidence.** The bridge webview serves 85 rows including the market surface;
+  `tests/desktop/plugins.mjs` clicks the plugin affordance, asserts the
+  installed/Discover tabs, and opens Discover (user-configured index empty
+  state). No official index URL is invented; the immutable official bundle
+  catalog remains the built-in marketplace.
+
+## D-156 - Settings page click-through e2e
+
+- **Oracle.** The account menu carries a settings entry; the settings page
+  exposes general/appearance/models/plugins sections.
+- **Port.** `tests/desktop/settings.mjs` opens the account menu in the real
+  Tauri webview, clicks the localized settings item by role/text, and asserts
+  the settings page renders (general/appearance/models/plugins vocabulary).
+- **Evidence.** The run passes against the prepared web profile (``settings:
+  open``). Together with `workspace.mjs` and `plugins.mjs` this covers the three
+  primary user surfaces.
+
+## D-157 - Desktop e2e isolates per-run Harness state
+
+- **Problem.** The prepared `/tmp/dshweb2home` accumulated `workspaces.json`
+  across runs, so clicking Choose Workspace opened the workspace picker listing
+  stale workspaces instead of creating the deterministic new workspace.
+- **Port.** `startSession({ profileFrom })` creates a fresh temp `DSH_HOME` and
+  symlinks `profiles/web` to the prepared installed profile. The bridge, client
+  surfaces, and sidecar resolve through the symlink, while the workspace
+  registry, attachments, schedules, and settings remain per-run.
+- **Evidence.** `bridge.mjs`, `workspace.mjs`, `plugins.mjs`, and `settings.mjs`
+  all pass with no `DSH_HOME` override (85 rows; workspace/session; Discover;
+  settings).
+
+## D-158 - Deterministic plugin-market fixture
+
+- **Oracle/plan.** The market Discover flow is verified against a fixture index
+  (list/search/detail/versions) without inventing an official index URL.
+- **Port.** `dsh_host::market_fixture(settings)` mounts `PluginMarket` over a
+  static index body and a `StaticProfile`; `dsh-e2e-host --market-fixture` (and
+  `startHost({marketFixture:true})`) selects it. The fixture advertises two npm
+  plugins (`dsh-a@1.0.0`, `dsh-b@2.0.0`).
+- **Evidence.** `tests/e2e/market.spec.ts` lists the configured index, searches
+  the fixture (total 2, order, default version, `not-installed` status, null
+  `nextOffset`), and observes the fetched index title. The official catalog
+  remains the built-in marketplace; remote indexes are user-configured.
+
+## D-159 - Parity matrix artifact covers modules, surfaces, and preload
+
+- **Plan Phase 6.** The parity matrix must cover host endpoints, client
+  modules, desktop preload members, and product surfaces.
+- **Port.** `compat/parity/audit.mjs` now also extracts the vendored core
+  client-module roster (30 rows), the desktop `PRODUCT_SURFACES` (native
+  directory picker + plugin market), and the `dshDesktop` preload members from
+  the boot script, and writes them into `compat/parity/matrix.json`.
+- **Current snapshot.** 168 client endpoints vs 175 Rust endpoints (0 missing,
+  7 internal/readAloud extras), 30 core client modules, 2 desktop surfaces,
+  preload `{clipboard, deviceInfo, fileActions, keyboard, openExternal,
+  protocolVersion, window}`.
+
+## D-160 - Install lifecycle test against the real sidecar
+
+- `crates/dsh-plugin-bridge/tests/install_lifecycle.rs` copies the checked-in
+  fixture profile to a temp dir, boots the real sidecar, installs a local
+  `link:` package (`dsh-fixture-install@1.0.0`) through
+  `plugins/install`, asserts `InstallReport.package_name/version` and the
+  profile manifest dependency, then uninstalls through `plugins/uninstall` and
+  asserts the manifest is restored. The fixture is a plain mounting package, so
+  no registry, network, or native build is involved; the test skips when Node
+  24 or pnpm is absent.
+- The test runs in the normal `cargo test -p dsh-plugin-bridge` gate and passed
+  in 1.05 s.
+
+## D-161 - Bootstrap profile approves the native build scripts
+
+- The shipped `PROFILE_WORKSPACE_CONFIG` now carries:
+  `allowBuilds: {'@deepseek-ai/dsh-subprocess-local': true, koffi: true,
+  node-pty: true, protobufjs: true}`. Without it `pnpm add` exits 1 on
+  `ERR_PNPM_IGNORED_BUILDS` while installing `@deepseek-ai/dsh`, so
+  `dsh-status --ensure-web-profile --install` and the desktop bootstrap
+  install would fail after a long resolve.
+- `crates/dsh-host/src/profile.rs` tests assert the keys are present.
+- Remaining sidecar readiness gap (not a bootstrap failure): six include
+  plugins (`session-persistence-jsonl`, `storage-json`, `commands`, `tools`,
+  `tool-registry-native`, `office-kit`) report `phase:"load"` failures, so the
+  sidecar inventory shows 0 tools even though the native builds now exist.
+  Direct ESM import of each module succeeds; the failure is in their Cordis
+  apply/service context. The install/remove path is unaffected; follow-up.
+
+## D-162 - Sidecar path services are functions
+
+- `PluginHost.initialize` provided `dshHomePath` as the home **string**, but the
+  oracle's profile configs interpolate `!!js dshHomePath('sessions')` and
+  `!!js dshPath('cache', ...)`. The loader then threw
+  `TypeError: dshHomePath is not a function` for `storage-json`,
+  `session-persistence-jsonl`, `tool-registry-native`, and `office-kit`.
+- The sidecar now provides both helpers as functions: `dshHomePath(...segments)`
+  joins onto the requested home, and `dshPath(location, ...segments)` honors
+  `{category, dshHome}`. Verified against `/tmp/dshweb2-copy`: all four load.
+
+## D-163 - Bootstrap patch disables host-owned service rows
+
+- The shipped profile composition mounts `@deepseek-ai/dsh-tools` and
+  `@deepseek-ai/dsh-commands`, while the sidecar installs its own `tools` and
+  `commands` shims for the Rust host. Both register the service at the root and
+  the real plugins failed with `service "tools"/"commands" has been registered`.
+- `PROFILE_PATCH_CONFIG` now disables the `tools` and `commands` rows. Plugins
+  injecting either service still get the sidecar shim, so their registrations
+  reach the Rust host; the real providers (which contribute no `dsh.client`
+  surface) are not mounted. Existing profiles need the same patch added by hand
+  (the bootstrap writes the file only when absent).
+
+## D-164 - Tool shim adopts scoped registries
+
+- `@deepseek-ai/dsh-tool-registry-native` calls `ctx.tools.setRoot(new
+  NativeToolRegistry())` and `tool-agent-team` calls `ctx.tools.include(local)`.
+  The shim only had `register/list/call`, so both failed.
+- `ToolsService` now implements `setRoot(root)` and `include(registry)` by
+  adopting every definition the source's `getAll()` returns into its flat map
+  (ignoring duplicates and invalid candidates). The Rust host still executes
+  tools; the root is kept for descriptor inventory only.
+- Result on the prepared profile: failed plugins 6 → 0, tools 0 → 4,
+  client modules 78 → 80. Remaining pending rows are the web transport layer
+  (`web-startup`, `webserver`, `connection`, …), which the Rust host owns.
+
+## D-165 - Bundle install/enable/update/uninstall lifecycle test
+
+- `crates/dsh-plugin-bridge/tests/install_lifecycle.rs` now also installs a
+  fixture **bundle** (`dsh.bundle.patch` + `dsh.client` + `./client` export)
+  from a `link:` spec, asserts the bundle lands in `dsh.profile.bundles`, its
+  tool appears and answers through `tools/call`, and its client-module row is
+  in the inventory. It then disables and re-enables the layer (row/tool absent
+  and restored), and uninstalls it (manifest dependency and bundle selection
+  restored).
+- Update semantics: the sidecar documents that a changed entry point applies
+  after a **restart** (module hot replacement needs Node's internal ESM loader),
+  so the test updates to a v1.1.0 bundle and re-boots the bridge over the same
+  profile before asserting the new greeting. The loader reload itself still
+  toggles entries.
+
+## D-166 - Local fixture npm registry install and update
+
+- `crates/dsh-plugin-bridge/tests/registry_install.rs` starts a loopback axum
+  registry (packument plus sha512-verified tarballs built in memory) and drives
+  the real sidecar's pnpm path: install `dsh-fixture-bundle@1.0.0` from the
+  registry, call its tool, update to `1.1.0` through `plugins/update`, reboot
+  the sidecar, assert the new tool code and the client-module row, then
+  uninstall. No network, published package, or external registry is used.
+- This is the exact `{spec, registry}` shape the plugin market's Install button
+  sends, so the market's install target is exercised end to end at the bridge
+  layer. The remaining market gap is the UI click-through over this path.
+
+## D-167 - Market profile facts read the live bridge
+
+- `dsh_host::LiveBridgeProfile` implements `ProfileFacts` over
+  `Arc<PluginBridge>` and reads `profile_snapshot()` per query. The desktop
+  supervisor and the e2e host now mount it instead of a startup snapshot, so a
+  market install/update/remove changes `installation.status` and version facts
+  without restarting the host.
+- `PluginBridge::apply_snapshot` also writes a reload's `profile` payload into
+  the profile override, so `profile_snapshot()` reflects the bundle selection
+  immediately after an install.
+
+## D-168 - Fixture npm registry and market install/update e2e
+
+- `dsh-e2e-host --fixture-registry` serves `/fixture/index.json`, a packument,
+  and sha512-verified tarballs for `dsh-fixture-bundle` 1.0.0/1.1.0 on loopback,
+  and prints `marketIndex` in its startup JSON.
+- `tests/e2e/market-install.spec.ts` starts that host with a copied sidecar
+  fixture profile, sets the index, searches, installs 1.0.0 from the market
+  target, sees `update-available`, updates to 1.1.0 through
+  `pluginManager/updateBundle`, and sees `installed`, a selected bundle row,
+  and an active loader entry. This is the market contract through the real
+  sidecar and pnpm, with no network.
+
+## D-169 - updateBundle honors the target registry
+
+- `BridgeBundleSource::update` ignored the `registry` argument and called
+  `PluginBridge::update`, which always used pnpm's configured registry. It now
+  builds `UpdateParams` with the registry and calls `update_with`, so a market
+  entry whose source names a registry updates from that registry.
+
+## D-170 - Existing default profile patches gain the host-owned disables
+
+- `ensure_profile` upgraded only absent files, so a profile created before
+  D-163 kept `cordis.patch.yml: []` and the sidecar still failed on the real
+  tools/commands services. `upgrade_default_patch` now replaces a patch whose
+  only content is an empty array (comments and whitespace ignored) with the
+  shipped default; any patch carrying a user entry is left untouched.
+- Test: an empty patch gains `- id: tools`/`- id: commands`; a custom entry is
+  preserved across a second ensure.
+
+## D-171 - Device-local desktop shortcut storage on Linux
+
+- The client's shortcuts service requires `dshDesktop.shortcuts` on the desktop
+  runtime; the preload only defined `keyboard` (a no-op collector), so the
+  settings page reported the shortcut config as unreadable.
+- Added Tauri commands `shortcuts_read`/`shortcuts_write` over
+  `<app_config_dir>/keybindings.json` (validated JSON, atomic replace, 0600 on
+  Unix) and a preload adapter with `get/edit/recording/subscribe`. The adapter
+  stores the document with a revision and applies `set`/`reset`/`reset-all`
+  under `desktop:linux`; `subscribe` stays a no-op because Linux has no native
+  shortcut collector, matching the existing `keyboard` stub.
+- Deviation: save-time conflict/reserved-key validation is not ported; the
+  client registry still computes `issue`/`conflicts` from the saved document,
+  so a conflict is visible, but the adapter reports `saved`. Follow-up: port
+  `ShortcutPersistence.edit` validation to Rust or the preload.
+- Desktop smoke asserts `shortcuts.get([])` returns `ready` with a revision and
+  `reset-all` returns `saved`; the parity matrix now records `shortcuts`.
+
+## D-172 - Linux deb packaging and extracted-binary smoke
+
+- The `tauri` CLI is available through `pnpm dlx @tauri-apps/cli@2`
+  (2.13.0); it does not need a system install. `tauri build --debug
+  --bundles deb` and `tauri build --bundles deb` (release) both succeed.
+- Artifacts: debug and release debs (`126.79 MiB` / `12.78 MiB`), a release
+  AppImage (`93.36 MiB`), and a release rpm (`12.79 MiB`). The release deb
+  declares `libwebkit2gtk-4.1-0` and `libgtk-3-0`, ships
+  `usr/bin/deepseek-harness` and `usr/share/applications/DeepSeek Harness.desktop`.
+  AppImage and rpm use Tauri's bundled tooling; `rpmbuild` is not installed on
+  the host.
+- Extracted the release deb to `/tmp/dsh-deb-root` and ran the binary under
+  Xvfb with a scratch `DSH_HOME`: it started the desktop host and printed
+  `dsh desktop host: Ready` (killed after 12 s; the missing-profile diagnostic
+  is the expected bootstrap state). This is the packaging/clean-binary smoke;
+  a system-wide `dpkg -i` and a full machine image were not run.
+- All three Linux formats build without a system Tauri CLI. The deb and the
+  extracted AppImage both start the desktop host to `Ready` under Xvfb.
+
+## D-173 - Shortcut edits validate conflicts and reservations natively
+
+- Ported the client `ShortcutPersistence` edit path to
+  `dsh-desktop/src/native/shortcuts.rs`: physical-code normalization, schema
+  v1/v2 document validation, reserved/modifier checks for `desktop:linux`,
+  fixed-action reservations, overlap detection, `set`/`reset`/`reset-all`,
+  revision/sequence persistence, and the `conflict`/`stale`/`unreadable`/
+  `write-failed`/`not-ready` results.
+- The Tauri boundary now exposes `shortcuts_get(definitions)` and
+  `shortcuts_edit(definitions, edit, revision)`; the preload adapter caches the
+  catalog and forwards edits. The commands own `<app_config>/keybindings.json`.
+- Tests cover normalization, reserved/modifier issues, first-get persistence,
+  stale revisions, displacement conflicts, reset-all, and future documents.
+  The desktop smoke additionally checks a `page.save` → Ctrl+W edit returns
+  `conflict` with `page.close`, then `reset-all` saves.
+- D-171's validation deviation is closed.
+
+## D-174 - Market indexes survive restart; desktop Discover install dialog
+
+- `market_with_profile` constructed `MarketConfig::default()` and never read
+  the stored `plugin-market.indexes`, so a configured source disappeared on the
+  next launch even though `setIndexes` persisted it. `SettingsView::user_section`
+  now exposes the stored section and `market_with_profile` seeds the service
+  with those URLs. Test: `restores_configured_market_indexes_from_settings`.
+- `tests/desktop/market.mjs` starts the loopback fixture registry, copies the
+  prepared profile, writes the scoped index through the harness settings file,
+  opens Plugins → Discover, finds the fixture entry, confirms
+  `@dsh-fixture/bundle@1.1.0`, and waits for the scoped dependency in the
+  profile manifest.
+- The fixture registry also serves a **scoped** `@dsh-fixture/bundle` with a
+  scoped market index whose source has no `registry` field. A manual install in
+  a full prepared-profile copy with
+  `@dsh-fixture:registry=http://127.0.0.1:PORT/` in `.npmrc` succeeds
+  (`pnpm add @dsh-fixture/bundle@1.1.0 --save-exact`, exit 0), proving the
+  full-profile registry path works when the scope is configured and no global
+  `--registry` overrides it.
+- A full-profile install through `PluginBridge` with the scoped `.npmrc`
+  succeeds (`exit_code: Some(0)`, `bundle: Some("@dsh-fixture/bundle")`,
+  3.07 s), as does the same `pnpm add` from a shell. The host RPC
+  `pluginManager/installBundle` with `options:{}` over the same profile also
+  returns `application: "applied"`, `version: "1.1.0"`, and writes the
+  dependency, so the host/sidecar path is proven. The desktop UI run initially
+  failed with `ERR_PNPM_UNEXPECTED_STORE` because the desktop harness isolates
+  `XDG_DATA_HOME` while the prepared profile records `/tmp/.pnpm-store` in
+  `node_modules/.modules.yaml`. Overriding `XDG_DATA_HOME` to the real data
+  home for the install run makes the in-app UI install complete and write
+  `@dsh-fixture/bundle: 1.1.0` into the copied profile; the market test now
+  performs that install instead of cancelling.
+
+## D-175 - Official catalog rows hydrate an install target; official UI install
+
+- `pluginManager/listBundles` now attaches the oracle's registry
+  `installTarget` (`<name>@<runtime version>`) to official on-demand rows that
+  are not installed (`with_official_install_targets`); a listing test covers
+  the Claude Code row with `spec: "@deepseek-ai/dsh-subagent-claude-code@0.2.3-alpha.3"`.
+- Official installs can exceed the bridge's generic 30 s request timeout;
+  `plugins/install|uninstall|update|repair` now use a 600 s package-operation
+  timeout. Without it the official UI install failed with "the plugin host did
+  not answer plugins/install within 30000ms".
+- `tests/desktop/official.mjs` opens Plugins, expands the "More" catalog
+  (the page renders it lazily after the Add-plugin dialog/scroll), finds the
+  Claude Code subagent row, starts the install, and asserts
+  `@deepseek-ai/dsh-subagent-claude-code: 0.2.3-alpha.3` in the copied profile
+  manifest. It passes with the rebuilt app.
+- The official row's display metadata was already served (D-175 predecessor);
+  this unit makes the row installable and verifies the install.
+
+## D-176 - The live surface mounts without a startup credential
+
+- **Oracle behavior.** The web product creates Sessions, lists automation tasks,
+  and renders the live shell while signed out; a missing model key surfaces as
+  a request-time `MISSING_CREDENTIAL` failure when a turn runs.
+- **Port defect.** `dsh-desktop`'s `product_runner` returned `None` when no
+  credential was resolvable at launch, so `LiveSessions`, `with_sessions`, and
+  the `schedule` namespace were never mounted. The product then showed an empty
+  session list and the automation page's "无法加载任务" error until the process
+  was restarted with a key in the environment. A key stored from the Models
+  page after launch was ignored.
+- **Port fix.** `ProductTurnRunner` now stores the Harness home and credential
+  reference and resolves the key per turn (`runner_adapter`), so a key written
+  by the Models page works without a restart. `LiveSessions` is always mounted;
+  a turn without a key uses `MissingCredentialAdapter`, which returns the
+  oracle's `MISSING_CREDENTIAL` failure at request time.
+- **Evidence.** `supervisor::tests::a_missing_key_is_a_request_time_failure`
+  and `serves_sessions_and_schedule_before_a_key_is_stored` (schedule/list and
+  session/create succeed with no key); the rebuilt desktop app renders the
+  automation catalog instead of the retry error while signed out.
+
+## D-177 - Schedule delivery runtime and saved history
+
+- **Oracle surface.** `schedule/run` delivers a reminder now without consuming
+  the occurrence; due active tasks are delivered and advanced; `schedule/history`
+  pages saved receipts newest-first with a retention window and cap.
+- **Port.** `dsh-schedule::runtime::{ScheduleRuntime, ScheduleSink}` scans the
+  catalog for due active tasks, frames the reminder with
+  `render_reminder_framing`, delivers into the host Session source, records the
+  receipt (advancing timed tasks) or a manual receipt (keeping `scheduledAt`),
+  and pages saved history. `dsh-schedule::store` gained `DeliveryHistory` and
+  the oracle's append/prune rules (`DEFAULT_DELIVERY_HISTORY_DAYS` 30,
+  `DEFAULT_DELIVERY_HISTORY_RECORDS` 200). `dsh-host::LiveScheduleSink` appends
+  a `schedule` user message, wakes the runner from that message
+  (`TurnRunner::spawn_continuation` → `run_continuation`), and creates reserved
+  or fresh Sessions through the live Session source.
+- **Wiring.** The desktop mounts `ScheduleApi::with_runtime` and starts a loop
+  that scans every 15 s; `schedule/run` and `schedule/history` are served.
+- **Deviations.** The oracle arms an exact next-occurrence timer, batches due
+  recurring tasks that share a Session, enforces the delivery-floor intervals,
+  and stores the receipt's real message identity; this port polls every 15 s,
+  delivers each task separately, does not yet apply the floor, and returns the
+  persisted entry from the manual run. The Session source is in-memory, so only
+  live Sessions are valid delivery targets (the UI creates them in the same
+  host).
+
+## D-178 - DeepSeek account browser login and API-key onboarding
+
+- **Oracle behavior.** `account/startSignIn` creates a PKCE attempt and returns
+  `waiting-browser` with an authorization URL; the desktop main process opens
+  that URL with the system browser (`shell.openExternal`), the Platform redirects
+  to the loopback `/oauth/callback`, the account service exchanges the code once
+  and commits the grant, and `account/watch` emits a `credentials-changed`
+  `AccountUpdate`. A model request on the account route sends the grant as
+  `x-dsh-auth-token`. The desktop onboarding also exposes
+  `dshOnboarding.hasApiKey()` so an API-key login completes the introduction.
+- **Port defect.** `dsh-web`'s `account` namespace was a permanent signed-out
+  stub: `startSignIn` was refused, no callback route existed, and `watch` sent a
+  bare `AccountView` rather than the oracle's `{type,state}` update. The desktop
+  never injected `dshOnboarding`, so the API-key onboarding could not detect a
+  stored key.
+- **Port fix.** `dsh-web::AccountApi` now mounts `DeepSeekAccount`; it serves
+  `getState`, `startSignIn`, `cancelSignIn`, `signOut`, `hasRunningAccountTasks`,
+  the `watch`/`watchExpiry` updates, and the unauthenticated
+  `/oauth/callback` route (unauthenticated by design; the PKCE state is the guard). On `loginSource=desktop` it opens the authorization
+  URL once per attempt with `xdg-open`/`open`/`cmd /C start`. The desktop
+  composition mounts the service over `$DSH_HOME/.credentials.yaml`
+  (`dsh-host::compose_account`), and the turn runner resolves the stored grant
+  per turn (`x-dsh-auth-token`) so an account-only login works without a
+  restart. `dshOnboarding.hasApiKey` reads the native credential store (the
+  `onboarding_has_api_key` Tauri command, declared in `build.rs` and the
+  loopback capability), so a Models-page API key completes the desktop
+  introduction.
+- **Details.** `account/getProfile` and `account/getBalance` now read
+  `GET /auth-api/v0/users/current` and `/api/v0/users/get_user_summary` with the
+  stored token, projecting the oracle's `{status,value}` shapes
+  (`crates/dsh-account/src/details.rs`). A 401/40003 expires the grant and
+  returns null; a malformed payload becomes `{status:'failed'}`. Notification
+  reads remain null (a separate unit).
+- **Deviations.** `session/initializeDefaultModel` remains a no-op, so the
+  runner uses the account token when the route is `deepseek-account` or when no
+  API key exists (with both configured, the API key wins until route switching
+  is ported). Account sign-out revokes through the service's captured token. The
+  default Messages endpoint is corrected to the oracle's
+  `https://api.deepseek.com/anthropic` (previously the adapter default omitted
+  the `/anthropic` root), matching `messagesApiRoot` for both credential kinds.
+
+
+## D-179 - Model selection projection and the Session control stream
+
+- **Oracle behavior.** The model seat reads
+  `binding.session.projections.faceOf('modelSelection')`; while that projection
+  is `undefined` it renders "正在加载模型…". The Host computes the projection
+  from `model/selection` and `request/header` events, serves it in the
+  `session/control` baseline and live `projection` frames, and includes the
+  complete block in `session/follow` snapshots. `selectModel` appends a durable
+  `model/selection` event.
+- **Port defect.** `session_projection_values` omitted `modelSelection`,
+  `session/control` returned an empty baseline with no live frames, and
+  `session/follow` seeded the client projection store with an empty block (which
+  deletes rows at or below its cursor). `selectModel` validated and returned a
+  selection without appending anything. Result: after choosing a workspace the
+  model seat waited forever for a projection that never arrived.
+- **Port fix.** The projection folds `model/selection` and `request/header`
+  (including the adapter-defaulted effort rule) into `{lastUsed,next}` for
+  every Session and is included in `session/projections`, `session/follow`, and
+  the new `session/control` baseline. `open_control` streams baseline plus
+  live `projection` frames by diffing every Session's values at the committed
+  cursor. `SessionSource::select_model` appends `model/selection`
+  (MemorySessions and LiveSessions implementations). `ProductTurnRunner` reads
+  the latest `model/selection` and uses that provider/model for the turn.
+- **Evidence.** `projections_expose_the_model_selection_from_events` covers the
+  empty projection, the append, the follow snapshot block, and the control
+  baseline.
+
+## D-180 - Raw-byte upload route composed; header-read image dimensions
+
+- **Oracle behavior.** The browser's background uploader posts Blob bodies to
+  `POST /api/session/uploadFileBinary?sessionId=..[&name=..][&mediaType=..]`
+  with `content-type: application/octet-stream`; the route admits the content
+  type, the optional image media type, and the image byte bound, then stages the
+  bytes under the receiving Session. A file receipt is
+  `{receiptId,file:{attachmentId,name,bytes}}`; an image receipt adds
+  `mediaType`, intrinsic `width`/`height`, and the optional name. The
+  base64 `fileUploads/upload` Remote method is only the fallback for
+  `Uint8Array` bodies; a browser `File` always takes the raw route.
+- **Port defect.** `dsh-web::upload` implemented and tested the route, but no
+  production composition mounted it: neither the desktop supervisor nor the
+  e2e host called `WebServerConfig::with_uploads`, so the route answered
+  `404 not found`. The desktop composer showed `上传失败，点击重试` for every
+  file, and no attachment was staged.
+- **Port fix.** `dsh_host::LiveUploadRoute` implements `dsh_web::FileUploads`
+  over the same `AttachmentStore` as the Remote namespace, sharing object
+  storage and receipts. `AttachmentStore` gained decoded `store_file` /
+  `store_image` entry points; the file receipt omits `mediaType` as the oracle
+  does. `image_dimensions` reads intrinsic PNG/GIF/JPEG/WebP headers (including
+  VP8, VP8L, and VP8X). The desktop supervisor and the e2e host now build one
+  store and mount both `.with_file_uploads(..)` and `.with_uploads(..)`.
+- **Evidence.** 7 `dsh-host` attachment tests (content addressing, receipt
+  ownership, file/image route receipts, header dimensions for all four formats,
+  corrupt-image refusal). `tests/desktop/upload.mjs` drives the real Tauri
+  webview: the Worker posts a 17-byte text file and a 1×1 PNG, both answer 200,
+  the text card reaches `TXT 17B`, the image thumbnail renders, and both
+  SHA-256 objects exist under `$DSH_HOME/attachments/objects`.
+- **Deviations.** The oracle decodes the raster to validate it and obtain
+  dimensions; the port reads only the header and does not re-encode, so a
+  corrupt body with a valid header can stage. A body whose header cannot be
+  read is refused with `session/attachment-invalid` and
+  `details.reason = "INVALID_IMAGE"` (the oracle surfaces its native decoder's
+  failure). Image receipts always carry a sanitized `name` (`file` when none was
+  supplied); the oracle omits the name when absent.
+
+## D-181 - Recommendation cards report the oracle's unavailable refusal
+
+- **Oracle behavior.** `pluginRecommendations/describe(agent, cardId)` answers a
+  `RecommendationDetails` value. When the card is known but no install target
+  resolves, it answers `{"status":"refused","reason":"unavailable"}`; only an
+  unknown proposal answers `reason:"unknown"`. The client maps a value refusal
+  to the card's unavailable state while keeping the proposal's recorded text.
+- **Port defect.** The endpoint answered an RPC error
+  (`gateway/bad-request`), which the client treats as a lost reply (`undefined`),
+  so an absent recommendation service was indistinguishable from a transport
+  failure and the card could not show its refusal state.
+- **Port fix.** `pluginRecommendations/describe` now returns the value
+  `{"status":"refused","reason":"unavailable"}`. The recommendation catalog and
+  connector lookup service remain uncomposed, so every card is non-installable
+  and the Plugins page still owns installation.
+- **Evidence.** `dsh-web` unit test
+  `recommendation_describe_reports_the_unavailable_service`.
+
+## D-182 - Session journal cursors are inclusive last-event sequences
+
+- **Oracle behavior.** `SessionObservation.cursor` is the last event seq (or
+  `-1` for an empty log). `session/follow`'s opening `snapshot.cursor` and
+  `projections.asOfSeq` are that value; the Client journal asserts the opening
+  page's tail record seq equals it. `session/page`/`session/events` treat
+  `throughSeq` as an inclusive cut (`end = throughSeq + 1`) and `beforeSeq` as
+  an exclusive log offset; the message budget defaults to 50, counts only
+  append-surface `user/message`/`assistant/message` events, and a `turnWindow`
+  may cut at an earlier `turn/start`. `session/state` reports the same inclusive
+  cursor.
+- **Port defect.** The host used "one past the last event" as the cursor
+  everywhere (`artifact_cursor`) and treated `throughSeq` as an exclusive
+  offset, while its page budget cut raw events. A Client opening a Session after
+  sending a message therefore saw a page whose tail was one less than the
+  requested cursor and rendered
+  `历史加载失败：session event stream page did not end at its requested cursor`.
+- **Port fix.** Added `artifact_seq` (inclusive, `-1` empty) and rewrote
+  `session_window` to the oracle's `paginate`, including the 50-message default,
+  append-surface counting, `sourceEventSeqs` group starts, and `turnWindow`.
+  `session/follow` snapshots, `session/page`/`session/events`, `session/state`,
+  `session/wait`, `session/projections`, `session/control`, and
+  `observeProjections` now publish the inclusive cursor. The live Session pump
+  starts after `snapshot.cursor + 1`; `observeEvent` returns that next seq and
+  its state frames report the event's inclusive seq.
+- **Evidence.** `dsh-web` unit/integration tests cover the opening-tail
+  invariant, `throughSeq: -1`, an inclusive `throughSeq`, and a cut beyond the
+  log (`gateway/bad-request`). `tests/desktop/history.mjs` sends a prompt through
+  the real Tauri webview and asserts no `历史加载失败` appears.
+
+## D-183 - Terminal attach over the WebSocket uplink; percent-encoded chunk URLs
+
+- **Oracle behavior.** `terminal/attach(agentId, id)` is a bidirectional
+  Remote stream. The Host emits `snapshot` (sequence, serialized screen, info,
+  writable, optional inputWindow), ordered `output` frames, `state`, and one
+  `ack` per client input sequence; the Client uplink carries `write`/`resize`
+  commands numbered from one. `terminal/create` allocates the PTY that attach
+  follows. Lazy client-module chunks are requested as
+  `plugins/<id>/client.<name>.js?rev=<rev>`; the browser percent-encodes a `:`
+  in the revision query as `%3A`.
+- **Port defect.** `terminal/attach` answered a refusal because the mux ignored
+  client `item` frames, so 新建终端 opened a tab that never mounted a terminal.
+  Separately, the `/plugins` chunk route compared the raw `?rev=` string, so the
+  browser's `%3A` form answered 404; the terminal body's lazy bundle failed to
+  load and the tab stayed empty.
+- **Port fix.** The WS mux records a `TerminalAttach` stream with an uplink
+  channel, routes client `item` frames to it, and cancels it with `end`/
+  `cancel`/socket close. `TerminalApi::open_attach` emits a baseline snapshot
+  from the retained scrollback, polls `text_since` every 50 ms for output,
+  publishes status changes, applies `write`/`resize` with limit checks, and
+  acknowledges each sequence (`not-running` refusal after exit). The port keeps
+  line-oriented sanitized output instead of an xterm emulator, the documented
+  terminal bound. `client_modules` percent-decodes request URLs before matching
+  the chunk revision.
+- **Evidence.** `client_modules` unit test
+  `chunk_revision_accepts_browser_percent_encoding`; `terminal_api` tests for
+  unknown terminals; `tests/desktop/terminal.mjs` opens 新建终端, waits for the
+  xterm and shell prompt, types `echo terminal-ok`, and sees the output.
+
+## D-184 - Streamed tool_use seeds are replaced by the first input_json_delta
+
+- **Oracle behavior.** The DeepSeek Messages stream opens a `tool_use` block
+  with `input: {}` and then streams the real JSON through `input_json_delta`
+  `partial_json` fragments. The assembled tool-call arguments are the fragments
+  only; the placeholder object is not part of them. The agent loop parses those
+  arguments into the object it validates against the tool schema.
+- **Port defect.** `dsh-llm-deepseek` serialized the opening placeholder as
+  `"{}"` and then appended every `input_json_delta` fragment, producing
+  `"{}{\"command\":...}"`. The agent loop's `serde_json::from_str` failed and
+  fell back to `Value::Null`, so every shell/file tool answered
+  `invalid arguments: $ must be of type object` and the model retried in place.
+- **Port fix.** `BlockState` tracks `input_delta_seen`; the first
+  `input_json_delta` clears the seeded placeholder before appending. A stream
+  that carries a complete `input` without deltas keeps that input, so both
+  streaming and non-streaming shapes work. The agent loop is unchanged.
+- **Evidence.** `dsh-llm-deepseek` `translates_tool_call_stream` now parses the
+  assembled block's `arguments` and asserts `{"command":"echo hi"}`. The
+  composer Enter path is additionally covered by `tests/desktop/history.mjs`,
+  which submits with a real W3C Enter key action.
+
+## D-185 - The bwrap probe runs a command after its profile
+
+- **Oracle behavior.** The local sandbox selects its backend by functionally
+  probing candidates. The bwrap rung builds the profile arguments and then
+  executes a command through them; only a successful wrapped command proves the
+  backend usable.
+- **Port defect.** `HostRunnerProbe::bwrap` ran `bwrap <profile>` with no
+  command. bwrap printed its usage and exited nonzero, so the probe rejected a
+  working backend; every `workspace-write` shell call failed with
+  `SANDBOX_UNAVAILABLE ... no sandbox backend is usable on this host`.
+- **Port fix.** The probe appends `/bin/true` after the profile. The
+  functional test `the_host_probe_detects_a_working_bwrap` asserts detection
+  when bwrap is installed, and a live desktop run executes `pwd` under
+  workspace-write.
+
+## D-186 - Session working directory threads into the agent loop and tools
+
+- **Oracle behavior.** A Session's `cwd` (the chosen workspace) is the base for
+  the system-prompt environment block, the shell `pwd`, relative tool paths, the
+  filesystem/sandbox roots, and `.kilo/skills`.
+- **Port defect.** The desktop supervisor computed the Session cwd for the
+  system prompt, sandbox, filesystem, and skills, but the host `TurnContext` did
+  not carry it into `LoopConfig.working_dir`. `AgentLoopConfig::default` fell
+  back to the process cwd, so after `cargo run --bin dsh-desktop-app` the BASH
+  tool ran in the repository instead of the workspace the user chose.
+- **Port fix.** `TurnContext` has `working_dir`; the desktop supervisor passes
+  the Session header's `cwd`, `drive` assigns
+  `LoopConfig.working_dir`, and the e2e host passes its process cwd. A live run
+  with the workspace `Full_Stack_AI` now reports
+  `/home/long/work/my_github/Full_Stack_AI` from `pwd`.
+
+## D-187 - Permission selector projection, command, and control-stream fixes
+
+- **Oracle behavior.** The composer permission picker renders only when the
+  Session `permissions` projection and the process `permissionPresets/catalog`
+  exist. It submits `/permission <preset>`; the host appends
+  `permission/preset`, `sandbox/mode`, and `approval/policy`. Projection changes
+  arrive over the Host-wide `session/control` stream; a Session created after
+  the baseline receives its first projections from the follow opening.
+- **Port defect.** The `permissions` projection was absent, so the picker
+  returned null and no button appeared. `/permission` was not handled by the
+  Rust command path, and direct knob appends did not publish to the event hub.
+  The control stream also sent a `projection` frame with `seq = -1` for a
+  Session created after its baseline; the Client treated that out-of-order
+  frame as fatal and stopped the stream, so later permission changes never
+  reached the picker.
+- **Port fix.** `session_projection_values` folds the latest
+  `permission/preset` into `{currentValue}` (default `workspace-write`);
+  `commands/execute` intercepts `/permission <preset>` and writes the knobs
+  (`SessionSource::select_permission`); direct appends publish on the hub; the
+  control stream records newly appearing Sessions without emitting a negative
+  sequence and then reports later changes. `LiveSessions` also pins the first
+  turn's default selection so the projection exists before the picker opens.
+- **Evidence.** `dsh-web` dispatcher test writes `/permission
+  danger-full-access` and reads the projection; `tests/desktop/permission.mjs`
+  opens the composer picker, confirms 完全权限, and observes the trigger update.
+
+## D-188 - Fallback session titles and a long-turn step budget
+
+- **Oracle behavior.** `dsh-session-title` always derives a deterministic
+  fallback title from the first human message (5 words / 40 UTF-8 bytes) and
+  appends `session/title` with `source:{kind:"fallback"}`; an optional provider
+  may refine it later. The session list carries projection hints
+  (`title`, `sessionListMetadata`) so the sidebar can render without opening the
+  Session. The agent loop has no small hard step cap in the visible product.
+- **Port defect.** No title event or list projection was produced, so Sessions
+  stayed 未命名. The loop's `max_steps` was 32, which aborted longer tool turns
+  with `STEP_LIMIT`.
+- **Port fix.** `dsh-host::run_turn` appends the oracle's fallback title after
+  the turn when the Session has no title, publishes it on the hub, and
+  `session/list` now includes `projections:{kind:"sequenced",asOfSeq,values}`
+  with `title` and `sessionListMetadata`. The default step budget is 256 (a
+  safety ceiling; the visible oracle has no equivalent 32-step cap).
+- **Evidence.** `dsh-host` `fallback_title` test; `tests/desktop/history.mjs`
+  asserts the sidebar list title `hello from the desktop history`;
+  `dsh-agent-loop` asserts the 256 default.
+
+## D-189 - Terminal attach streams the raw ANSI byte trace
+
+- **Oracle behavior.** The terminal panel is an xterm; attach output is the raw
+  PTY stream (ANSI controls preserved), and the opening snapshot is a serialized
+  screen.
+- **Port defect.** Attach polled the sanitized line-oriented scrollback (built
+  for the BASH tool), stripped ANSI controls, and replayed plain text, so the
+  xterm showed garbled/missing cursor and colour state.
+- **Port fix.** `PtySession` keeps a bounded `RawTrace` beside the sanitized
+  scrollback; `TerminalBackendSession`/`TerminalService` expose
+  `raw_total_bytes`/`raw_since`; attach sends `\x1b[2J\x1b[H` plus the retained
+  raw trace as its snapshot and polls raw bytes for `output`. The BASH tool
+  keeps the sanitized scrollback unchanged.
+- **Evidence.** Playwright `allocates and lists a Session terminal` writes
+  `printf '\033[31mred\033[0m\n'` and asserts the attach output contains
+  `\u001b[31m`; `tests/desktop/terminal.mjs` still echoes input.
+
+## D-190 - Only DSH plugin packages are listed in the plugin manager
+
+- **Oracle behavior.** The plugin inventory lists packages that declare a `dsh`
+  manifest block (plugins/bundles). An arbitrary npm dependency is not a plugin
+  and cannot be enabled.
+- **Port defect.** `profileInstalled` marked every direct dependency as an
+  installable row. A user-installed unrelated package named `market` appeared
+  with an 启用 button and failed when toggled.
+- **Port fix.** The sidecar adds `plugin` (manifest has a `dsh` record) to each
+  installed row; the Rust snapshot filters rows to `plugin || bundle`. The bogus
+  `market` row no longer appears; official bundles and connectors remain.
+- **Bound.** Enabling a **newly installed** plugin that adds client UI still
+  needs a host/app restart in the port because the client-module boot graph is
+  built when the host starts; already-installed client modules are present at
+  startup. This is the remaining plugin hot-reload gap.
+
+## D-191 - Running status and the composer stop action
+
+- **Oracle behavior.** The Client's send button becomes 停止生成 while the
+  addressed Agent is running. It learns the state from `session/list.running`
+  and forwarded `api-session/status(sessionId, running)` emits on the `$events`
+  stream. The stop action calls `session/cancel({sessionId})`, which cancels the
+  running turn; `session/state` reports `active` (agent present) and `running`.
+- **Port defect.** `session_state` hardcoded `active:false, running:false`, the
+  `$events` stream only carried waterfall requests (no `emit`), and
+  `session/cancel` returned `accepted` without cancelling anything. The button
+  never became a stop button and would not have stopped a turn.
+- **Port fix.** `session_running` folds the last `turn/start`/`turn/end`;
+  `session/state` and the live observe-state frames report it; `session/list`
+  rows carry `running`/`agentAvailable`; a server task subscribes to the Session
+  hub and forwards `{"type":"emit","event":"api-session/status","args":[id,running]}`
+  to every `$events` client; `RemoteEvents::emit` writes that frame.
+  `TurnRunner::cancel`/`SessionSource::cancel` cancel the per-session token the
+  desktop runner registers, and `session/cancel` delegates to it.
+- **Evidence.** `dsh-host` cancel-forwarding test; `dsh-web` emit-frame test and
+  running/state test updates; `session/list` projection test.
+
+## D-192 - Plugin-host HTTP routes: loopback sidecar server + Rust proxy
+
+- **Architecture.** Plugins such as the third-party `dshmarket` mount Node
+  `http` handlers through the Cordis `webServer` service. The oracle serves
+  them from its own web server; the port's browser listener is Rust, so those
+  routes had nowhere to run and unknown `/dsh-market/*` paths fell through to
+  the SPA document (`text/html`), which the market parsed as JSON:
+  `Unrecognized token '<'`.
+- **Port fix.** The sidecar now starts a loopback `WebServerService`
+  (`register({kind,path,handler})`, exact/prefix dispatch), provides it as
+  `webServer` before loading the profile tree, reports `webHost`/`webPort` in
+  `initialize`, and the Rust host mounts `/dsh-market` + `/dsh-market/{*rest}`
+  behind the normal launch/cookie admission and proxies method, headers, body,
+  and a streaming response to that port. Unknown sidecar paths answer JSON 404
+  instead of HTML.
+- **Remaining gap.** The route plumbing works (a manual GET reaches the sidecar
+  and returns JSON), but the copied profile's sidecar inventory does not mount
+  the `dshmarket` host entry, so `/dsh-market/catalogs` answers "no plugin route
+  owns this path". The same profile contains a failed mount row for the
+  unrelated npm package `market`, which should be removed. Diagnosing the
+  dshmarket loader entry is the next plugin-parity unit; the built-in 发现 /
+  自定义插件索引 path remains usable.
+
+## D-193 - The sidecar publishes the Host request gate for plugin routes
+
+- **Oracle behavior.** Plugin routes read the browser-facing Host's request
+  gate from the Cordis `connection` service (`requestRejection` or
+  `admit`). A host that has not registered it must fail closed; the market
+  answers 503 "DSH's login check is not ready or failed".
+- **Port defect.** The sidecar provided `webServer` but no `connection`, so
+  every `/dsh-market/*` request answered 503 even after the proxy was in place.
+- **Port fix.** After starting the route server, the sidecar provides
+  `connection` (`trustedHosts` loopback, `admit` accepting every request that
+  the Rust host already authenticated and admitted) and
+  `connection.authentication`. The Rust proxy performs the launch/cookie
+  admission before forwarding, so the sidecar's loopback route server never
+  sees unauthenticated browser traffic.
+- **Evidence.** A desktop run against the real profile returns
+  `200 application/json` for `/dsh-market/catalogs` and
+  `/dsh-market/installed`, and the Plugins → 插件市场 tab renders the catalog
+  (614 pages) with no 插件目录加载失败.

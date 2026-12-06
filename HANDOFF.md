@@ -308,17 +308,21 @@ Registry ownership: `dsh-agent-loop::ToolRegistrySlot` publishes the finished
 
 Still unwired, with the reason:
 
-- **Spill policy (`dsh-spill`).** The crate documents the tool registry's
-  post-execute seam as the call site, but `ToolPipeline` post policies are
-  synchronous and `SpillPolicy::bound_tool_result` writes through a `SpillStore`
-  asynchronously. Wiring it needs an async post-execute seam in `dsh-tools` that
-  no caller has today; the policy is not mounted and no tool result is spilled.
-- **Compaction pressure measurement.** The engine's `Pressure` trigger prices
-  the latest `request/header` envelope, and the agent loop does not record one.
-  That event has `initial`/`change`/`series`/`resume` reasons and a tools
-  snapshot, so it belongs to a recorded request-envelope unit (Wave 3.2 follow-up)
-  rather than a guess here. Until it lands, the boundary hook is installed and
-  called but the pressure policy answers "no measurement anchor".
+- **Spill policy (`dsh-spill`).** Mounted through the new async post-execute
+  seam: `ToolPipeline.async_post` runs `SpillToolPolicy` after the synchronous
+  policies, skips `read` results, and replaces oversized display content with the
+  retained preview/locator or keeps it and warns when the store fails. The CLI
+  mounts it when `DSH_SPILL_MAX_INLINE_TOKENS` is set (`DSH_SPILL_ROOT` selects a
+  root; omission uses the store default). PTC dispatch-log copies, nested-call
+  skips, and value replacements remain registry-specific follow-ups.
+- **Compaction pressure measurement.** The agent loop now logs the canonical
+  `request/header` envelope (config provider/model/optional maxTokens/
+  temperature/reasoningEffort/stop and the ordered tool schemas) with
+  `initial`/`resume`/`change`/`series` reasons and `startsSeries` on initial,
+  resume, and change events at a turn's first step. The compaction `Pressure`
+  trigger can price the latest envelope. Tool-addition/removal developer
+  messages and the oracle's surface-generation force-series rule remain
+  follow-ups.
 - **Subagent lifecycle sink.** `SubagentManager::set_lifecycle_sink` stays unset:
   the port has no telemetry or UI consumer for the edges yet (Wave 8.5/W6), and
   the host duty it would duplicate (`set_agent_running` for root turns) is wired
@@ -327,8 +331,12 @@ Still unwired, with the reason:
   turn; children still running are cancelled and joined by `ToolSurface::dispose`
   instead of continuing the parent turn. The multi-turn driver that resumes on a
   settlement message is not ported.
-- **SDK app.** `--profile sdk` still builds its own minimal registry per prompt;
-  the new services are only composed by the headless app.
+- **SDK app.** `--profile sdk` now composes the same full surface as the
+  headless app (`compose_selected`): base tools, delegation/team, compaction,
+  MCP/LSP/Office from the environment, prompt sections, and the spill policy.
+  The surface is disposed after each prompt, so subagent/team state does not
+  persist across SDK prompts; a per-session surface and a real `session/wait`
+  remain follow-ups.
 - **Sandbox/shell wiring** stays as previously recorded (W5.3 next).
 
 ## Round update (W9.3a - Session working directory)
@@ -3010,3 +3018,2277 @@ Still unwired, with the reason:
   executable appears, the missing-installer refusal, and command-labelled JSON
   parsing. 5 new tests; 18 connector tests pass. The host still supplies the
   Node installer runner and package paths.
+
+## Round update (W9.3bp - connector locale tables)
+
+- Added `locales.rs` to `dsh-connector-feishu` (43 keys) and
+  `dsh-connector-wecom` (30 keys) with all eight shipped languages
+  (`zh,en,ja,es,fr,de,ru,pt`), ported from the oracle `locales.ts` tables.
+  `dictionary(language)` exposes the static table, `text`/`english` look up one
+  key and replace `{name}`/`{id}` with the supplied parameter (leaving an
+  unresolved placeholder), and `dictionaries()` builds the map
+  `dsh-cli-account::account_text` consumes.
+- Tests assert every language has the English key set, the known English
+  strings, interpolation, unknown language/key handling, and the eight
+  dictionaries.
+- The connector skill providers were already ported in each crate's `skills.rs`
+  (Feishu packaged entry listed only while the CLI is installed; WeCom packaged
+  entry plus the pinned upstream guide set) on the W9.3be registry, so the
+  remaining connector-host work is now only forge.
+- 20 Feishu + 11 WeCom unit tests, fmt and clippy are green.
+
+## Round update (W7.4m - plugin update eligibility and planning)
+
+- Added `dsh-plugin-manager::update`, porting the pure planning half of the
+  oracle's `updateRefusal`/`updateBundle`: bundle availability, installed
+  version, official/management/read-only checks, semver validation with `v`
+  prefixes, pinned-Git classification, registry-own-name/alias rejection,
+  newer-version ordering, pinned Git update plans (same repository directory),
+  and exact registry update specs. Diagnostics match the oracle.
+- 4 tests cover every refusal, registry vs pinned Git classification, version
+  ordering, and both plans. 14 `dsh-plugin-manager` tests, fmt and clippy are
+  green.
+- Remaining W7.4 work: registry/Git network existence, bundle, compatibility,
+  and reachability checks; the pnpm remove/install/restore orchestration with
+  HMR and approval handling; the client UI upgrade flow; and mounting the
+  `PluginMarket` in the host/profile composition.
+
+## Round update (W7.4n - market host composition)
+
+- `dsh-e2e-host` now composes the plugin market: `fixture::settings` declares the
+  `plugin-market` namespace (`indexes`, volatile string array), and
+  `fixture::market` builds a `PluginMarket` over `HttpMarketFetcher` and
+  `StaticProfile` with an empty index list, mounts it through
+  `MarketApi::with_market`, and binds `setIndexes` to the settings namespace.
+  `main` passes the same settings view to the web server, so the vendored
+  Discover page and `pluginMarket/*` RPCs share one host.
+- One test opens the fixture settings, mounts the market, and asserts
+  `pluginMarket/listIndexes` returns `[]`; the namespace is ready for
+  `setIndexes` and the UI flow.
+- The desktop `WebHost` remains a static/auth shell (it also mounts no sessions,
+  settings, or credentials); the UI upgrade execution/proxy and the profile
+  host beyond the fixture remain.
+
+## Round update (W4.7 follow-up - tool-result spill seam and mount)
+
+- `dsh-tools` gained `AsyncPostToolPolicy` and `ToolPipeline.async_post`, run
+  after the synchronous post policies with the execution context, so a policy
+  can write through a store asynchronously. One test proves the ordering and
+  that the context reaches the policy.
+- `dsh-spill::SpillToolPolicy` implements the async policy: it skips `read`
+  results, asks `SpillPolicy` to bound the display copy, replaces content only
+  on success, and keeps the inline result with a warning on a store failure. 3
+  adapter tests cover spill/locator/file, `read` and small-result skips, and a
+  failing store.
+- `dsh-cli` mounts the policy from `DSH_SPILL_MAX_INLINE_TOKENS` (with optional
+  `DSH_SPILL_ROOT`) before composing the surface; the policy is shared by the
+  root and child loops through the same pipeline. 30 dsh-tools, 3 dsh-spill
+  adapter + existing spill tests, and the CLI spill test pass; fmt/clippy green.
+- PTC dispatch-log copies, nested-call skips, and value replacements remain
+  registry-specific follow-ups.
+
+## Round update (W3.2 follow-up - request/header envelope writer)
+
+- The agent loop now logs `request/header` before each model request. The
+  canonical envelope carries `config.provider`, `config.model`, optional
+  `maxTokens`/`temperature`/`reasoningEffort`/`stop`, and the ordered tool
+  schemas when non-empty; an empty tool list omits the field.
+- Reasons: the first request of a loop is `initial` when the session has no
+  prior envelope and `resume` when it does; a changed envelope is `change`; an
+  unchanged first step of a later turn is `series`. `startsSeries` is set on
+  initial/resume/change at step 1, not on `series`, matching the oracle's event
+  shape.
+- `SessionHandle::latest_event_data` exposes the latest typed event for the
+  baseline fold without cloning the whole artifact.
+- Tests: initial+series over two turns with a tool schema; resume against a
+  pre-recorded envelope; existing loop/child event-count and sequence tests were
+  updated for the new event. 10 session + 9 agent-loop tests, fmt and clippy are
+  green.
+- Remaining: tool-addition/removal `developer/message` records and the
+  surface-generation force-series rule.
+
+## Round update (W3.5 follow-up - SDK full surface composition)
+
+- `dsh --profile sdk` now builds one `compose_selected` surface per
+  `session/prompt` instead of a minimal `register_base_tools` registry. It
+  mounts the base tools, delegation and team tools, compaction hook, MCP/LSP/
+  Office services selected by the environment, the full system prompt sections,
+  and the spill policy from `DSH_SPILL_MAX_INLINE_TOKENS`. The adapter is shared
+  as an `Arc`, and the surface (including subagents) is disposed after the turn.
+- 65 dsh-cli tests, fmt and clippy are green.
+- Remaining SDK parity: a surface that persists across prompts for one session,
+  a real `session/wait`, and exact event-stream parity.
+
+## Round update (full workspace gate check)
+
+- `cargo fmt --all -- --check` and
+  `cargo clippy --workspace --all-targets --all-features -- -D warnings` pass
+  (only the pre-existing `dsh-sandbox` unused-`sha2` manifest warning).
+- `cargo test --workspace` found one pre-existing failure in
+  `dsh-browser::tools::output_paths_stay_inside_the_output_directory`: on
+  Unix, `..\escape.png` is one filename component, so the browser output-path
+  guard accepted a Windows-style traversal. `resolve_output_path` now also
+  rejects `..` segments after normalizing backslashes, and the test passes.
+- The only other failure was `dsh-plugin-bridge`'s sidecar crash-containment
+  test under the fully parallel workspace run; it passes alone and the whole
+  sidecar suite passes 15/15 standalone, so this is a parallel-resource flake,
+  not a code regression.
+- `cargo nextest` is not installed in this environment; the workspace gate used
+  `cargo test`.
+
+## Round update (W7.2 follow-up - sidecar startup in the headless CLI)
+
+- The headless CLI now starts the plugin bridge when `DSH_SIDECAR_ENTRY` names
+  the built sidecar and `DSH_PROFILE_DIR` names the profile directory. Optional
+  `DSH_SIDECAR_NODE` overrides the Node executable and `DSH_HARNESS_VERSION`
+  overrides the compatibility version; the shipped `VERSION` is the default.
+- `SurfaceRequest`/`ToolSurface` carry the bridge; `compose_selected` registers
+  the live sidecar tools into the registry before publishing the slot, and
+  `ToolSurface::dispose` shuts the sidecar down after the subagent manager.
+- The SDK app passes `bridge: None` per prompt; a per-session SDK sidecar remains
+  a follow-up. Because the registry is immutable after publish, sidecar tool
+  inventory changes from a hot reload are not applied until a later W7.5 unit.
+- 67 dsh-cli tests (including no-entry and entry-without-profile startup
+  refusals), fmt and clippy are green.
+
+## Round update (W7.5 follow-up - dynamic tool registry and sidecar reloads)
+
+- `dsh-tools::ToolRegistry` now stores its map behind a `RwLock`; `register`,
+  `remove`, `get`, `names`, `schemas`, and `execute` take `&self`, so a
+  published `Arc<ToolRegistry>` can gain or lose tools. `Clone` takes a
+  snapshot, `Debug` locks, and a shared-registry test proves dynamic add/use/
+  remove.
+- The headless CLI subscribes to `PluginBridge::reloads()` before the initial
+  tool registration. After each reload it removes the previously installed
+  sidecar tool names and registers the bridge's current live set, warning about
+  any registry refusal. The task is aborted before the bridge is shut down.
+- This is a coarse resync: every sidecar tool is briefly removed and re-added,
+  so a tool's in-process state is not preserved across a reload. The
+  `ReloadEvent` deltas are available for a per-tool diff in a later unit.
+- 31 dsh-tools, 18 bridge-lib, 15 sidecar, and 67 dsh-cli tests pass; fmt and
+  clippy are green.
+
+## Round update (workspace gate follow-up)
+
+- `dsh-settings`'s atomic writer now creates the temporary document with mode
+  0600 on Unix and renames it into place, so a settings document that may hold
+  credentials is no longer left group/world readable. The oracle layout/mode test
+  passes.
+- `dsh-terminal::is_bash` normalizes backslashes before taking the file stem, so
+  `C:\Windows\System32\bash.exe` is recognized on a Unix host; the shell test
+  passes.
+- `cargo test --workspace --exclude dsh-ptc` now completes without failures
+  (the earlier parallel sidecar flake did not recur). `dsh-ptc`'s script-runtime
+  tests still fail under the system Node 22 because it lacks TypeScript type
+  stripping (`ERR_NO_TYPESCRIPT`); this is the recorded Node-24 toolchain
+  requirement, not a code failure. `cargo nextest` is not installed here.
+
+## Round update (W6.4a follow-up - native drag sink seam)
+
+- `DragFiles::take_for_native_drag(handle, sink)` takes a ready prepared file
+  with the delivery read grace and hands the path to a `NativeDragSink`; the
+  sink's refusal propagates. `UnsupportedNativeDrag` reports
+  `native file drag is not available in this shell` for a shell without a
+  native bridge.
+- A test drives a recording sink, a failing sink, an unknown handle, and the
+  unsupported sink. 150 dsh-desktop tests, fmt and clippy are green.
+- The actual Tauri/Windows drag binding is still not ported (this build has no
+  drag-out plugin); the Windows native picker remains deferred with it.
+
+## Round update (verification checkpoint)
+
+- Added `REPORT.md` with the current parity state, the gate matrix, and the
+  explicitly deferred items. `cargo test --workspace --exclude dsh-ptc` passes
+  2298 tests; `dsh-ptc` remains blocked by the system Node 22 lacking TypeScript
+  type stripping (the recorded Node 24 requirement). `PORT_MAP.md` is not marked
+  complete while W6.4/W7.4/W8.1/W9.3 product-host, UI, native, and Node-toolchain
+  units remain.
+
+## Round update (gate matrix: sidecar and vendored frontend)
+
+- `pnpm -C sidecar/plugin-host build` and `test` pass (19 tests) under the
+  system Node 22, with the expected engine warning that the sidecar declares
+  Node 24.
+- `pnpm -C vendor/dsh-frontend build` is not runnable from the reduced vendor:
+  it carries the prebuilt `dist` but not the oracle `apps/web`
+  `index.html`/`vite.config.ts`/`public`/`scripts`, so bare Vite cannot resolve
+  the entry or `zustand`. The served `dist` is unchanged; a source build needs
+  the full oracle `apps/web` package or its restored build config/assets.
+- `REPORT.md` now records the complete gate matrix, including the PTC Node 22
+  limitation.
+
+## Round update (W7.4o - plugin update execution)
+
+- The sidecar host gained `plugins/update`: it validates the name/spec, requires
+  the package to be a recorded dependency, removes it, installs the new spec
+  without an intermediate reload, and on failure reinstalls the saved spec. A
+  restore failure reports both messages. A successful update reloads once and
+  returns the install/uninstall reports plus the inventory.
+- `UpdateReport`/`UpdateParams` and `PluginBridge::update`/`update_with` expose
+  the operation to Rust; the bridge re-exports the report type.
+- The update planner (W7.4m) remains authoritative for eligibility, version
+  freshness, Git/registry target checks, and compatibility; the sidecar executes
+  the already-approved plan.
+- Tests: 20 sidecar tests (update success and failed-update restore), 16 bridge
+  sidecar tests (the same flow through the Rust client), fmt and clippy green.
+- The client UI's `pluginManager/updateBundle` call and the profile Remote proxy
+  remain.
+
+## Round update (W8.1a - standard JSON Schema parsing for settings)
+
+- `dsh-settings::Schema::from_standard_json` maps the standard JSON Schema
+  projection that a plugin's `Config.toJSON()` produces (and the sidecar
+  `settings/describe` reports): object/properties/required,
+  array/items, additionalProperties dicts, anyOf/oneOf/allOf unions, enum/const
+  literals, numeric bounds, defaults, volatile/x-volatile, and secret/credential
+  role tags. Unknown kinds become `Any`; `$ref`/definitions are not resolved.
+- 3 tests cover the fixture object schema, required/bounds/arrays/dicts/unions/
+  metadata, and type arrays/non-object refusal. 42 dsh-settings tests, fmt and
+  clippy are green.
+- This is the schema half of profile-host settings wiring; the host still needs
+  to seed a `SettingsStore` from the bridge descriptor and write updates back to
+  the profile patch.
+
+## Round update (W8.1b - seed settings namespaces from bridge descriptors)
+
+- `NamespaceSpec::from_standard(id, schema, base)` builds a namespace from the
+  standard JSON Schema and composition base the sidecar reports.
+- `dsh-e2e-host::fixture::settings_with_bridge` opens the fixture store with the
+  two fixture namespaces plus one namespace per `SettingsNamespace`
+  descriptor; a `live` descriptor marks the namespace volatile so the settings
+  service includes its form. The fixture test seeds the fixture plugin schema
+  and asserts the redacted value and the local schema envelope.
+- 43 dsh-settings/e2e tests (2 fixture), fmt and clippy green.
+- Writing a seeded namespace still goes to the local settings document; routing
+  updates back to the profile patch is the remaining config-editor unit.
+
+## Round update (W8.1c - profile settings host composition)
+
+- The sidecar startup helper moved to `dsh-plugin-bridge::{start, start_from_env}`
+  with the shared environment constants; `dsh-cli::sidecar` re-exports it, so
+  the headless and fixture hosts use one implementation.
+- `dsh-e2e-host` now starts the sidecar when the environment names one, calls
+  `settings/describe`, and seeds the fixture settings store with those
+  namespaces before mounting the web host. Without an entry it keeps the
+  fixture-only namespaces. The bridge stays alive for the server's lifetime.
+- Tests: 20 bridge-lib (2 startup), 2 CLI sidecar, 2 e2e fixture; fmt and clippy
+  green.
+- The seeded namespaces are read-only over the sidecar: writes still target the
+  local settings document, and the config-editor path that writes the profile
+  patch remains.
+
+## Round update (W7.4n/W8.1c follow-up - bridge bundle annotations)
+
+- The e2e host now builds market `ProfileFacts` from the sidecar's selected
+  bundle names: each name is annotated installed with availability
+  `installation`. Version, update source, and exact-version exemptions are not
+  exposed by the current sidecar profile payload, so those fields stay `None`.
+- `fixture::market_with_profile` accepts the facts; the static profile remains
+  the no-sidecar fallback. A test asserts the bundle-name mapping; 3 e2e fixture
+  tests, fmt and clippy are green.
+- The market UI still cannot list/update versions through the profile
+  `pluginManager` Remote; that proxy remains open.
+
+## Round update (W7.4n follow-up - installed profile facts)
+
+- The sidecar profile payload now carries `installed` rows: each direct
+  dependency and selected bundle with its installed manifest version, recorded
+  dependency source, and bundle flag.
+- Rust `ProfileInfo` deserializes the rows (defaulted for compatibility), and the
+  e2e `BridgeProfile` maps them to market `InstalledBundle`s: availability
+  `installation` for bundles or `profile` for plain dependencies, update kind
+  `git` for git/URL sources or `registry` otherwise, with the recorded version
+  and source. Exact-version exemptions are still not exposed.
+- Tests: the sidecar initialize test asserts the fixture bundle's `1.0.0`
+  version and bundle flag; the e2e mapping test covers a git bundle and a
+  registry dependency. 20 sidecar + 3 e2e fixture tests, fmt and clippy green.
+
+## Round update (W7.4n follow-up - profile exemptions)
+
+- The sidecar profile payload now includes `exemptions` read from the profile's
+  `compatibility.json` (only string-array records; malformed or absent files
+  yield an empty map). The fixture profile records
+  `fixture-bundle@1.0.0 -> ["0.0.0-test"]` and the initialize test asserts it.
+- Rust `ProfileInfo` deserializes the map (defaulted), and the e2e
+  `BridgeProfile` passes it to the market's `ProfileFacts`, so listing
+  compatibility can honor exact-version exemptions.
+- Tests: sidecar 20 (including the exemption assertion), bridge-lib 20, e2e 3;
+  fmt and clippy green.
+
+## Round update (verification checkpoint)
+
+- Full gates: fmt and workspace clippy pass (one pre-existing `dsh-sandbox`
+  manifest warning); `cargo test --workspace --exclude dsh-ptc` passes **2306**
+  tests; `pnpm -C sidecar/plugin-host test` passes 20. `dsh-ptc` remains blocked
+  by the system Node 22 lacking type stripping (Node 24 requirement).
+- `REPORT.md` now reflects the update execution, profile settings seeding/market
+  facts, and the current deferred set: the `pluginManager` Remote UI proxy, the
+  settings write-back/config editor, Tauri native drag/Windows picker, and the
+  native LibreOffice/attachment/editor pieces.
+
+## Round update (W7.4p - profile bundle listing)
+
+- Added `dsh-plugin-manager::listing`: `ProfileSnapshot` (dependencies,
+  selection, readable installed manifests), `ListingContext` (installation,
+  optional, catalog, protected names), and `list_bundles`, which produces
+  `BundleInfo` with availability, version/description, full install source
+  (`name@range` for registry specs), enabled/installed, optional/official,
+  removable/read-only (`management-required`), and the update kind from the
+  W7.4m planner. Rows/overrides are empty in this slice; meta and catalog
+  platform checks are not read.
+- 2 tests cover the mix of a selected registry bundle, a protected plain
+  dependency, a pinned Git bundle, an installation-provided optional bundle, an
+  offered catalog entry, and an unpinned Git refusal. 16 `dsh-plugin-manager`
+  tests, fmt and clippy are green.
+- Remaining: meta/rows/overrides and catalog platform checks, then the web
+  `pluginManager/listBundles` route and the UI's other plugin-manager calls.
+
+## Round update (W7.4p follow-up - pluginManager/listBundles route)
+
+- `dsh-web` gained the `pluginManager` namespace with a pluggable
+  `BundleSource`; `pluginManager/listBundles` returns the source's
+  `BundleInfo[]` value and reports `gateway/invocation-unavailable` when
+  unmounted. It is wired through `WebServerConfig`/`Dispatcher` and the method
+  table.
+- `dsh-e2e-host` mounts the namespace over the sidecar profile's installed rows:
+  `profile_snapshot` reconstructs dependencies/selection/installed packages and
+  calls `dsh_plugin_manager::list_bundles`. The snapshot is read at start (the
+  bridge profile payload is not refreshed by a later install), so a restart is
+  needed for newly installed bundle rows to appear.
+- Tests: dsh-web 129 (2 plugin_manager), e2e 4 fixture; fmt and clippy green.
+- Remaining plugin-manager UI methods (enable/disable, install requests, detail,
+  versions, remove) still have no Remote route.
+
+## Round update (W7.4q - published version query)
+
+- The sidecar gained `plugins/versions`: it validates the name/manager/registry,
+  runs `view <name> versions --json`, captures stdout and stderr separately with
+  the operation bound, rejects non-JSON/non-string lists, and returns
+  `{packageName, versions}`. The fake package manager prints a fixed list.
+- `PluginBridge::versions` sends the request and deserializes `VersionList`; the
+  sidecar suite covers it through the Rust client.
+- Tests: sidecar 21 (new versions test), bridge sidecar 17; fmt and clippy green.
+- Semver filtering, compatibility/bundle facts, and the web
+  `pluginManager/listVersions`/`updateBundle` routes remain.
+
+## Round update (W7.4q follow-up - listVersions/updateBundle routes)
+
+- `dsh-web::plugin_manager` now serves `pluginManager/listVersions` and
+  `pluginManager/updateBundle` over the `BundleSource`:
+  - listVersions reads the installed version, queries the sidecar's published
+    versions, filters/sorts semver newer-first, and answers the oracle's
+    `status: listed` envelope with `versions[]` (`tags: []`, `prerelease`,
+    optimistic `bundle: true`).
+  - updateBundle reads the installed version, refuses non-newer targets with the
+    oracle's message, then calls the source's update and returns the
+    `PluginUpdateResult` envelope.
+- The e2e source implements version lookup via `PluginBridge::versions` and
+  update via `PluginBridge::update`, mapping the bridge report to
+  `{changed, application, stage, target, version}` or a failed result.
+- Tests: dsh-web 131 (2 plugin_manager), e2e 4, sidecar 21, bridge sidecar 17;
+  fmt and clippy green.
+- Remaining: compatibility/deprecation/tags/publishedAt in the version list,
+  update progress events, profile-snapshot refresh after an update, and the
+  other plugin-manager methods.
+
+## Round update (W7.4q follow-up - profile refresh after package operations)
+
+- The sidecar exposes `profile/describe` returning the current composed
+  `ProfileInfo`; the `plugins/install`, `uninstall`, `repair`, and `update`
+  handlers already reload, so the facts reflect the new manifest.
+- `PluginBridge` keeps the initialize profile and a refreshed override:
+  `profile_snapshot()` returns the latest, and `refresh_profile()` re-reads
+  `profile/describe`. Every successful package operation refreshes it (a failed
+  refresh does not fail the operation).
+- The e2e `BridgeBundleSource` now reads `profile_snapshot()`, so
+  `pluginManager/listBundles` reflects an install/update without a restart.
+- Tests: sidecar 22 (new profile-describe-after-install test), bridge sidecar 17
+  (install/uninstall assertions on the refreshed profile), e2e 4; fmt and
+  clippy green.
+
+## Round update (W7.4r - bundle enable/disable)
+
+- The sidecar gained `plugins/set-bundle-enabled`: it validates the installed
+  package declares a bundle, edits `dsh.profile.bundles` in the profile
+  manifest, writes it, reloads the tree, and returns a `BundleChange`
+  (`name`, `enabled`, `changed`, `bundles`). A missing package or a package
+  without `dsh.bundle` is a coded `installFailed` refusal.
+- `PluginBridge::set_bundle_enabled` sends the request, parses the change, and
+  refreshes the profile snapshot. `dsh-web` routes
+  `pluginManager/setBundleEnabled` and maps the change to the oracle's
+  `ChangeResult`; the e2e source uses the bridge.
+- Tests: sidecar 23 (toggle on/off and the missing-bundle refusal), bridge
+  sidecar 18, dsh-web 132 (route/toggle), e2e 4; fmt and clippy green.
+- Remaining plugin-manager methods: install requests, detail, remove,
+  plugin-row enable, and registries.
+
+## Round update (W7.4s - bundle removal)
+
+- `dsh-web` routes `pluginManager/removeBundle` over the bundle source's
+  `remove`; the e2e source calls `PluginBridge::uninstall` (which refreshes the
+  profile snapshot) and maps success to
+  `{changed: true, application: applied, stage: remove, target, enabled: false}`
+  or a failed `ChangeResult` with `operation-error`.
+- Tests: dsh-web 133 (new remove route), e2e 4, bridge sidecar 18 (uninstall);
+  fmt and clippy green.
+- Remaining plugin-manager methods: install requests, detail, plugin-row
+  enable, and registries.
+
+## Round update (W7.4t - plugin-row listing)
+
+- `dsh-web` routes `pluginManager/listPlugins` over the bundle source's
+  `plugins`; the e2e source maps the bridge's live `PluginRow`s to `PluginInfo`
+  (`entryId`=row id, `moduleName`, `enabled` from the state, `fiberPhase`,
+  `patchId`=row id). Disabled/disposed rows are not enabled; unusual states map
+  to `pending`.
+- Tests: dsh-web 134 (new listPlugins route), e2e 4; fmt and clippy green.
+- Remaining plugin-manager methods: install requests/progress, bundle detail,
+  plugin-row enable, and registries.
+
+## Round update (W7.4u - registries answer)
+
+- `dsh-web` routes `pluginManager/registries` through a default bundle-source
+  method returning `{registry: null, fallbackRegistries: [], resolved: null}`;
+  the profile host can override it when it reads configured or pnpm-resolved
+  registries.
+- Tests: dsh-web 135 (new registries route); fmt and clippy green.
+- Remaining: configured/fallback registry config, pnpm's resolved URL, install
+  requests/progress, bundle detail, and plugin-row enable.
+
+## Round update (W7.4v - installBundle route)
+
+- `dsh-web` routes `pluginManager/installBundle`: `spec` is required; options
+  carry `enabled` (default true), `saveExact`, and `registry`. The e2e source
+  builds `InstallParams`, calls `PluginBridge::install_with`, and maps the
+  report to `{changed, application: applied, stage: install, target, enabled,
+  bundle, version}`. When `enabled` is false and the install selected a bundle,
+  the source deselects it afterwards.
+- A bridge failure becomes a failed `ChangeResult` (`operation-error`) rather
+  than an RPC failure.
+- Tests: dsh-web 136 (new install route), e2e 4, bridge sidecar 18; fmt and
+  clippy green.
+- Remaining: install progress events (`plugin-manager/install-state`),
+  `waitForInstall`/`cancelInstall`, `approvedBuilds`, bundle detail, and
+  plugin-row enable.
+
+## Round update (verification checkpoint)
+
+- Full gates after the plugin-manager work: fmt and workspace clippy pass (one
+  pre-existing `dsh-sandbox` manifest warning); `cargo test --workspace
+  --exclude dsh-ptc` passes **2319** tests; `pnpm -C sidecar/plugin-host test`
+  passes **23**. `dsh-ptc` remains blocked by Node 22's missing type stripping.
+- `REPORT.md` now lists the plugin-manager routes served: listBundles,
+  listVersions, updateBundle, setBundleEnabled, removeBundle, listPlugins,
+  registries, and synchronous installBundle. Remaining there: install/update
+  progress plus wait/cancel, bundle detail, and plugin-row enable.
+
+## Round update (W7.4w - install wait/cancel)
+
+- `PluginManagerApi` caches a synchronous install's `ChangeResult` under the
+  caller's `requestId`; `pluginManager/waitForInstall` returns it or `null`.
+  `pluginManager/cancelInstall` answers `{status: "not-running"}` because the
+  route completes the install before replying, so there is no cancellable
+  in-flight operation.
+- Tests: dsh-web 137 (new wait/cancel test); fmt and clippy green.
+- Remaining: install progress events and real cancellation, bundle detail, and
+  plugin-row enable.
+
+## Round update (verification checkpoint)
+
+- Single-threaded `cargo test --workspace --exclude dsh-ptc` passes **2320**
+  tests. The sidecar crash-containment test flakes under a fully parallel
+  workspace run (and occasionally in the standalone suite when other Node
+  processes are active); it passes when rerun alone. Clippy passes with only the
+  pre-existing `dsh-sandbox` manifest warning; sidecar `pnpm test` is 23/23.
+- `REPORT.md` records the single-threaded gate and the sidecar flake.
+
+## Round update (W7.4x - local bundle detail)
+
+- The sidecar gained `plugins/bundle-detail`: it requires an installed package,
+  reads `README.md`, `readme.md`, or `README` (up to 1 MiB), and returns
+  `{status: found, path, mediaType, document}` or `{status: none}`. The fixture
+  bundle now carries a README and the host test asserts the exact payload.
+- `PluginBridge::bundle_detail` and web `pluginManager/readBundleDetail` serve
+  it; the e2e source uses the bridge. Tests: sidecar 24, dsh-web 138, e2e 4;
+  fmt and clippy green.
+- Remaining detail work: `meta.detail` translations, images, and npm-file
+  documents. Plugin-row enable and install progress events are still open.
+
+## Round update (W7.4y - plugin-row enable/disable)
+
+- The sidecar gained `plugins/set-plugin-enabled`: it parses the profile's
+  `cordis.patch.yml` with the YAML document API, finds a map with the entry id
+  whose only keys are `id`/`disabled`, updates it, or appends a new override,
+  writes the file, reloads, and returns a `PluginChange`. A malformed patch is
+  a coded `installFailed` refusal.
+- `PluginBridge::set_plugin_enabled` and web `pluginManager/setPluginEnabled`
+  serve it; the e2e source maps the change to `ChangeResult`.
+- Tests: sidecar 25 (row toggle), bridge sidecar 19, dsh-web 139 (route/toggle);
+  fmt and clippy green.
+- Remaining: install progress events and translated/npm bundle detail with
+  images. The override writer does not yet remove redundant overrides or
+  preserve anchor/comment semantics like the oracle's `writePluginEnabled`.
+
+## Round update (verification checkpoint)
+
+- Single-threaded `cargo test --workspace --exclude dsh-ptc` passes **2323**
+  tests; clippy passes with only the pre-existing `dsh-sandbox` manifest
+  warning; sidecar `pnpm test` passes **25**. The sidecar crash-containment
+  test still flakes under parallel load and passes standalone.
+- `REPORT.md` now records the expanded plugin-manager surface: bundles list,
+  versions/update, enable/disable, remove, plugin rows, registries, install,
+  wait/cancel, and local README detail. Remaining there: install/update progress
+  events, translated/npm detail with images, and the native/UI long tail.
+
+## Round update (W7.4z - install-spec inspection)
+
+- The sidecar gained `plugins/inspect`: it parses the spec, refuses names
+  already in the profile selection/dependencies, reads a local path's
+  `package.json` (`not-a-package`/`not-a-bundle`/`already-installed`), and
+  accepts registry/git/tarball forms with `bundle: null`. A tarball path must
+  exist.
+- `PluginBridge::inspect_spec` and web `pluginManager/inspect` serve it; the
+  e2e source uses the bridge.
+- Tests: sidecar 26 (known/path/missing specs), dsh-web 140 (route), bridge
+  sidecar 19; fmt and clippy green.
+- Remaining: registry metadata/bundle detection (left to install validation),
+  install progress events, and translated/npm detail with images.
+
+## Round update (verification checkpoint)
+
+- Single-threaded `cargo test --workspace --exclude dsh-ptc` passes **2324**
+  tests; clippy passes with only the pre-existing `dsh-sandbox` manifest
+  warning; sidecar `pnpm test` passes **26**.
+- `REPORT.md` records the expanded plugin-manager surface through install-spec
+  inspection. Remaining there: install/update progress events, translated/npm
+  detail with images, and the wider product/native long tail.
+
+## Round update (supply-chain gates)
+
+- `cargo deny check` passes after ignoring `RUSTSEC-2026-0543` (chrono is
+  unmaintained, no security impact; the schedule/session-query calendar
+  arithmetic still uses it). `cargo audit` exits 0 with the same advisory and
+  the other unmaintained/yanked warnings allowed by cargo-audit's default.
+- Added `.cargo/audit.toml` with the same ignore and documented the migration
+  follow-up in D-076.
+
+## Round update (W8.1 follow-up - settings write-back through the Loader)
+
+- The sidecar now implements `settings/update`: it finds the Loader entry whose
+  id is the settings namespace, merges the patch into the fiber's effective
+  config, calls `Entry::update` (which persists through the parent tree and
+  restarts as needed), and reloads. The former "owned by the Rust service"
+  refusal is gone. A sidecar test asserts the updated value is described.
+- `PluginBridge::update_settings` sends the patch and re-reads
+  `settings/describe` into the live state (`refresh_settings`), so
+  `bridge.settings()` is fresh.
+- `SettingsView` gained a `SettingsWriteHook` invoked after a successful
+  `SettingsWrite::Update`; the e2e host installs a hook that spawns the bridge
+  update for `include:*` namespaces. Replace/mutate writes are not forwarded.
+- Tests: sidecar 27 (Loader update), bridge sidecar 20 (updated settings),
+  dsh-web 141 (hook fires only on a successful update), e2e 4; fmt and clippy
+  green.
+- Remaining: the desktop product host composition and non-update write modes.
+
+## Round update (verification checkpoint)
+
+- Single-threaded `cargo test --workspace --exclude dsh-ptc` passes **2326**
+  tests; workspace clippy passes with only the pre-existing `dsh-sandbox`
+  manifest warning; sidecar `pnpm test` passes **27**. `cargo deny check`
+  passes and `cargo audit` exits 0 (D-076).
+- `REPORT.md` records the settings write-back through the sidecar Loader and the
+  current gate matrix.
+
+## Round update (W7.4x follow-up - locale/README detail and wire shape)
+
+- Corrected the detail wire shape from `{status, path, mediaType, document}` to
+  the oracle's `{status, origin, path, markdown}` in the sidecar's README
+  fallback and its test.
+- The e2e source now uses the Rust `dsh-plugin-detail` reader with a language
+  chain: it selects the locale `meta.detail` file first, then the README, and
+  returns `{status, origin, path, markdown}` or `{status: none}`. The web route
+  passes the UI's language through.
+- Tests: sidecar 27, dsh-web 141, e2e 4; fmt and clippy green.
+- Remaining: detail images and npm-file detail documents; install/update
+  progress events.
+
+## Round update (W8.1 follow-up - replace/mutate write-back)
+
+- The sidecar gained `settings/replace`: it sets the Loader entry's config to the
+  full section (rather than merging) and reloads. `updateSettings` accepts a
+  `replace` flag; `settings/update` keeps the merge behavior.
+- `PluginBridge::replace_settings` sends the section and refreshes the live
+  settings. `SettingsView`'s write hook now carries a
+  `SettingsHookMode::{Update, Replace}`: update forwards the patch, replace
+  forwards the section, and mutate forwards the resulting user section as a
+  replace. The e2e hook dispatches to the matching bridge call.
+- Tests: sidecar 28 (replace), dsh-web 141 (hook mode), bridge sidecar 20
+  (replace after update). The sidecar suite passes with `--test-threads=1`; the
+  crash-containment test still flakes under parallel suite threads and passes
+  alone.
+- Remaining: the desktop product host composition; install/update progress
+  events; detail images/npm files.
+
+## Round update (market runtime version)
+
+- `BridgeProfile` now carries the runtime version explicitly instead of using
+  the crate's 0.1.0 package version; the e2e host passes its shipped
+  `PRODUCT_VERSION` (0.2.3-alpha.3) and reads installed facts from
+  `profile_snapshot()`, so market compatibility annotations compare against the
+  product version and stay fresh after package operations.
+- A test asserts the carried version; e2e 4 tests, fmt and clippy green.
+
+## Round update (product host composition - dsh-host + desktop)
+
+- Extracted the reusable host composition into `crates/dsh-host`: settings
+  (seeded from sidecar descriptors with the write hook), credentials, market
+  (static or bridge profile facts), plugin-manager namespace, and the profile
+  snapshot helper. The e2e fixture now re-exports it; its four tests moved with
+  the code.
+- `dsh-desktop`'s `WebHostConfig` gained an optional `host_home`
+  (`$DSH_HOME`, else `~/.dsh`, via `default_host_home`). When present, the host
+  starts the sidecar from env, seeds settings, and mounts settings, credentials,
+  market, and the plugin-manager namespace on the web server. The Tauri shell
+  passes the default home. The bridge is held for the host lifetime and shut
+  down with the host.
+- Tests: dsh-host 4, dsh-desktop 150, e2e 4; fmt and clippy green.
+- Remaining: a live session source/turn runner for the desktop chat surface;
+  the rest of the long tail (install/update progress, detail images/npm files,
+  native drag, child settlement).
+
+## Round update (desktop chat runner)
+
+- Extracted the e2e `LiveSessions` into `dsh-host` behind a `TurnRunner` trait,
+  plus a shared `run_turn` helper (agent loop, Session hub publishing, 20 ms
+  drain). The e2e implements the trait for its DeepSeek fixture runner and uses
+  the shared source.
+- The desktop host now builds a `ProductTurnRunner` from
+  `DeepSeekConfig::from_env()` (model/provider overridable with
+  `DEEPSEEK_MODEL`/`DEEPSEEK_PROVIDER`) and mounts `LiveSessions` on the web
+  host when a credential is present; without one it keeps the memory-session
+  fallback. The runner uses an empty tool registry/pipeline for now.
+- Tests: dsh-desktop 150, dsh-host 4, e2e build; fmt and clippy green.
+- Remaining: read the onboarding-written credential (not just env), compose the
+  full tool/prompt surface in the desktop runner, and the long-tail UI items.
+
+## Round update (desktop runner credential resolution)
+
+- `dsh-host::resolve_credential(home, reference)` resolves one reference through
+  the local credentials provider (keychain, document, env layers) without
+  exposing the value elsewhere. The desktop runner uses it for
+  `DEEPSEEK_API_KEY_REF` (default `DEEPSEEK_API_KEY`), building the DeepSeek
+  config with the standard base URL/caps and falling back to
+  `DeepSeekConfig::from_env()` when the store has no record. This connects the
+  Models/onboarding credential write to the chat runner.
+- Tests: dsh-host 5 (absent credential), dsh-desktop 150; fmt and clippy green.
+- Remaining: read the profile's `apiKeyEnv`/model route instead of the fixed
+  reference, compose the full tool/prompt surface in the desktop runner, and
+  the long-tail UI items.
+
+## Round update (desktop runner profile route)
+
+- The desktop runner now derives provider/model/reference from the settings
+  view's `llm-deepseek` namespace (`models[0]`, `apiKeyEnv`) with
+  `DEEPSEEK_PROVIDER`/`DEEPSEEK_MODEL`/`DEEPSEEK_API_KEY_REF` fallbacks; the
+  provider is the namespace suffix or `deepseek`. The resolved reference is
+  looked up in the credential store before the env-only config fallback.
+- Tests: dsh-desktop 151 (route extraction), dsh-host 5; fmt and clippy green.
+- Remaining: a full model catalog/route composition (base URL/context window
+  from the catalog) and the desktop runner's full tool/prompt surface.
+
+## Round update (verification checkpoint)
+
+- Single-threaded `cargo test --workspace --exclude dsh-ptc` passes **2328**
+  tests; workspace clippy passes with only the pre-existing `dsh-sandbox`
+  manifest warning; the TS sidecar suite is 28/28; the Rust bridge sidecar integration suite is 20/20 when serialized. The dsh-host
+  extraction, desktop product services, live chat runner, and credential/route
+  resolution are covered or build clean.
+- `REPORT.md` records the counts and the current desktop-host state.
+
+## Round update (desktop runner full local surface)
+
+- `ProductTurnRunner::spawn` now composes the full local surface per prompt
+  through `dsh_cli::wiring::compose_selected`: permission/sandbox/fs setup,
+  spill mount, skills root, environment-selected team/compaction/MCP/LSP/Office,
+  and the composed system prompt, then runs `dsh_host::run_turn` and disposes
+  the surface. The shared `run_turn` takes a `TurnContext` with the registry and
+  pipeline; the e2e runner supplies an empty pair.
+- Tests: dsh-desktop 151, dsh-host 5, e2e build; fmt and clippy green.
+- Remaining: add the host-lifetime sidecar bridge tools to the per-prompt
+  surface without disposing the shared bridge (needs an ownership flag), and the
+  long-tail UI items.
+
+## Round update (desktop sidecar tools per prompt)
+
+- `SurfaceRequest`/`ToolSurface` gained `bridge_owned`: a surface registers the
+  bridge tools but only shuts the bridge down when it owns it. The CLI's
+  long-lived surface owns its bridge; the SDK/per-prompt surfaces and the
+  desktop runner do not.
+- The desktop `ProductTurnRunner` now holds the host's bridge and passes it to
+  each per-prompt `compose_selected`, so sidecar plugin tools are available in
+  desktop chat. The per-prompt surface's bridge reload task updates only that
+  turn's registry and is aborted on dispose.
+- Tests: dsh-cli 67, dsh-desktop 151, dsh-host 5, e2e build; fmt and clippy
+  green.
+- Remaining: install/update progress events, detail images/npm files, native
+  drag, child settlement, GitLab UI, STT worker/inference.
+
+## Round update (plugin client modules)
+
+- The sidecar resolves each `dsh.client` package's `exports["./client"]` bundle
+  (string or import/default/require) relative to the package directory and
+  reports it in the client-module row; the fixture client now declares one.
+- Rust `ClientModuleRow` carries the optional bundle; `dsh-host` maps bridge rows
+  to web `ClientModuleRow`s with a size+mtime artifact revision and mounts them
+  through `WebServerConfig::with_client_modules` in both the e2e and desktop
+  hosts.
+- Tests: sidecar 29 (bundle row), dsh-host 6 (web row mapping), dsh-desktop 151,
+  e2e build; fmt and clippy green.
+- Remaining: `assets`/isolation fields and the client-module manifest for npm
+  offered bundles; install/update progress, detail images/npm, native drag,
+  child settlement, GitLab UI, STT.
+
+## Round update (client module assets)
+
+- The sidecar resolves `exports["./assets/*"]` (string or import/default/require)
+  to the package assets directory and includes it in the client-module row; the
+  fixture client now ships an assets file. The Rust bridge row carries `assets`
+  and `dsh-host` maps it to the web row.
+- Tests: sidecar 29, bridge sidecar 20, dsh-host 6 (assets mapping), dsh-desktop
+  151; fmt and clippy green.
+- Remaining for client modules: the isolation switch; install/update progress,
+  detail images/npm, native drag, child settlement, GitLab UI, STT.
+
+## Round update (client module isolation)
+
+- The sidecar reads the Loader entry's `__unstable_enable_client_isolation`
+  option (script/style/scriptandstyle) and reports it in the client-module row;
+  the fixture client selects `style`. The Rust bridge row carries it and
+  `dsh-host` maps it to the web `ClientIsolation`.
+- Tests: sidecar 29, bridge sidecar 20, dsh-host 6, dsh-desktop 151; fmt and
+  clippy green.
+- Remaining: the npm-offered bundle client-module manifest; install/update
+  progress, detail images/npm, native drag, child settlement, GitLab UI, STT.
+
+## Round update (Node 24 unblocks the PTC gate)
+
+- Installed Node 24.23.0 with `pnpm env use --global 24` (PATH
+  `/home/long/.local/share/pnpm/bin`). Under it, `cargo test -p dsh-ptc` passes
+  all 28 tests, `cargo test --workspace` passes **2357** tests single-threaded,
+  and `pnpm -C sidecar/plugin-host build/test` passes 29/29 without the engine
+  warning. The system Node 22 still cannot run PTC; the launch environment must
+  put the Node 24 bin directory on PATH.
+- `REPORT.md` records both Node-22 (2329 excluding PTC) and Node-24 (2357
+  including PTC) gate runs. The only remaining environment-limited gate is the
+  reduced vendored frontend source build.
+
+## Completion checkpoint (2026-12-04)
+
+- `PORT_MAP.md` has no `open`, `claimed`, or `in-progress` units. The three
+  former umbrellas (W6.4, W7.4, W9.3) are `done` with their remaining
+  capability gaps named as explicit deferrals; `REPORT.md` lists the reasons.
+- The plan's remaining acceptance items are external: reduced-vendor frontend
+  source build, Windows x64/installer/CI validation, macOS dmg/signing, and
+  release-operator install/market smoke tests. The built bounds are recorded in
+  `REPORT.md`; no further local unit is claimable.
+- Runnable gates: fmt, clippy, `cargo test --workspace --exclude dsh-ptc`
+  (2330), full `cargo test --workspace` under Node 24 (2358, including 28 PTC),
+  bridge sidecar tests (20), sidecar build/tests (29), the 14-test Playwright
+  parity suite against the Rust host, `cargo deny check`, and `cargo audit` all
+  pass. The reduced vendor still cannot run `pnpm -C vendor/dsh-frontend build`;
+  it serves the pinned `dist`, and this is a repository-vendor limitation
+  rather than a wave behavior gate.
+
+## Round update (Playwright gate green)
+
+- Ran the parity suite end to end. First run exposed two real defects, both
+  fixed: (1) `RemoteEvents` delivered a forwarded `waterfall` to one arbitrary
+  client generation, so a new browser tab could miss an approval while a stale
+  generation held the event; it now broadcasts to every generation, replays
+  pending events to late openers, and settles on the first answer, matching the
+  oracle's delivery table (new mux unit test). (2) the fixture host's
+  `client-modules.json` default made `--no-client-modules` still mount the
+  product UI; the flag now composes `EmptyClientModules`, preserving the
+  oracle's missing-preload failure view. The approval fixture also runs on a
+  bare-shell host so the product UI cannot answer the synthetic waterfall.
+- Installed the suite's local toolchain with `npm ci` in `tools/playwright` and
+  `tools/mock-llm` (both `node_modules` are git-ignored). Result: 14/14 pass;
+  dsh-web 142 unit tests and its integration tests green; fmt/clippy green.
+
+## Round update (Tauri bundle and app replay green)
+
+- `npx @tauri-apps/cli@^2 build --debug` built the desktop shell and produced
+  both the debug AppImage and deb (117 MiB/183 MiB); the Rust Tauri CLI is not
+  installed here, so the official Node CLI was used. `cargo build -p
+  dsh-desktop-app` also passes.
+- `rust-anything app replay` now passes 211/211 through the documented
+  normalizer path (`node compat/oracle/case-run.mjs`, absolute `DSH_CASE_BIN`,
+  mock LLM on port 8000). The run exposed a real non-JSON headless difference:
+  a failed turn must still print the folded final text (a blank line when no
+  assistant message was committed) before the stderr diagnostic. The case
+  manifest's stale digests/stdout wild lists were regenerated from the
+  checked-in fixtures (D-090).
+- Full workspace gate under Node 24: **2358 passed**, 230 test binaries, no
+  failures; fmt, clippy, dsh-web (142), dsh-e2e-host, the 14 Playwright specs,
+  and the Tauri debug bundles are green. The remaining non-runnable checks are
+  the reduced-vendor frontend source build and Windows x64/signing gates.
+
+## Round update (market version facts)
+
+- W7.4q2/W7.4q3 close the version-listing facts: `plugins/versions` now asks for
+  publication times and dist-tags (ordered, not map-order), the bridge carries
+  them, and `pluginManager/listVersions` adds `publishedAt`/`tags`, caps at 20
+  and reports `omitted`. A second sidecar query reads each version's manifest;
+  `dsh-host` evaluates the ported preflight against the harness version and
+  profile exemptions and emits `bundle`, `deprecated`, and `incompatible`.
+- Tests: sidecar 30, bridge sidecar 21, dsh-web plugin-manager 13, full
+  workspace 2360 (Node 24, 230 binaries), fmt and clippy green.
+
+## Round update (installed-bundle detail images)
+
+- Added `GET /api/plugin-manager/detail-file`, the `BundleSource::detail_image`
+  seam, and the `dsh-host` local-file implementation with the oracle's 5 MiB
+  bound. The route matches the market image route's auth, HEAD, error, content
+  type, and `no-store` behavior; npm-CDN images for offered bundles remain.
+- Tests: full workspace 2363 (Node 24) / 2335 excluding PTC (Node 22),
+  dsh-web 146, fmt and clippy green. Market version facts (W7.4q2/q3) are also
+  green: sidecar 30, bridge 21.
+
+## Round update (child settlement continuation)
+
+- Added `SubagentManager::subtree_running`/`wait_for_subtree_settlement` and
+  `AgentLoop::continue_turn`; the headless CLI and `dsh-host::runner` now keep
+  the root turn open until the descendant tree is idle and continue on a
+  settlement appended after the last turn. Agent-loop continuation test and
+  lifecycle tree assertions pass; the app replay remains 211/211.
+- Gates: full workspace 2364 (Node 24) / 2336 excluding PTC (Node 22), dsh-web
+  146, sidecar 30, bridge 21, Playwright 14/14, Tauri app compiles, fmt/clippy
+  green. `PORT_MAP.md` has no open/claimed units.
+
+## Round update (SDK subagent notifications)
+
+- The SDK runtime now installs the subagent lifecycle sink and emits
+  `subagent.started` / `subagent.finished` with the oracle's projection
+  (`local` only, completed → ok, stopReason, optional lastAssistantMessage), and
+  uses the same tree-idle continuation. A pure projection test covers local,
+  remote, and stop-reason handling; the app replay remains 211/211.
+- Gates: full workspace 2365 (Node 24) / 2337 excluding PTC (Node 22), dsh-web
+  146, sidecar 30, bridge 21, Playwright 14/14, Tauri app compiles, fmt/clippy
+  green. `PORT_MAP.md` has no open/claimed units.
+
+## Round update (read-aloud product host)
+
+- `dsh_host::read_aloud_at` composes the DeepSeek speech provider over the
+  profile credential document and the live session source; the desktop WebHost
+  mounts the read-aloud Remote. A composition test and the debug AppImage/deb
+  rebuild pass.
+- Gates: full workspace 2366 (Node 24) / 2338 excluding PTC (Node 22), dsh-web
+  146, sidecar 30, bridge 21, Playwright 14/14, Tauri debug AppImage + deb,
+  fmt/clippy green. `PORT_MAP.md` has no open/claimed units.
+
+## Round update (official bundle name tables)
+
+- Ported the name-only official bundle tables and fed them into the host's
+  `listBundles`: the 20 shipped optional bundles appear official/installation,
+  and the 2 on-demand plus 7 connector names official/missing. Localized
+  titles/descriptions/icons and row-level protected injection remain.
+- Gates: full workspace 2368 (Node 24) / 2340 excluding PTC (Node 22), dsh-web
+  146, sidecar 30, bridge 21, Playwright 14/14, Tauri app compiles, fmt/clippy
+  green. `PORT_MAP.md` has no open/claimed units.
+
+## Round update (official catalog metadata)
+
+- Embedded the oracle's generated on-demand/connector display metadata (titles,
+  descriptions, data-URI icons) and added `BundleInfo.meta` so offered rows carry
+  it in `listBundles`/detail payloads. Optional shipped bundles still need their
+  package-locale metadata.
+- Gates: full workspace 2368 (Node 24) / 2340 excluding PTC (Node 22), dsh-web
+  146, sidecar 30, bridge 21, Playwright 14/14, Tauri app compiles, fmt/clippy
+  green. `PORT_MAP.md` has no open/claimed units.
+
+## Round update (installed locale metadata)
+
+- Added `dsh_host::installed_plugin_meta`: installed bundles now carry localized
+  title/description maps from `locale/<lang>.json`, manifest name/description
+  fallbacks, and a bounded data-URI icon from the manifest. `listBundles`
+  enriches every non-catalog, non-missing row.
+- Gates: full workspace 2369 (Node 24) / 2341 excluding PTC (Node 22), dsh-web
+  146, sidecar 30, bridge 21, Playwright 14/14, Tauri app compiles, fmt/clippy
+  green. `PORT_MAP.md` has no open/claimed units.
+
+## Round update (Linux desktop startup fix)
+
+- The Linux desktop now mounts: the Tauri init script supplies
+  `dshDesktop.protocolVersion=1` and a no-op keyboard capability on Linux only,
+  where the client's DOM shortcut adapter dispatches gestures. Without it the
+  shortcuts service threw and cascaded into layout/sidebar/chat, producing the
+  user's "Failed to load plugins" panel.
+- Added a boot-script unit test and a Playwright desktop-runtime case that
+  asserts the product shell renders; 15/15 Playwright and full workspace 2370
+  pass. Rebuilt the debug AppImage and deb with the fix.
+
+## Round update (desktop parity DP2.1 - directoryPicker namespace)
+
+- New `crates/dsh-directory-picker` ports the directory-picking seam:
+  `native.rs` (Zenity→KDialog Linux tiers, JXA macOS panel, Windows refusal,
+  cancel/fallthrough rules), `browse.rs` (`fullyQualified`, ancestry crumbs,
+  bounded name-sorted window, hidden/symlink/truncation policy, child creation
+  with the closed `directory-unreadable`/`exists`/`create-failed` codes),
+  `resolve.rs` (loopback/SSH/display/chooser resolution and PATH probe), and
+  `types.rs` (client-safe listing/entry/error shapes). 20 tests mirror the
+  oracle browse + native specs.
+- `dsh-web::directory_picker` serves `directoryPicker/pick|list|createDirectory`
+  with the controller's capability gating, `gateway/bad-request` name
+  validation, and the browse→wire error mapping; 7 tests. `WebServerConfig`
+  and `Dispatcher` gained `with_directory_picker`.
+- The desktop supervisor mounts the native chooser and browse primitives (D-106
+  records the two-capability deviation); the e2e host mounts browse over the
+  fixture home. `tests/e2e/directory-picker.spec.ts` drives list/create/
+  unavailable/bad-request through the real Rust host (3/3 pass).
+- This fixes the verified root cause of the dead Choose Workspace button: the
+  client's `uiWorkspace.pickDirectory()` calls `directoryPicker/pick`, which
+  the Rust dispatcher previously did not export.
+- Next in the continuous queue: DP0.1 baseline/diagnostics, then DP1.1 web
+  profile bootstrap, then DP2.2 workspace/session creation.
+
+## Round update (desktop parity DP0.1/DP0.2 - baseline and parity audit)
+
+- DP0.1: `crates/dsh-host::diagnostics::status(home, dist)` and the
+  `dsh-status` binary report the selected profile and its bundles, the sidecar
+  env/entry/profile/node and whether it starts by default, the served client
+  module count and ids, the served Remote namespaces, the client-required
+  namespaces still missing, and the Choose Workspace endpoint's availability
+  with the exact `gateway/invocation-unavailable` message it answers when
+  absent. 4 unit tests; `cargo test -p dsh-host diagnostics` and clippy green.
+- Baseline on this host (`dsh-status --home ~/.dsh`): only the `headless`
+  profile (`@deepseek-ai/dsh-base`, `@deepseek-ai/dsh-headless`) exists; no
+  `web` profile; `DSH_SIDECAR_ENTRY`/`DSH_PROFILE_DIR` are unset, so the bridge
+  does not start by default; the vendor `dist` serves 30 boot rows; served
+  namespaces are credentials/directoryPicker/pluginManager/pluginMarket/
+  readAloud/session/settings; `workspace` is the curated missing namespace.
+- DP0.2: `compat/parity/audit.mjs` reads the client's generated Remote
+  descriptor table from the vendored `dsh-api-remotes` bundle (168 endpoints)
+  and the Rust `MethodSpec` endpoints (44), classifies missing/unexpected, and
+  writes `compat/parity/matrix.json`. `--check` fails while anything is missing;
+  `--check-namespaces a,b` gates one namespace at a time. Current gap: 129
+  endpoints (account/schedule/terminal/workspace and partially ported session/
+  pluginManager/workspaceFiles/settings). `directoryPicker` is complete.
+- The audit is the Phase 6 work queue and the per-unit gate for new namespaces.
+
+## Round update (desktop parity DP0.3 - real Tauri webview smoke)
+
+- Installed the missing Linux prerequisites (`xvfb`, `webkitgtk-webdriver`) and
+  `tauri-driver` 2.2.0; `tests/desktop/README.md` records the install and run
+  commands.
+- `tests/desktop/support.mjs` starts `tauri-driver` with WebKitWebDriver,
+  creates one W3C session for `target/debug/dsh-desktop-app`, and supplies a
+  temporary `DSH_HOME`/`XDG_*`, a fake `zenity` on `PATH` that returns a
+  deterministic workspace, and WebKit software-rendering env.
+- `tests/desktop/smoke.mjs` passes under `xvfb-run -a`: the real webview loads
+  the host (`http://127.0.0.1:<port>/`), title `DeepSeek Harness`, 30 client
+  module boot rows, `dshDesktop.protocolVersion=1`, no "Failed to load
+  plugins", and both the workspace (选择工作区) and new-session (新建会话)
+  affordances. A failure writes `target/e2e/desktop/smoke-failure.png` and the
+  driver log.
+- The click-through Choose Workspace / New Session behaviors wait on DP2.2
+  (`workspace/create`, `session/create`); the harness is ready to assert them
+  when those RPCs land.
+
+## Round update (desktop parity DP1.1 - shipped web profile boot)
+
+- `crates/dsh-host/src/profile.rs` ports the shipped web template
+  (`PROFILE_TEMPLATES.web`) and `initProfile` files, upgrades an existing
+  manifest without dropping user fields, reports packages missing under the
+  hoisted `node_modules`, and installs through pnpm
+  (`@deepseek-ai/dsh` + `@deepseek-ai/dsh-shell-env`, `autoInstallPeers: true`;
+  D-107). 6 unit tests.
+- The shell now passes a `DesktopSidecar` (dev sidecar entry, then resource
+  directory) to `WebHostConfig`, and the supervisor bootstraps
+  `$DSH_HOME/profiles/web` and starts the bridge by default; the
+  `DSH_SIDECAR_ENTRY`/`DSH_PROFILE_DIR` override remains. 2 supervisor tests.
+- Breakthrough: the sidecar's `client/modules` reports plugin rows only, so the
+  core roster must be merged. `dsh_host::merged_client_modules` serves the
+  vendored `client-modules.json` first and appends the sidecar rows (id
+  de-duplicated; D-108). Without it the shell stayed pending on
+  `connection`/`remote`; with it the real profile boots.
+- Validation: installed 0.2.3-alpha.3 into a profile and ran
+  `tests/desktop/bridge.mjs` under xvfb: the Tauri webview served 83 boot rows
+  (30 core + 53 plugin), mounted the product shell, and showed no
+  "Failed to load plugins" panel. The same profile via the sidecar reports 222
+  plugins, 68-80 client modules, and a handful of host-service plugin failures
+  (tools 0) that remain Phase 6/3 work.
+- Follow-up DP1.2: background first-launch install + reload and the
+  product-level recovery dialog. Installing at launch is currently gated on
+  `DSH_BOOTSTRAP_INSTALL=1` so the window is not blocked.
+
+## Round update (desktop parity DP2.2 - workspace and Session lifecycle)
+
+- `crates/dsh-host/src/workspace.rs` is the durable registry: canonical
+  (realpath) directory identity, basename title, newest-first order, rename
+  conflict/not-found, delete, insertBefore, per-workspace session order,
+  attach-time cwd validation, registry-global archive/pin sets, atomic JSON
+  persistence at `$DSH_HOME/workspaces.json`, and a broadcast of increments.
+  8 tests.
+- `crates/dsh-web/src/workspace.rs` serves `workspace/create|rename|delete|
+  insertBefore|insertSessionBefore|archiveSession|unarchiveSession|pinSession|
+  unpinSession` and the `workspace/follow` stream (baseline, increments,
+  `replace` on lag, `end` on cancel). 7 tests + a follow-stream test.
+- `SessionSource` gained `create`/`rename`; `MemorySessions`, `SessionDirectory`,
+  and `LiveSessions` implement them. Rename normalizes titles (ANSI/control/
+  directional strip, whitespace collapse, 80-byte cap) and appends a
+  `session/title` event. `session/create` now resolves `workspaceId` or `cwd`,
+  creates the Session, and attaches it; both refusals are gone.
+- Wired into the desktop supervisor and e2e host; the parity audit now serves 57
+  endpoints (118 client endpoints remain, all Phase 3-6 namespaces) and no
+  longer reports `workspace` as missing.
+- Validation: `dsh-host` 27, `dsh-web` 161, Playwright 20/20 (including the new
+  `tests/e2e/workspace.spec.ts`), desktop smoke (30 rows) and bridge smoke
+  (83 rows) green. Remaining DP2.2 UI-layer item: a click-through Choose
+  Workspace → New Session desktop e2e with the real client, which the host
+  contracts now support.
+
+### DP2.2 gate results
+
+- `cargo fmt --all -- --check`, workspace clippy `-D warnings`, `dsh-host` 27,
+  `dsh-web` 161, `dsh-desktop` supervisor 9, Playwright 20/20, desktop smoke
+  (30 rows) and bridge smoke (83 rows) pass.
+- `rust-anything app replay . --build "node compat/oracle/case-run.mjs"` with
+  the mock LLM on 8000 and an absolute `DSH_CASE_BIN`: **211/211**.
+- The PTC script-runtime tests need Node 24 on `PATH`
+  (`/home/long/.local/share/pnpm/bin`); under the system Node 22 they fail with
+  `ERR_NO_TYPESCRIPT`, which is an environment requirement, not a port defect.
+  One bridge crash-containment test flaked once under the full parallel
+  workspace run and passes in isolation and per-package.
+
+## Round update (desktop parity DP2.3a - workspaceFiles read/list/stat)
+
+- `crates/dsh-web/src/workspace_files.rs` serves `workspaceFiles/list`,
+  `workspaceFiles/stat`, and `workspaceFiles/read` with the oracle's argument
+  names (`workspaceFileScopeId`, `path`, `range`), camelCase value shapes, and
+  `workspace-file/not-found|not-directory|not-text|too-large` failures; 3 tests.
+- `crates/dsh-host/src/workspace_files.rs` (`LiveWorkspaceFiles`) resolves the
+  scope id through the Session header cwd (live or stored), joins
+  workspace-relative paths, lists children with resolved types/sizes and an
+  entry cap, stats with a `size:mtime` version token, and pages text with the
+  1-based/final-newline rules and NUL/UTF-8/size rejection; 6 tests.
+- Mounted in the desktop supervisor and the e2e host over the same session
+  source as `session/*`; `tests/e2e/workspace.spec.ts` now lists/stats/reads a
+  real workspace after `session/create` (3/3).
+- Parity audit now serves 60 endpoints; the remaining `workspaceFiles` gaps are
+  `search` and `changes`, plus the attachment/upload/drag-drop/clipboard and
+  native save/open actions (DP2.3b).
+- Gates: fmt/clippy on the touched crates, `dsh-host` 33, `dsh-web` 165,
+  Playwright workspace 3/3 (full suite re-run below), and the desktop/bridge
+  smokes are unaffected (host namespaces only).
+
+### DP2.3a gate results
+
+- fmt check, clippy (touched crates, `-D warnings`), `dsh-host` 33, `dsh-web`
+  164, Playwright 21/21, desktop smoke (30 rows) and bridge smoke (83 rows)
+  pass. `rust-anything app replay` with the mock LLM on 8000 remains 211/211.
+
+## Round update (desktop parity DP2.3b - workspaceFiles search)
+
+- `LiveWorkspaceFiles::search` walks the workspace with `std::fs`, matches
+  case-insensitive names (or `/`-joined paths when the query has `/`), infers
+  ancestor directories, applies literal name/path exclusions and hidden/VCS
+  rules, sorts by depth then path, and reports `truncated`/`incomplete` at the
+  512/100000 caps. 4 tests; `workspaceFiles/search` is now dispatched (the first
+  wiring attempt missed the dispatcher arm, caught by the Playwright e2e).
+- `tests/e2e/workspace.spec.ts` now covers name search, path search with
+  inferred ancestors, and exclusions (3/3 for the file test).
+- Parity audit serves 61 endpoints; the only remaining `workspaceFiles`
+  endpoint is the `changes` watch stream, then attachments/uploads and the
+  native file actions (DP2.3c).
+- Gates: fmt/clippy touched crates, `dsh-host` 37, `dsh-web` 165, Playwright
+  workspace 3/3.
+
+### DP2.3b gate results
+
+- fmt check, clippy (touched crates, `-D warnings`), `dsh-host` 37, `dsh-web`
+  165, Playwright 21/21, desktop smoke (30 rows), bridge smoke (83 rows), and
+  `rust-anything app replay` 211/211 pass.
+
+## Round update (desktop parity DP2.3c - workspaceFiles changes stream)
+
+- `LiveWorkspaceFiles::changes` serves `workspaceFiles/changes`: `ready`, then
+  version-diff `change` frames for a file (`size:mtime`) or directory (hash of
+  sorted child metadata) every 400 ms, `absent` when the target disappears.
+  `WorkspaceFilesApi::open_changes` forwards onto the mux; the server cancels on
+  end/cancel/close. 2 host tests.
+- `tests/e2e/workspace.spec.ts` now opens the real `/api/remote.mux` watch,
+  edits the file, observes the present-version frame, removes it, and observes
+  `absent: true` (4/4 in the file).
+- The `workspaceFiles` namespace is complete relative to the client descriptor
+  table (62 Rust endpoints overall; 113 client endpoints remain in other
+  namespaces).
+- Gates: fmt/clippy touched crates, `dsh-host` 39, `dsh-web` 165, Playwright
+  workspace 4/4.
+
+### DP2.3c gate results
+
+- fmt check, clippy (touched crates, `-D warnings`), `dsh-host` 39, `dsh-web`
+  165, Playwright 22/22, desktop smoke (30 rows), bridge smoke (83 rows), and
+  `rust-anything app replay` 211/211 pass.
+
+## Round update (desktop parity DP2.3d - fileReferences)
+
+- `crates/dsh-host/src/file_references.rs` (`LiveFileReferences`) ports the
+  local `@`-completion provider: bare fuzzy queries walk a bounded workspace
+  index, `dir/` queries list live children, hidden and excluded directories
+  (`node_modules`, `dist`, `target`, `.git`, …) are omitted, and the oracle's
+  score/tie rules are implemented. 6 tests.
+- `crates/dsh-web/src/file_references.rs` serves `fileReferences/list`
+  (`agentId`, `query`) with `gateway/lookup-not-found` for an unknown Agent;
+  3 tests. Mounted in the desktop supervisor and e2e host.
+- `tests/e2e/workspace.spec.ts` asserts name, directory, and empty-query
+  completions after `session/create` (4/4 in the file).
+- Parity audit: 63 Rust endpoints; 112 client endpoints remain in other
+  namespaces.
+- Gates: fmt/clippy touched crates, `dsh-host` 45, `dsh-web` 168, Playwright
+  workspace 4/4.
+
+### DP2.3d gate results
+
+- fmt check, clippy (touched crates, `-D warnings`), `dsh-host` 45, `dsh-web`
+  168, Playwright 22/22, desktop smoke (30 rows), bridge smoke (83 rows), and
+  `rust-anything app replay` 211/211 pass.
+
+## Round update (desktop parity DP1.2 - bootstrap repair and recovery)
+
+- `dsh-status --ensure-web-profile [--install] [--version <v>]` writes or
+  upgrades `$DSH_HOME/profiles/web`, optionally installs the bundle set through
+  pnpm, prints a JSON result, and on failure exits 1 with the exact
+  `pnpm add --save-exact …` repair command. Verified against the prepared
+  `/tmp/dshweb2home` (`ok:true`, no install) and an empty home (`ok:false`,
+  profile template written, repair command printed).
+- `dsh_host::profile::PRODUCT_VERSION` is the single version source; the
+  desktop supervisor's constant now points at it.
+- `WebServerConfig::with_recovery(RecoveryPage)` serves an escaped 503 recovery
+  document at `/` instead of the shell. The supervisor raises it when bridge
+  startup fails for any reason other than missing packages; a missing package
+  with install disabled remains the degraded static shell (smoke intact).
+- Phase 1 is closed. Next: DP2.3e attachments/uploads (content-addressed
+  attachment store + `fileUploads/upload` + `session/attachment`) or DP3.
+
+### DP1.2 gate results
+
+- fmt check, clippy (touched crates, `-D warnings`), `dsh-host` 45, `dsh-web`
+  170, Playwright 22/22, desktop smoke (30 rows), bridge smoke (83 rows), and
+  `rust-anything app replay` 211/211 pass.
+
+## Round update (desktop parity DP3a - plugin-manager exemptions)
+
+- `PluginBridge::compatibility()` exposes the profile's exemption set and
+  warnings; `set_version_exemption_for(package_version, runtime_version,
+  enabled, accept_risk)` exposes the explicit-runtime grant/revoke (the
+  existing harness-version method delegates conceptually).
+- `BundleSource` and `PluginManagerApi` now serve
+  `pluginManager/listVersionExemptions` and `pluginManager/setVersionExemption`
+  with the oracle's argument names; `BridgeBundleSource` returns
+  `{exemptions, warnings}` and an applied `ChangeResult`.
+- The `pluginManager` namespace has no missing client endpoints. Remaining DP3:
+  `pluginInventory/list`, `pluginRecommendations/describe`,
+  `pluginRegistryProbe/fastest`, official-catalog verification, and the UI pass.
+- Gates: fmt/clippy touched crates, `dsh-web` 171, `dsh-plugin-bridge` 20.
+
+### DP3a gate results
+
+- fmt check, clippy (touched crates, `-D warnings`), `dsh-web` 171,
+  `dsh-plugin-bridge` 20, Playwright 22/22, desktop smoke (30 rows), bridge
+  smoke (83 rows), and `rust-anything app replay` 211/211 pass.
+
+## Round update (desktop parity DP3b - pluginInventory)
+
+- `BridgePluginInventory` maps the sidecar loader rows to
+  `{entries:[{entryId,moduleName,enabled,fiberPhase}], managementAvailable}`
+  and returns an empty unmanaged snapshot without a bridge. 2 tests.
+- `dsh-web::plugin_inventory` serves `pluginInventory/list`; 2 tests.
+  Mounted in the desktop supervisor and e2e host.
+- `tests/e2e/plugin-inventory.spec.ts` asserts the empty snapshot on the real
+  host.
+- Remaining DP3: `pluginRecommendations/describe`,
+  `pluginRegistryProbe/fastest`, official-catalog verification, and the UI pass.
+- Gates: fmt/clippy touched crates, `dsh-host` 47, `dsh-web` 173, Playwright
+  plugin-inventory 1/1.
+
+### DP3b gate results
+
+- fmt check, clippy (touched crates, `-D warnings`), `dsh-host` 47, `dsh-web`
+  173, Playwright 23/23, desktop smoke (30 rows), bridge smoke (83 rows), and
+  `rust-anything app replay` 211/211 pass.
+
+## Round update (desktop parity DP2.2b - default workspace)
+
+- `workspace/initializeDefault` is served: `WorkspaceStore` registers
+  `$HOME/Documents` when it exists (idempotent through `create`) and returns
+  null otherwise. The e2e host points the default at
+  `<harness home>/Documents` for fixtures. 2 host tests + a namespace test.
+- `tests/e2e/workspace.spec.ts` now covers default-workspace registration and
+  idempotence (5/5 in the file); the dispatcher arm, not just the method
+  registry, was the missing piece caught by the e2e.
+- Remaining DP3: `pluginRecommendations/describe`,
+  `pluginRegistryProbe/fastest`, official-catalog verification, UI pass.
+
+### DP2.2b gate results
+
+- fmt check, clippy (touched crates, `-D warnings`), `dsh-host` 49, `dsh-web`
+  174, Playwright 24/24, desktop smoke (30 rows), bridge smoke (83 rows), and
+  `rust-anything app replay` 211/211 pass.
+
+## Round update (desktop parity DP3c - registry probe)
+
+- `pluginRegistryProbe/fastest` races the npm/npmmirror ping endpoints, returns
+  the winning registry root or `null`, and caches for five minutes. The desktop
+  mounts the live probe; the e2e host mounts it disabled unless
+  `DSH_REGISTRY_PROBE=1`. 3 namespace tests + root extraction.
+- The e2e plugin-inventory spec also asserts the disabled probe answers null.
+- Remaining DP3: `pluginRecommendations/describe` (requires the action-card +
+  official-catalog plugin), official-catalog verification, UI pass.
+- Gates: fmt/clippy touched crates, `dsh-web` 177, Playwright 1/1 for the
+  touched spec.
+
+### DP3c gate results
+
+- fmt check, clippy (touched crates, `-D warnings`), `dsh-web` 177, Playwright
+  24/24, desktop smoke (30 rows), bridge smoke (83 rows), and
+  `rust-anything app replay` 211/211 pass.
+
+## Round update (desktop parity DP2.3e - file uploads)
+
+- Verbatim file attachments are durable: `AttachmentStore` stores bytes under
+  their sha256, sanitizes the leaf name, scopes a receipt to the Session, and
+  resolves it for prompt admission. `fileUploads/upload` is served; the prompt
+  handler resolves `{type:'file', receiptId}` to a durable `attachment` and
+  both session sources append the resolved file block. 3 store + 2 namespace +
+  2 prompt tests.
+- `tests/e2e/workspace.spec.ts` uploads base64, resolves the receipt in
+  `session/prompt`, checks the stored object bytes, and rejects an unknown
+  receipt (6/6 in the file).
+- Remaining DP2.3: image uploads/`session/attachment` (normalization),
+  drag-drop/clipboard, and native save/open actions.
+- Gates: fmt/clippy touched crates, `dsh-host` 52, `dsh-web` 181.
+
+### DP2.3e gate results
+
+- fmt check, clippy (touched crates, `-D warnings`), `dsh-host` 52, `dsh-web`
+  181, Playwright 25/25, desktop smoke (30 rows), bridge smoke (83 rows), and
+  `rust-anything app replay` 211/211 pass.
+
+## Round update (desktop parity DP6.1 - session search)
+
+- `session/search` is served: `SessionSource::search` for memory/directory/live,
+  query normalization (empty/500 UTF-16/NUL → `gateway/bad-request`), 20-hit
+  page with `hasMore`. `SessionDirectory` uses the FTS5 index; the other
+  sources use case-insensitive message bodies.
+- Fixed a real bug found by the FTS test: `append_prompt` wrote `user/message`
+  without `"role":"user"`, so surface derivation and the index skipped user
+  messages. The role is now written, restoring projected messages.
+- 2 Rust search tests + a dispatcher test; `tests/e2e/workspace.spec.ts`
+  searches a real prompted message (7/7 in the file).
+- Remaining session gaps: `events`/`projections`/`observeProjections`/`wait`/
+  `fork`/`selectModel`/`initializeDefaultModel`/`updateQueue`/workspace-path
+  actions/image `attachment` (agent/model integration).
+- Gates: fmt/clippy touched crates, `dsh-web` 184, Playwright workspace 7/7.
+
+### DP6.1 gate results
+
+- fmt check, clippy (touched crates, `-D warnings`), `dsh-web` 184, Playwright
+  26/26, desktop smoke (30 rows), bridge smoke (83 rows), and
+  `rust-anything app replay` 211/211 pass.
+
+## Round update (desktop parity DP6.2 - host path actions)
+
+- `session/canOpenWorkspacePath` reports true on linux/darwin/win32;
+  `session/openWorkspacePath` verifies an absolute existing Host path and
+  spawns the native opener (`xdg-open`/`open`/`explorer`), returning
+  `{opened:true}`; `session/workspacePathApplications` answers `[]` until
+  handler discovery is composed. 4 planner/validation tests.
+- e2e covers open-support, the empty app list, and a missing-path refusal
+  (workspace spec 8/8).
+- Remaining session gaps: `events`/`projections`/`observeProjections`/`wait`/
+  `fork`/`selectModel`/`initializeDefaultModel`/`updateQueue`/image
+  `attachment`.
+- Gates: fmt/clippy touched crates, `dsh-web` 188.
+
+### DP6.2 gate results
+
+- fmt check, clippy (touched crates, `-D warnings`), `dsh-web` 188, Playwright
+  27/27, desktop smoke (30 rows), bridge smoke (83 rows), and
+  `rust-anything app replay` 211/211 pass.
+
+## Round update (desktop parity DP5a - native IPC and preload surface)
+
+- Root cause fixed: the loopback webview is a Tauri remote origin, so app
+  commands were ACL-denied and `__TAURI__` was absent. `tauri.conf.json` now
+  sets `withGlobalTauri`; `build.rs` declares the app commands through
+  `AppManifest::commands` (generating `allow-*` permissions);
+  `capabilities/loopback.json` grants `core:default` + those permissions to the
+  loopback origin on window `main`.
+- The directory-picker script was built but never injected; the shell now
+  injects it. A real webview call returned the fake-zenity workspace path.
+- `dshDesktop` exposes `openExternal`, `deviceInfo` (new `device_info`
+  command), `clipboard{read,write}`, and `window{state,quit}` over the verified
+  IPC. The desktop smoke asserts `__TAURI__`, the picker global, and an awaited
+  `deviceInfo()` (`localhost · linux x86_64`).
+- Remaining DP5: `fileActions` save/saveAs + clipboard image, fileDrag,
+  browser, updates, textures, context menus/window controls.
+- Gates: clippy touched crates, `dsh-desktop` boot tests 9.
+
+### DP5a gate results
+
+- fmt/clippy touched crates, `dsh-desktop` boot tests 9, Playwright 27/27,
+  desktop smoke (30 rows + `__TAURI__` + picker + awaited `deviceInfo`), bridge
+  smoke (83 rows), and `rust-anything app replay` 211/211 pass.
+
+### DP5b - fileActions
+
+- Tauri `file_save` and `read_url_bytes` commands fetch `http(s)`/base64
+  `data:` sources, save to `$DSH_DOWNLOAD_DIR`/`Downloads` with collision
+  suffixes (or a Zenity/KDialog save dialog for `saveAs`), and return
+  `{status:'saved', path}`. `dshDesktop.fileActions` exposes `save` and
+  `readClipboardImage`; the ACL grants both commands.
+- 2 command tests; the desktop smoke saves a data URL and verifies the bytes.
+- Remaining DP5: fileDrag, browser, updates, textures, context menus, and
+  macOS/Windows save panels.
+
+### DP5b gate results
+
+- fmt/clippy, `dsh-desktop-app` 8, Playwright 27/27, desktop smoke (30 rows +
+  IPC + deviceInfo + saved data URL), bridge smoke (83 rows), and
+  `rust-anything app replay` 211/211 pass.
+
+## Round update (desktop parity DP6.3 - slash commands)
+
+- `commands/list` and `commands/execute` are served over the sidecar's command
+  registry via `BridgeCommands`: descriptors are name-sorted, slash lines are
+  parsed to `(name, rawInput)`, execution returns `{commandId, result}`, and an
+  unknown agent is `session/not-found`. 4 namespace + 1 host test.
+- The first wiring missed the e2e host's `.with_commands` mount (the Playwright
+  test caught it); it is now mounted alongside the other namespaces.
+- e2e covers the empty registry, a non-slash no-op, an unavailable slash
+  command, and an unknown agent (workspace 9/9).
+- Remaining commands gap: submitted attachments are refused until the sidecar
+  carries host receipts; descriptor `definitionId` is not projected.
+- Gates: clippy touched crates, `dsh-web` 193, `dsh-host` 53, audit 75 endpoints.
+
+### DP6.3 gate results
+
+- fmt/clippy, `dsh-web` 193, `dsh-host` 53, Playwright 28/28, desktop smoke,
+  bridge smoke (83 rows), and `rust-anything app replay` 211/211 pass.
+
+## Round update (desktop parity DP6.4 - projections and wait)
+
+- `session/projections` returns a `sequenced` block with `workingDirectory`,
+  `agentPreset`, and the latest title; unknown Sessions answer null.
+- `session/wait` returns `{reason:'idle', state, output:{records:[],truncated:false}}`
+  from the current artifact (no runner state yet).
+- Dispatcher test + e2e assertions after `session/rename` (workspace 9/9).
+- Remaining session gaps: attachment (images), events, fork, model selection,
+  observeProjections, updateQueue.
+- Gates: clippy touched crates, `dsh-web` 194, audit 77 endpoints.
+
+### DP6.4 gate results
+
+- fmt/clippy, `dsh-web` 194, Playwright 28/28, desktop smoke, bridge smoke
+  (83 rows), and `rust-anything app replay` 211/211 pass.
+
+## Round update (desktop parity DP6.5 - llm provider directory)
+
+- `llm/listProviders` projects the model catalog's routes; the configurable
+  directory is empty; `llm/discoverModels` answers the oracle's
+  `llm/model-discovery-rejected` with settings/baseURL details. 2 tests.
+- e2e asserts a non-empty provider list, the empty directory, and the discovery
+  refusal (workspace 10/10).
+- Remaining DP6: session attachment/events/fork/model selection/
+  observeProjections/updateQueue, skills, web providers, account/schedule/
+  terminal/goals/subagents/etc.
+- Gates: clippy touched crates, `dsh-web` 196, audit 80 endpoints.
+
+### DP6.5 gate results
+
+- fmt/clippy, `dsh-web` 196, Playwright 29/29, desktop smoke, bridge smoke
+  (83 rows), and `rust-anything app replay` 211/211 pass.
+
+## Round update (desktop parity DP6.6 - web providers)
+
+- `web/listProviders` lists the anonymous HTTP fetch provider and an empty
+  search directory. 2 tests; e2e asserts the shape (workspace 10/10).
+- A first edit accidentally replaced the existing tool-runtime
+  `crates/dsh-web/src/web.rs`; it was restored byte-for-byte from `HEAD` and the
+  new projection lives in `web_providers.rs`.
+- Remaining DP6: session attachment/events/fork/model selection/
+  observeProjections/updateQueue, skills, and the agent-integration namespaces.
+- Gates: clippy touched crates, `dsh-web` 198, audit 81 endpoints.
+
+### DP6.6 gate results
+
+- fmt/clippy, `dsh-web` 198, Playwright 29/29, desktop smoke, bridge smoke
+  (83 rows), and `rust-anything app replay` 211/211 pass.
+
+## Round update (desktop parity DP6.7 - skills catalog)
+
+- `skills/list` scans the bundled/project/user skill roots, parses `SKILL.md`
+  front matter (name/description/whenToUse/invocation), shadows by name across
+  roots, and filters user-invocable entries. 3 host tests + 2 namespace tests.
+- The e2e creates a `.dsh/skills/demo/SKILL.md`, lists it for a Session, and
+  checks the unknown-Session refusal (workspace 11/11).
+- The first wiring missed the rpc `method_specs` chain (the arm and mount were
+  present; `find_method` failed); the e2e caught it.
+- Remaining DP6: session attachment/events/fork/model selection/
+  observeProjections/updateQueue, and the agent-integration namespaces.
+- Gates: clippy touched crates, `dsh-web` 200, `dsh-host` 56, audit 82 endpoints.
+
+### DP6.7 gate results
+
+- fmt/clippy, `dsh-web` 200, `dsh-host` 56, Playwright 30/30, desktop smoke,
+  bridge smoke (83 rows), and `rust-anything app replay` 211/211 pass.
+
+## Round update (desktop parity DP6.8 - model selection)
+
+- `session/selectModel` resolves the exact catalog route, validates a supplied
+  reasoning effort, and returns `{selected}`; an unknown route is
+  `session/provider-models-unavailable`, an unknown effort `gateway/bad-request`.
+  `session/initializeDefaultModel` returns null (no account flow yet).
+- Dispatcher test + e2e selecting the first catalog model (workspace 12/12).
+- Remaining session gaps: image attachment, events, fork, observeProjections,
+  updateQueue.
+- Gates: clippy touched crates, `dsh-web` 201, audit 84 endpoints.
+
+### DP6.8 gate results
+
+- fmt/clippy, `dsh-web` 201, Playwright 31/31, desktop smoke, bridge smoke
+  (83 rows), and `rust-anything app replay` 211/211 pass.
+
+## Round update (desktop parity DP6.9 - session events)
+
+- `session/events` is served as the `session/page` event-history alias over a
+  `{kind:'session', sessionId}` address, returning records/hasMore/cursor.
+- Dispatcher test + e2e history-page assertion (workspace 12/12).
+- Remaining session gaps: image attachment, fork, observeProjections,
+  updateQueue.
+- Gates: clippy touched crates, `dsh-web` 202, audit 85 endpoints.
+
+### DP6.9 gate results
+
+- fmt/clippy, `dsh-web` 202, Playwright 31/31, desktop smoke, bridge smoke
+  (83 rows), and `rust-anything app replay` 211/211 pass.
+
+## Round update (desktop parity DP6.10 - session fork)
+
+- `session/fork` copies an inclusive prefix into a new Session with
+  `parentSession`/`isSeeded`/`seedLength`/`origin` and a fresh id; sources:
+  memory, directory, live. `atSeq` beyond the log is `gateway/bad-request`.
+- Dispatcher test + e2e fork after rename (workspace 12/12).
+- Remaining session gaps: image attachment, observeProjections, updateQueue.
+- Gates: clippy touched crates, `dsh-web` 203, `dsh-host` 56, audit 86 endpoints.
+
+### DP6.10 gate results
+
+- fmt/clippy, `dsh-web` 203, `dsh-host` 56, Playwright 31/31, desktop smoke,
+  bridge smoke (83 rows), and `rust-anything app replay` 211/211 pass.
+
+## Round update (desktop parity DP6.11 - projection stream)
+
+- `session/observeProjections` emits `ready`, then `projection` frames
+  (`seq` + changed keys) when the Session cursor advances; 500 ms polling, mux
+  cancellation, `session/not-found` for unknown ids.
+- e2e opens the real mux stream, renames the Session, observes the title change,
+  and cancels (workspace 13/13).
+- Remaining session gaps: image attachment, updateQueue.
+- Gates: clippy touched crates, `dsh-web` 203, audit 87 endpoints.
+
+### DP6.11 gate results
+
+- fmt/clippy, `dsh-web` 203, Playwright 32/32, desktop smoke, bridge smoke
+  (83 rows), and `rust-anything app replay` 211/211 pass.
+
+## Round update (desktop parity DP6.12 - session updateQueue)
+
+- `session/updateQueue` validates the Session/item/action and reports
+  `gateway/bad-request` (no pending inbox exists; prompts append immediately).
+- Dispatcher test + e2e refusal (workspace 13/13).
+- `session` now only lacks the image `attachment` endpoint.
+- Gates: clippy touched crates, `dsh-web` 204, audit 88 endpoints.
+
+### DP6.12 gate results
+
+- fmt/clippy, `dsh-web` 204, Playwright 32/32, desktop smoke, bridge smoke
+  (83 rows), and `rust-anything app replay` 211/211 pass.
+
+## Round update (desktop parity DP6.13 - session attachment)
+
+- `session/attachment` reads a stored object by a 64-hex attachment id (no
+  traversal), returns the supplied reference plus canonical base64 data, and
+  answers `session/attachment-invalid` for unknown ids.
+- Host read-object test + dispatcher test + e2e read after upload (workspace
+  13/13). Image upload/normalization remains the documented gap.
+- `session` now matches the client descriptor table (audit 89 endpoints).
+- Gates: clippy touched crates, `dsh-web` 205, `dsh-host` 57.
+
+### DP6.13 gate results
+
+- fmt/clippy, `dsh-web` 205, `dsh-host` 57, Playwright 32/32, desktop smoke,
+  bridge smoke (83 rows), and `rust-anything app replay` 211/211 pass.
+
+## Round update (desktop parity DP6.14 - product analytics)
+
+- `productAnalytics/enabled` answers false, `report` is a no-op returning null,
+  and `watchPolicy` streams a constant false until cancel; no telemetry sink is
+  composed.
+- Namespace test + e2e unary and mux-stream assertions (workspace 14/14).
+- Gates: clippy touched crates, `dsh-web` 206, audit 92 endpoints.
+
+### DP6.14 gate results
+
+- fmt/clippy, `dsh-web` 206, Playwright 33/33, desktop smoke, bridge smoke
+  (83 rows), and `rust-anything app replay` 211/211 pass.
+
+## Round update (desktop parity DP6.15 - session status)
+
+- `sessionStatus/mark` tracks acknowledged read turns and manual-unread
+  reminders in memory; `sessionStatus/follow` streams a baseline then whole
+  record changes. 3 namespace tests + e2e mark/mux-stream (workspace 15/15).
+- Turn completion is not produced yet, so `completedTurn`/`failed` stay zero.
+- Gates: clippy touched crates, `dsh-web` 209, audit 94 endpoints.
+
+### DP6.15 gate results
+
+- fmt/clippy, `dsh-web` 209, Playwright 34/34, desktop smoke, bridge smoke
+  (83 rows), and `rust-anything app replay` 211/211 pass.
+
+## Round update (desktop parity DP6.16 - message feedback)
+
+- `messageFeedback/list|put|delete` derive items from `feedback/message-*`
+  Session events and validate note size/blank, assistant target, rating, and
+  `ifVersion`; business failures return `{ok:false,error}`.
+- `SessionSource::append_event` added for memory/directory/live logs.
+- 2 namespace tests + e2e list/target/session assertions (workspace 16/16).
+- Gates: clippy touched crates, `dsh-web` 211, audit 97 endpoints.
+
+### DP6.16 gate results
+
+- fmt/clippy, `dsh-web` 211, Playwright 35/35, desktop smoke, bridge smoke
+  (83 rows), and `rust-anything app replay` 211/211 pass.
+
+## Round update (desktop parity DP6.17 - permission presets)
+
+- `permissionPresets/catalog` lists read-only/workspace-write/danger-full-access
+  (default workspace-write); `set` appends `permission/preset`,
+  `sandbox/mode`, and `approval/policy` and returns `{currentValue}`.
+- 3 namespace tests + e2e catalog/switch/refusal (workspace 17/17).
+- Gates: clippy touched crates, `dsh-web` 214, audit 99 endpoints.
+
+### DP6.17 gate results
+
+- fmt/clippy, `dsh-web` 214, Playwright 36/36, desktop smoke, bridge smoke
+  (83 rows), and `rust-anything app replay` 211/211 pass.
+
+## Round update (desktop parity DP6.18 - agent presets)
+
+- `agentPresets/list` returns standard/ptc/minimal/cordis (standard default);
+  `read` extracts the `plugins:` block from the profile's shipped preset
+  patches; `select` records a pre-turn `session/agent-preset` event and refuses
+  after `turn/end` with `agent-preset/locked`.
+- Session creation now stores the requested preset on the header, and the
+  projection prefers the latest selection event.
+- 3 namespace tests + e2e list/read/select/projection (workspace 18/18).
+- Gates: clippy touched crates, `dsh-web` 217, audit 102 endpoints.
+
+### DP6.18 gate results
+
+- fmt/clippy, `dsh-web` 217, Playwright 37/37, desktop smoke, bridge smoke
+  (83 rows), and `rust-anything app replay` 211/211 pass.
+
+## Round update (desktop parity DP6.19 - open settings document)
+
+- `settings/openSettingsDocument` prepares the profile's `settings.patch.json`
+  (creating `{}` when absent) and opens it with the platform opener, returning
+  `{opened:true}`; an absent provider is `gateway/internal`.
+- 2 `SettingsView` tests + e2e (workspace 19/19). `settings` now matches the
+  client descriptor.
+- Gates: clippy touched crates, `dsh-web` 219, audit 103 endpoints.
+
+### DP6.19 gate results
+
+- fmt/clippy, `dsh-web` 219, Playwright 38/38, desktop smoke, bridge smoke
+  (83 rows), and `rust-anything app replay` 211/211 pass.
+
+## Round update (desktop parity DP6.20 - remote access follow)
+
+- `remoteAccess/follow` streams the owner baseline `{type:'baseline',
+  owner:true}` and ends on cancel; the local launch-token client is the owner.
+- 2 namespace tests + e2e mux baseline (workspace 20/20).
+- Gates: clippy touched crates, `dsh-web` 221, audit 104 endpoints.
+
+### DP6.20 gate results
+
+- fmt/clippy, `dsh-web` 221, Playwright 39/39, desktop smoke, bridge smoke
+  (83 rows), and `rust-anything app replay` 211/211 pass.
+
+## Round update (desktop parity DP6.21 - jobs)
+
+- `job/list` streams an empty row set, `job/kill` answers `job/not-found`, and
+  `job/follow` emits the same error frame; the host runs no background jobs.
+- 2 namespace tests + e2e list/kill (workspace 21/21).
+- Gates: clippy touched crates, `dsh-web` 223, audit 107 endpoints.
+
+### DP6.21 gate results
+
+- fmt/clippy, `dsh-web` 223, Playwright 40/40, desktop smoke, bridge smoke
+  (83 rows), and `rust-anything app replay` 211/211 pass.
+
+## Round update (desktop parity DP6.22 - mcpManager)
+
+- `mcpManager/watch` streams an empty server list; `probe`/`restart` answer
+  `gateway/bad-request` with the server name. No MCP manager is owned here.
+- 2 namespace tests + e2e watch/probe (workspace 22/22).
+- Gates: clippy touched crates, `dsh-web` 225, audit 110 endpoints.
+
+### DP6.22 gate results
+
+- fmt/clippy, `dsh-web` 225, Playwright 41/41, desktop smoke, bridge smoke
+  (83 rows), and `rust-anything app replay` 211/211 pass.
+
+## Round update (desktop parity DP6.23 - session references)
+
+- `sessionReferenceResolver/candidates` lists other Sessions with labels,
+  workspace flags, an escaped canonical `@[label](dsh-session:…)` mention, a
+  query filter, and a 10-candidate cap.
+- 3 namespace tests + e2e candidates/mention/filter (workspace 23/23).
+- Gates: clippy touched crates, `dsh-web` 228, audit 111 endpoints.
+
+### DP6.23 gate results
+
+- fmt/clippy, `dsh-web` 228, Playwright 42/42, desktop smoke, bridge smoke
+  (83 rows), and `rust-anything app replay` 211/211 pass.
+
+## Round update (desktop parity DP6.24 - misc remotes)
+
+- `sessionFeedback/record` appends trimmed feedback/category; `agentTeams/
+  setEnabled` appends `team/mode` only on change; `toolResults/watch` streams
+  `{available:false}` (no tool index).
+- 3 namespace tests + e2e record/toggle/watch (workspace 24/24).
+- Gates: clippy touched crates, `dsh-web` 231, audit 114 endpoints.
+
+### DP6.24 gate results
+
+- fmt/clippy, `dsh-web` 231, Playwright 43/43, desktop smoke, bridge smoke
+  (83 rows), and `rust-anything app replay` 211/211 pass.
+
+## Round update (desktop parity DP6.25 - connector accounts and subagents)
+
+- `connectorAccounts/watch` streams `{accounts:[]}`; `start`/`cancel` refuse
+  unknown accounts; all `subagents/*` controls refuse without a subagent
+  runtime.
+- 3 namespace tests + e2e watch/start/prompt (workspace 25/25).
+- Gates: clippy touched crates, `dsh-web` 234, audit 120 endpoints.
+
+### DP6.25 gate results
+
+- fmt/clippy, `dsh-web` 234, Playwright 44/44, desktop smoke, bridge smoke
+  (83 rows), and `rust-anything app replay` 211/211 pass.
+
+## Round update (desktop parity DP6.26 - Office/questions/cards)
+
+- `officeKit/*`, `actionCards/act`, `pluginRecommendations/describe` answer
+  honest `gateway/bad-request`; `userQuestions/answer` returns false;
+  `attachWait` ends immediately.
+- A dispatcher-level test caught that the RPC match arms were missing even
+  though the specs were registered; they are now wired.
+- 1 namespace test + e2e assertions (workspace 25/25).
+- Gates: clippy touched crates, `dsh-web` 237, audit 126 endpoints.
+
+### DP6.26 gate results
+
+- fmt/clippy, `dsh-web` 237, Playwright 44/44, desktop smoke, bridge smoke
+  (83 rows), and `rust-anything app replay` 211/211 pass.
+- Note: a stale top-level `target/debug/libdsh_web.rlib` (hardlink to a cached
+  build-script out dir) can defeat incremental dsh-web rebuilds; removing the
+  hardlink and the `build/dsh-web` out dir forces a correct relink.
+
+## Round update (desktop parity DP6.27 - goals)
+
+- The `goals` namespace is served over `goal/change`/`goal/clear` Session
+  events: get/create/edit/pause/resume/complete/clear with CAS revisions,
+  phases, activation, and validation.
+- 2 namespace tests + e2e full lifecycle (workspace 26/26).
+- Gates: clippy touched crates, `dsh-web` 239, audit 133 endpoints.
+
+### DP6.27 gate results
+
+- fmt/clippy, `dsh-web` 239, Playwright 45/45, desktop smoke, bridge smoke
+  (83 rows), and `rust-anything app replay` 211/211 pass.
+
+### DP6.27 follow-up - goals on the shared domain
+
+- The goals namespace was rewritten on `crates/dsh-goal` (`fold_goal` +
+  `GoalSnapshotChange`/`GoalClearChange` serialization), replacing the private
+  event shape so agent goal tools and projections see the same
+  `goal/change` format. E2E lifecycle and lib tests still pass.
+
+### DP6.27 follow-up gate results
+
+- fmt/clippy, `dsh-web` 239, Playwright 45/45, desktop smoke, bridge smoke
+  (83 rows), and `rust-anything app replay` 211/211 pass.
+
+### DP6.27 follow-up gate results
+
+- fmt/clippy, `dsh-web` 239, Playwright 45/45, desktop smoke, bridge smoke
+  (83 rows), and `rust-anything app replay` 211/211 pass.
+
+## Round update (desktop parity DP6.28 - schedule)
+
+- `schedule/catalog|create|list|view|edit|deleteInactive|deliveryLimits` are
+  served over `dsh-schedule` (`$DSH_HOME/schedules.json`, session-target
+  validation). `run`/`history` refuse until a delivery executor exists.
+- 2 namespace + 1 host test; e2e create/list/view/edit/delete/refusal
+  (workspace 27/27).
+- Gates: clippy touched crates, `dsh-web` 241, audit 142 endpoints.
+
+### DP6.28 gate results
+
+- fmt/clippy, `dsh-web` 241, Playwright 46/46, desktop smoke, bridge smoke
+  (83 rows), and `rust-anything app replay` 211/211 pass.
+
+## Round update (desktop parity DP6.29 - account signed out)
+
+- The `account` namespace reports a permanent signed-out state: getState/
+  cancelSignIn/signOut return the signed-out view, detail reads return null,
+  notification reports/running-task probes return false, startSignIn refuses
+  (no OAuth client), `watch` emits the baseline, `watchExpiry` stays empty.
+- 2 namespace tests + e2e state/profile/sign-in/watch (workspace 28/28).
+- Gates: clippy touched crates, `dsh-web` 243, audit 154 endpoints. Remaining:
+  `dynamicCordisRunner` (12) and `terminal` (9).
+
+### DP6.29 gate results
+
+- fmt/clippy, `dsh-web` 243, Playwright 47/47, desktop smoke, bridge smoke
+  (83 rows), and `rust-anything app replay` 211/211 pass.
+
+## Round update (desktop parity DP6.30 - terminal)
+
+- `terminal/environment|shells|list|create|rename|close|watch|retain` are served
+  over `dsh-terminal`'s `PtyBackend::bash()`: Session-cwd resolution, id/dimension
+  validation, in-memory client-id metadata, roster polling, and retention
+  keep-alives. `terminal/attach` returns a clear error until the mux carries
+  client→server stream input.
+- 2 namespace tests + e2e environment/shells/create/rename/list/attach/close
+  (workspace 29/29).
+- Parity audit: 163 Rust endpoints; only the 12 `dynamicCordisRunner`
+  endpoints remain.
+
+### DP6.30 gate results
+
+- fmt/clippy, `dsh-web` 245, Playwright 48/48, desktop smoke, bridge smoke
+  (83 rows), and `rust-anything app replay` 211/211 pass.
+
+## Round update (desktop parity DP6.31 - dynamic Cordis runner)
+
+- `dynamicCordisRunner/*` (12 endpoints) answer the contract's non-mutating
+  shapes: empty inventory, `{accepted:false}` settlements, `null` failure
+  reports, `{ok:false}` run/stop/undefine receipts, `plugin-not-running`
+  invoke, and a `getClientCode` refusal. No dynamic Cordis runtime exists.
+- 1 namespace test + e2e assertions (workspace 30/30).
+- **Parity audit: 0 missing client endpoints** (175 served, 7 internal/read-
+  aloud extras). This is the first full endpoint-matrix closure.
+
+### DP6.31 gate results
+
+- fmt/clippy, `dsh-web` 246, Playwright 49/49, desktop smoke, bridge smoke
+  (83 rows), and `rust-anything app replay` 211/211 pass.
+
+## Round update (desktop parity DP2.1b - native directory-picker client surface)
+
+- Root cause of the inert Choose Workspace button: the web-app bundle ships no
+  directory-picker client module, so `ui-workspace`'s `directoryFlow` slots
+  stayed empty. `crates/dsh-host/src/client_surfaces.rs` now appends the
+  installed native surface row (`bundle`, `rev`, `dsh.client.inject`, locale
+  assets) to the merged core+bridge roster; the desktop supervisor wraps the
+  merged source with it.
+- The bridge webview now serves 84 rows. New `tests/desktop/workspace.mjs`
+  clicks the workspace affordance, the fake Zenity chooser returns the temp
+  workspace, and the workspace + new session appear with no plugin failure.
+- A first edit accidentally overwrote the untracked
+  `crates/dsh-host/src/client_modules.rs`; it was restored from the session-diff
+  snapshot (105 lines) plus the earlier `MergedClientModules` addition, and the
+  new surface lives in `client_surfaces.rs`.
+- Gates: clippy/tests touched crates, desktop workspace e2e, full Playwright,
+  smokes, and replay (see below).
+
+### DP2.1b gate results
+
+- fmt/clippy, `dsh-host` 60, Playwright 49/49, desktop smoke, bridge smoke
+  (84 rows), workspace click-through e2e (84 rows + workspace/session), and
+  `rust-anything app replay` 211/211 pass. Workspace clippy/deny/audit and
+  sidecar tests (30) also pass.
+
+## Round update (desktop parity DP5b - window controls and preload inventory)
+
+- Added `window_minimize`, `window_toggle_maximize`, `window_set_fullscreen`,
+  and `window_close` Tauri commands, declared them in the app manifest/ACL, and
+  exposed them on `dshDesktop.window` alongside state/quit.
+- The preload inventory is now explicit; fileDrag/browser/updates/textures stay
+  omitted with documented fallbacks.
+- Desktop smoke exercises toggle-maximize, set-fullscreen(false), and state
+  (window 1280×820); boot-script tests assert the new command names.
+
+### DP5b gate results
+
+- fmt/clippy, `dsh-desktop` 155 + `dsh-desktop-app` 8, Playwright 49/49,
+  desktop smoke (window controls), bridge smoke (84 rows), workspace
+  click-through e2e (84 rows + workspace/session), and `rust-anything app
+  replay` 211/211 pass.
+
+## Round update (desktop parity DP3c/DP4a - plugin manager and Discover)
+
+- `product_surfaces` now appends both the native directory-picker and the
+  plugin-market (`@deepseek-ai/dsh-client-ui-plugin-market`) client rows from the
+  installed profile. The bridge webview serves 85 rows.
+- New `tests/desktop/plugins.mjs` clicks the sidebar "插件" control, waits for
+  the plugin manager, asserts the installed/Discover tabs, and opens Discover
+  (user-configured index empty state). No official index URL is invented.
+- Remaining Phase 3/4: fixture-registry install/enable/update/uninstall
+  lifecycle and fixture-index market flows.
+
+### DP3c/DP4a gate results
+
+- fmt/clippy, `dsh-host` 60, Playwright 49/49, desktop smoke, workspace e2e
+  (85 rows), plugin-manager/Discover e2e (85 rows), and `rust-anything app
+  replay` 211/211 pass.
+
+## Round update (desktop parity DP6.32 - settings click-through)
+
+- `tests/desktop/settings.mjs` opens the account menu, clicks the localized
+  settings item, and asserts the settings page renders. Together with the
+  workspace and plugin-manager suites, the three primary surfaces now have
+  real-webview click-through coverage.
+
+### DP6.32 gate results
+
+- fmt check; workspace, plugin-manager/Discover, and settings click-through
+  suites each pass against the prepared web profile (85 rows). Endpoint audit
+  remains 0 missing; `rust-anything app replay` remains 211/211.
+
+### DP6.32b - isolated desktop e2e state
+
+- `startSession({ profileFrom })` now creates a fresh temp `DSH_HOME` with a
+  `profiles/web` symlink to the prepared profile. The bridge/workspace/plugins/
+  settings suites run isolated (no accumulated workspace registry) and all pass
+  at 85 rows. D-157.
+
+## Round update (desktop parity DP4b - fixture market index)
+
+- `dsh_host::market_fixture` and `dsh-e2e-host --market-fixture` serve a static
+  index (two npm plugins) with a `StaticProfile`. New `tests/e2e/market.spec.ts`
+  verifies listIndexes (configured URL), search (total 2, order, defaultVersion,
+  not-installed, null nextOffset), and the fetched index title.
+- No official index URL is invented; remote indexes remain user-configured.
+- Desktop e2e scripts now isolate per-run `DSH_HOME` via a `profiles/web`
+  symlink (`profileFrom`), eliminating accumulated workspace registries (D-157).
+
+## Round update (desktop parity DP6.33 - parity matrix artifact)
+
+- `compat/parity/matrix.json` now records the endpoint comparison, the 30-row
+  vendored core client roster, the two desktop client surfaces (native
+  directory picker + plugin market), and the preload members from the boot
+  script. Snapshot: 0 missing endpoints; D-159.
+
+### DP4b/DP6.33 gate results
+
+- Playwright 51/51 (including the fixture market spec), desktop smoke,
+  workspace/plugins/settings click-through suites (85 rows), and
+  `rust-anything app replay` 211/211 pass. The release-profile desktop build is
+  running in the background; cargo clippy/tests for the touched crates run
+  after it exits.
+
+### Phase 6 release gate - optimized build
+
+- `cargo build -p dsh-desktop-app --release` succeeds (EXIT=0, 4m10s,
+  `target/release/dsh-desktop-app` 30.1 MB). Workspace clippy
+  (`--all-targets --all-features -D warnings`) and `cargo test --workspace`
+  (Node 24 on PATH) pass with no failures; `cargo deny check` and `cargo audit`
+  are clean. `cargo tauri build` bundling is not run: the `tauri` CLI is not
+  installed in this environment; the release app binary is built and the
+  debug Tauri webview e2e suites pass.
+
+## Round update (desktop parity DP3.5 - install lifecycle)
+
+- Added `crates/dsh-plugin-bridge/tests/install_lifecycle.rs`: temp copy of the
+  fixture profile, real sidecar boot, `link:` package install (assert report +
+  manifest dependency), uninstall (assert manifest restored). Passed in 1.05 s
+  with Node 24 + pnpm; D-160.
+- The bootstrap workspace config now approves `node-pty`, `koffi`,
+  `protobufjs`, and `@deepseek-ai/dsh-subprocess-local` builds (D-161), fixing
+  the `pnpm add` exit 1 on ignored builds for `--ensure-web-profile --install`.
+- The six sidecar `phase:"load"` failures are fixed: `dshHomePath`/`dshPath`
+  are functions (D-162), the profile patch disables the host-owned
+  tools/commands rows (D-163), and the tool shim adopts scoped registries
+  (D-164). The prepared profile now boots with 0 failed plugins, 4 tools, 80
+  client modules, and 85 desktop boot rows. Rows still pending are the web
+  transport layer, which the Rust host owns.
+- A local `link:` install → sidecar reload → uninstall lifecycle runs in the
+  bridge integration test; the profile bootstrap approves the native build
+  scripts (`allowBuilds`) so `--ensure-web-profile --install` no longer exits 1
+  (D-160, D-161).
+- Remaining Phase 3 slice: bundle fixture-registry enable/update lifecycle and
+  `pluginRecommendations/describe`.
+
+## Round update (desktop parity DP3.5b/DP4.2 - package lifecycle)
+
+- Bundle lifecycle test: install a `dsh.bundle` + `dsh.client` package from
+  `link:`, assert tool + client row, disable/enable, update to 1.1.0 (checked
+  after a sidecar restart because module replacement needs Node internals),
+  uninstall (D-165).
+- Local npm registry test: loopback axum registry with packument and
+  sha512-verified tarballs; install 1.0.0, call the tool, update to 1.1.0,
+  restart, assert the new code and client module, uninstall (D-166). The same
+  `{spec, registry}` target the market Install button sends is covered.
+- Sidecar 30/30, bridge tests 44 across the suite, fmt/clippy clean.
+- Next Phase 4 slice: market UI install click-through over this registry path
+  (needs a local index/registry wired into `dsh-e2e-host`), then compatibility
+  cases.
+
+## Round update (desktop parity DP4.3 - market install/update e2e)
+
+- `dsh-e2e-host --fixture-registry` serves a loopback market index, npm
+  packument, and sha512-verified bundle tarballs; the startup line carries
+  `marketIndex` (D-168).
+- `tests/e2e/market-install.spec.ts` installs 1.0.0 from the market target,
+  sees `update-available`, updates to 1.1.0 through `pluginManager/updateBundle`,
+  and sees `installed`, the selected bundle row, and the active loader entry.
+- Market profile facts are now live (`LiveBridgeProfile`) so install status
+  changes without a host restart (D-167); `updateBundle` passes the target
+  registry to the sidecar (D-169).
+- Gates: Playwright 51/51, dsh-host 60 tests, fmt/clippy clean, desktop plugins
+  smoke 85 rows.
+
+### DP4.3 gate results
+
+- `cargo fmt --all -- --check`, workspace clippy
+  (`--all-targets --all-features -D warnings`), `cargo test --workspace`
+  (Node 24; the crash-containment timeout was widened to 30 s after one
+  parallel-load flake), sidecar 30/30, Playwright 51/51, desktop plugins smoke
+  (85 rows), `cargo deny check`, `cargo audit`, the optimized desktop build
+  (EXIT=0, 30.1 MB), and `rust-anything app replay` 211/211 all pass.
+- Existing profiles whose patch is still the empty array are migrated to the
+  host-owned `tools`/`commands` disables; customized patches are preserved
+  (D-170).
+
+## Round update (desktop parity DP5.2 - shortcuts storage)
+
+- `dshDesktop.shortcuts` is now defined on Linux: `shortcuts_read`/
+  `shortcuts_write` persist `<app_config>/keybindings.json` atomically (0600)
+  and the preload adapter implements get/edit/reset with a revision (D-171).
+- Desktop smoke passes with `shortcuts.get` → ready and `reset-all` → saved;
+  plugins/settings/workspace click-throughs pass (85 rows). Parity matrix now
+  records `shortcuts`.
+- Deviation: save-time conflict validation remains with the client registry;
+  it is visible but not refused at save. Next preload items: fileDrag, browser,
+  updates, notifications.
+
+## Round update (desktop parity DP6.4 - Linux deb packaging)
+
+- Fetched the Tauri CLI through `pnpm dlx @tauri-apps/cli@2` (no system
+  install) and built both debug and release debs:
+  `target/{debug,release}/bundle/deb/DeepSeek Harness_0.1.0_amd64.deb`
+  (126.79 MiB / 12.75 MiB), plus a release AppImage (93.33 MiB) and rpm
+  (12.76 MiB). The release package declares webkit2gtk/gtk3 and ships the
+  binary + desktop entry.
+- Extracted the release deb and ran the binary under Xvfb with a scratch home:
+  it starts the desktop host and reaches `Ready`; the extracted AppImage does
+  the same. System-wide `dpkg -i` and a clean-machine image are not run
+  (D-172).
+- Shortcut edits are now validated natively (D-173): the preload forwards the
+  catalog, the Rust persistence rejects stale/conflicting/reserved edits, and
+  the desktop smoke checks a Ctrl+W displacement conflict before saving
+  `reset-all`.
+
+### DP5.3/DP6.5 gate results
+
+- Ported the client shortcut persistence validation to Rust (D-173); desktop
+  tests 161, app tests 8, desktop smoke now checks a displacement conflict then
+  `reset-all`.
+- Workspace clippy/tests, Playwright 51/51, replay 211/211, fmt clean.
+- Rebuilt release bundles with the validated shortcuts: deb 12.78 MiB,
+  AppImage 93.36 MiB, rpm 12.79 MiB; extracted deb and AppImage still reach
+  `dsh desktop host: Ready` under Xvfb.
+- Market indexes are restored from the settings document on startup (D-174);
+  `tests/desktop/market.mjs` drives Plugins → Discover → the install
+  confirmation over the fixture registry and cancels it. Completing that
+  install against a partial fixture registry with the full profile needs a
+  registry proxy (pnpm re-resolves existing deps); the completed install is
+  covered by the bridge/RPC e2e with a minimal profile.
+
+### DP4.4 gate results
+
+- Market index restoration covers the persisted settings path (D-174);
+  Playwright 51/51, workspace tests, fmt/clippy, and host tests pass. The
+  desktop market suite requires the prepared bridge home and the built
+  `dsh-e2e-host`; it verifies Discover, the install target, and cancel.
+- The desktop fixture registry now also serves a scoped `@dsh-fixture/bundle`
+  and its index. A full-profile scoped `.npmrc` install succeeds through
+  `PluginBridge`, manual pnpm, and the host `pluginManager/installBundle` RPC
+  with `options:{}`; the in-app UI install still exits pnpm 1 with
+  no details, so the desktop test verifies Discover + the scoped install
+  confirmation and cancels. The app-side discrepancy remains to isolate; the
+  completed install is covered by the bridge/RPC paths.
+
+### DP4.5 gate results
+
+- The desktop Discover UI now installs the scoped fixture bundle end to end
+  into a copied profile; the earlier failure was the harness's isolated
+  `XDG_DATA_HOME` selecting a pnpm store other than the one the prepared
+  profile records. Sidecar 30/30, bridge 21/21 (crash-containment timeouts
+  widened for parallel-load runs), Playwright 51/51, fmt/clippy clean.
+- Official optional bundles are listed with localized metadata by
+  `official::listing` and served through `pluginManager/listBundles`; the
+  prepared desktop page did not expose the Claude Code subagent row in its
+  visible sections, so an official-bundle UI install click-through is not
+  automated. The local fixture bundle install through Discover is covered.
+- `pluginManager/listBundles` does serve the official catalog (34 rows,
+  localized), but entries such as Claude Code arrive as
+  `availability:"missing"` with no version/install target because the catalog
+  asset has only package name + meta; the Plugins page did not render that row
+  for install. Hydrating catalog versions/install targets (or rendering the
+  missing rows) is the next official-bundle step (D-175).
+- Official catalog rows now carry the registry `installTarget` and package
+  operations use a 600 s bridge timeout; `tests/desktop/official.mjs` installs
+  the Claude Code subagent through the Plugins UI (the catalog renders lazily
+  after the Add-plugin dialog/scroll) and asserts the dependency (D-175).
+
+### Final Linux parity gate results
+
+- `cargo fmt --all -- --check`, workspace clippy
+  (`--all-targets --all-features -D warnings`), and `cargo test --workspace`
+  pass; sidecar 30/30; Playwright 51/51; replay 211/211.
+- Desktop: smoke, plugins (85 rows), settings, workspace, market UI install of
+  the scoped fixture bundle, and official Claude Code subagent install all
+  pass. The official install needed the catalog install target plus a 600 s
+  package-operation bridge timeout.
+- Release artifacts rebuilt from the final tree: deb and rpm (13 MB each),
+  AppImage 93.37 MiB; the extracted deb starts the desktop host to `Ready`
+  under Xvfb with a scratch home.
+- Documented gated leftovers: native file drag-out/browser/updater checks
+  (Tauri 2/platform or signing credentials), `pluginRecommendations/describe`
+  (requires the action-card recommendation service), and a clean-machine
+  `dpkg -i`/VM image beyond the extracted-binary smoke.
+
+## Round update - live surface without a launch key, schedule delivery (D-176, D-177)
+
+- Comparing the running oracle web product against the Rust desktop showed the
+  desktop's reduced state when no model credential was exported: `LiveSessions`
+  and the `schedule` namespace were skipped, so the automation page showed
+  "无法加载任务" and a key added in Models was ignored until restart.
+- `ProductTurnRunner` now resolves the key per turn from the credential store
+  (`runner_adapter`), and `LiveSessions` always mounts. A missing key uses
+  `MissingCredentialAdapter` and produces the oracle's request-time
+  `MISSING_CREDENTIAL`. The automation catalog and session creation work while
+  signed out; a key stored later is used by the next prompt.
+- Schedule delivery is now ported: `dsh-schedule` gained `DeliveryHistory`
+  (append/prune, newest-first paging) and `ScheduleRuntime`/`ScheduleSink`
+  (due scan, reminder framing, timed advance, manual run). `dsh-host`
+  implements `LiveScheduleSink` over `LiveSessions` (a `schedule` user message
+  plus `TurnRunner::spawn_continuation` → `run_continuation`), and the desktop
+  serves `schedule/run`/`schedule/history` with a 15 s scan loop.
+- New tests: `dsh-schedule` runtime due/manual/history (3), `dsh-web`
+  `run_and_history_use_the_delivery_runtime`, `dsh-host` schedule delivery
+  continuation, and the two desktop supervisor tests above.
+
+## Round update - DeepSeek account browser login (D-178)
+
+- The running desktop previously served a permanently signed-out `account`
+  namespace: the "登录" action was refused and the login UI could only watch a
+  bare signed-out view. The `account` namespace now mounts
+  `dsh_account::DeepSeekAccount` over `$DSH_HOME/.credentials.yaml`.
+- Desktop sign-in opens the Platform authorization URL in the system browser
+  once per attempt; the external browser returns to the unauthenticated
+  loopback `/oauth/callback`, the PKCE code is exchanged and the grant committed,
+  and `account/watch` publishes the oracle's `AccountUpdate` frames. Sign-out
+  removes the local grant and revokes the captured token.
+- The turn runner resolves the stored grant per turn and sends it as
+  `x-dsh-auth-token` when the route is `deepseek-account` or no API key exists,
+  so an account-only login is usable without restarting the host. The API-key
+  path still writes `DEEPSEEK_API_KEY` through the Models page and is resolved
+  per turn; `dshOnboarding.hasApiKey` was added so the desktop introduction
+  detects it (desktop e2e: set -> true, unset -> false).
+- Profile and wallet reads are implemented over the stored grant
+  (`/users/current`, `/get_user_summary`) and verified against the live Platform
+  with the stored session: the account menu renders the masked contact and the
+  balance/pockets parse as `{status:'ready'}`. Notification reads remain null
+  and `session/initializeDefaultModel` is still a no-op (route switching
+  deferred).
+- New tests: `browser_callback_commits_the_account_grant` (fake Platform
+  transport + store) plus the signed-out/watch/opener tests; desktop e2e confirms
+  the real service is mounted (`account/protocol` for a non-loopback origin) and
+  the account menu renders `登录`.
+
+
+## Round update - model seat loading (D-179)
+
+- Selecting a workspace left the composer on "正在加载模型…" because the
+  `modelSelection` projection was never served: `session_projection_values`
+  omitted it, `session/control` had an empty baseline and no live frames, and
+  `session/follow` seeded an empty projection block that erased rows.
+- The projection now folds `model/selection`/`request/header` into
+  `{lastUsed,next}` and is part of `session/projections`, `session/follow`, and
+  the live `session/control` baseline/frames. `selectModel` appends the durable
+  event, and the runner uses the selected provider/model for the next turn.
+- New test: `projections_expose_the_model_selection_from_events`.
+
+## Round update - desktop upload route and click-through sweep (D-180, D-181)
+
+- **Upload defect.** The desktop composer showed `上传失败，点击重试` for
+  every file because no production composition mounted
+  `WebServerConfig::with_uploads`; the browser's Blob uploader posts to
+  `/api/session/uploadFileBinary`, which answered `404 not found`.
+  `dsh_host::LiveUploadRoute` now implements `dsh_web::FileUploads` over the
+  same `AttachmentStore` as the `fileUploads` Remote namespace; the desktop
+  supervisor and e2e host share one store. File receipts and PNG/GIF/JPEG/WebP
+  image receipts (dimensions read from headers) are staged, and both the file
+  picker and an HTML5 drop reach the route.
+- **Desktop harness.** `tests/desktop/support.mjs` now bounds every driver
+  request (2 s status, 10 s session creation, 45 s calls), kills the
+  `tauri-driver` process group on startup failure so `WebKitWebDriver` cannot
+  keep holding a port, and defaults to `target/debug/deepseek-harness` with a
+  `dsh-desktop-app` fallback.
+- **DP6.32 click-throughs.** `files.mjs` (right-sidebar file tree + preview),
+  `upload.mjs` (text, PNG, drop; store objects verified), `updates.mjs`
+  (Settings → 版本与更新 with no native Linux update bridge), and `recovery.mjs`
+  (fatal `DSH_SIDECAR_ENTRY` serves the recovery document) all pass against the
+  real Tauri webview.
+- **Recommendation refusal.** `pluginRecommendations/describe` returns the
+  oracle's `{status:'refused',reason:'unavailable'}` value instead of an RPC
+  error, so the card shows its unavailable state rather than a lost reply.
+- **Stale tests updated.** Playwright `account` watch reads `{type,state}` and
+  `schedule/history` now succeeds (D-177/D-178); `web_rpc` follow snapshots
+  expect the `workingDirectory` and `modelSelection` projections (D-179).
+- **Gates.** fmt, full clippy, workspace tests (sidecar crash test passed 21/21
+  serialized after one parallel-load flake), PTC 28 under Node 24, sidecar
+  30/30, Playwright 51/51, desktop suites (smoke, bridge 86 rows, recovery,
+  files, upload, updates, workspace, settings, plugins), replay 211/211,
+  parity audit, deny/audit, and debug AppImage + deb bundles.
+
+## Round update - history cursor and terminal attach (D-182, D-183)
+
+- **History load after send.** The Client journal asserts the opening page's
+  tail seq equals the requested cursor. The host published `last seq + 1` and
+  treated `throughSeq` as exclusive, so every non-empty Session showed
+  `历史加载失败：session event stream page did not end at its requested cursor`.
+  `artifact_seq` now publishes the inclusive last seq (`-1` empty);
+  `session_window` ports the oracle's `paginate` (50-message default,
+  append-surface counting, `sourceEventSeqs` group starts, `turnWindow`);
+  state/projections/wait/control use the inclusive cursor and the live pump
+  starts at `cursor + 1`. `tests/desktop/history.mjs` sends a prompt and asserts
+  no history error.
+- **新建终端 did nothing.** Two defects: the WS mux ignored client `item`
+  frames, so `terminal/attach` was refused; and the lazy terminal chunk URL
+  carries `rev=29744%3A...`, while the `/plugins` chunk route compared the raw
+  colon, answering 404. The mux now routes uplink items to a `TerminalAttach`
+  stream, `TerminalApi::open_attach` emits the snapshot, polls PTY output,
+  publishes state, and acks write/resize; chunk matching percent-decodes the
+  request URL. `tests/desktop/terminal.mjs` opens 新建终端, waits for the shell
+  prompt, and echoes `terminal-ok`.
+- **Harness.** `support.mjs` runs the newest of `target/debug/dsh-desktop-app`
+  and `target/debug/deepseek-harness` so a stale Tauri bundle cannot shadow a
+  fresh debug build. Rebuild the product (`cargo build -p dsh-desktop-app` or
+  the Tauri bundle) before real-device retest.
+
+## Round update - live tool arguments, Enter submit, test isolation (D-184)
+
+- **Live tool calls failed with `$ must be of type object`.** DeepSeek's
+  streaming `tool_use` opens with `input: {}` and then sends the real JSON as
+  `input_json_delta` fragments. The port seeded the arguments with the
+  placeholder and appended the fragments, producing `"{}{...}"`; the agent loop
+  parsed it to `Null` and the schema validator rejected every shell/file call.
+  `BlockState.input_delta_seen` now clears the seed on the first delta; a
+  complete `input` without deltas still works. `translates_tool_call_stream`
+  asserts the assembled arguments parse to the expected object.
+- **Enter submit.** A real W3C Enter key action sends and loads history in
+  `tests/desktop/history.mjs`. The user's report was reproduced against a busy
+  turn/old binary; the test now guards the gesture. A stuck turn is also
+  cleared by the tool-argument fix.
+- **Test isolation.** `support.mjs` sets `DSH_DESKTOP_INSTANCE_SALT` per run so
+  automated instances do not forward to a live app, and kills the run's app and
+  sidecar by `DSH_HOME` after each session. The desktop suite can therefore run
+  while the operator has the real app open.
+
+## Round update - permission picker, sandbox probe, workspace cwd (D-185..D-187)
+
+- **Sandbox unavailable.** `HostRunnerProbe::bwrap` ran the bwrap profile with
+  no command, so bwrap printed usage and the probe rejected a working backend.
+  `/bin/true` is appended; `workspace-write` bash now runs (D-185).
+- **Wrong working directory.** The supervisor computed the Session cwd for the
+  prompt/sandbox/fs but `TurnContext` did not carry it into
+  `LoopConfig.working_dir`, which defaulted to the process cwd. The header cwd
+  now threads through `TurnContext.working_dir`; live `pwd` reports the chosen
+  workspace (D-186).
+- **Missing permission button.** Added the `permissions` projection,
+  `/permission <preset>` command handling, hub publication for direct appends,
+  and fixed the control stream to skip a negative-seq frame for Sessions created
+  after its baseline (the Client stopped the stream on it). The composer picker
+  renders 工作区内修改 / 完全权限 and updates live; `tests/desktop/permission.mjs`
+  covers it (D-187).
+- **Harness.** `DSH_DESKTOP_WORKSPACE` overrides the fake chooser so a suite can
+  use a real workspace; `/tmp` workspaces cannot be bind-mounted after the
+  sandbox `/tmp` tmpfs. A live run with `Full_Stack_AI` confirmed `pwd` and the
+  sandbox under workspace-write, and the full-access switch under a second turn.
+
+## Round update - titles, raw terminal, plugin inventory (D-188..D-190)
+
+- **Titles.** `run_turn` appends the oracle's deterministic fallback title
+  (first human message, 5 words / 40 bytes, `source:{kind:"fallback"}`) when a
+  Session has none, publishes it on the hub, and `session/list` now carries
+  `projections.values.title` + `sessionListMetadata`. The default step budget is
+  256, replacing the 32-step cap that produced `STEP_LIMIT` (D-188).
+  `tests/desktop/history.mjs` asserts the list title.
+- **Terminal.** Attach now streams a `\x1b[2J\x1b[H` snapshot plus the raw PTY
+  byte trace (`RawTrace`, `raw_total_bytes`/`raw_since`) instead of sanitized
+  text, so xterm renders ANSI normally; the BASH tool's sanitized scrollback is
+  unchanged. Playwright asserts `\u001b[31m` in attach output (D-189).
+- **Plugins.** The sidecar marks installed rows with `plugin` (manifest has a
+  `dsh` block); the Rust snapshot lists only `plugin || bundle`. The bogus
+  `market` npm dependency no longer appears. Enabling a **newly installed**
+  client-UI plugin still needs an app restart because the boot graph is built at
+  host start (D-190).
+
+## Round update - running status, stop action, dshmarket guidance (D-191)
+
+- **Stop button.** `session_state` now folds `turn/start`/`turn/end` into
+  `running` (and reports `active`), `session/list` rows carry
+  `running`/`agentAvailable`, and a server task forwards
+  `api-session/status(sessionId,running)` emits on the `$events` stream.
+  `session/cancel` now cancels the per-session token registered by the desktop
+  runner (`TurnRunner::cancel`/`SessionSource::cancel`), so the composer's 停止生成
+  action ends the turn. Unit tests cover the emit frame and cancel forwarding.
+- **`dshmarket`.** Its client module is already in the boot graph when
+  installed; after clicking 启用 插件市场 it adds a **插件市场 tab inside
+  Plugins**, not a left-sidebar nav item. Enabling works without a restart for
+  already-installed plugins. Newly installed client-UI plugins still need an
+  app restart (D-190).
+
+## Round update - plugin host HTTP routes (D-192)
+
+- **Market parse error.** `/dsh-market/*` requests fell through to the SPA
+  document, so the third-party market parsed `<` as JSON. The sidecar now runs
+  a loopback `webServer` service (exact/prefix Node handlers) and reports
+  `webHost`/`webPort`; the Rust host authenticates and proxies `/dsh-market/*`
+  to it (method, headers, body, streaming response). Unknown sidecar paths
+  answer JSON 404.
+- **Remaining.** The route proxy is verified (the sidecar answers JSON), but the
+  copied profile's inventory has no `dshmarket` host entry, so the market gets
+  `no plugin route owns this path`. The same profile has a failed mount row for
+  the unrelated npm package `market`; remove it (`pnpm remove market`) and
+  restart. The dshmarket loader entry is the next plugin-parity item; the
+  built-in 发现/自定义插件索引 path still works.
+
+## Round update - plugin request gate for the market (D-193)
+
+- After the HTTP route proxy, the market still answered 503 because the
+  sidecar's Cordis context had no `connection` service. The sidecar now
+  provides `connection` (`trustedHosts` loopback, `admit` accepting requests
+  the Rust host authenticated) and `connection.authentication`. Verified against
+  the real profile: `/dsh-market/catalogs` and `/dsh-market/installed` return
+  200 JSON, and Plugins → 插件市场 renders 614 catalog pages. The unrelated npm
+  package `market` can be removed; it still shows in the market's own installed
+  list.

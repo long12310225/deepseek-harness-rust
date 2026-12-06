@@ -9,6 +9,7 @@
 
 mod account;
 mod cli;
+pub mod locales;
 mod perform;
 mod presentation;
 mod skills;

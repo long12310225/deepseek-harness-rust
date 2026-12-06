@@ -22,7 +22,14 @@ use crate::protocol::{
 use crate::service::{NoServices, ServiceHost};
 use crate::tool::{ToolInstallation, ToolSet};
 
-pub use crate::protocol::{InstallReport, PackageManager};
+pub use crate::protocol::{
+    BundleChange, InstallReport, PackageManager, PluginChange, UpdateReport, VersionFacts,
+    VersionFactsParams, VersionList,
+};
+
+/// Package-manager operations can download for minutes; the generic bridge
+/// request timeout (30 s) is too short for pnpm installs and updates.
+const PACKAGE_OPERATION_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(600);
 
 /// Inventory a reload or a package operation reports.
 #[derive(Debug, Clone, Deserialize)]
@@ -265,6 +272,7 @@ pub struct PluginBridge {
     harness_version: String,
     reloads: broadcast::Sender<ReloadEvent>,
     pump: Mutex<Option<JoinHandle<()>>>,
+    profile_override: Mutex<Option<ProfileInfo>>,
 }
 
 impl std::fmt::Debug for PluginBridge {
@@ -383,6 +391,7 @@ impl PluginBridge {
             harness_version: config.harness_version.clone(),
             reloads,
             pump: Mutex::new(Some(pump)),
+            profile_override: Mutex::new(None),
         })
     }
 
@@ -394,6 +403,11 @@ impl PluginBridge {
 
     /// The handshake result.
     #[must_use]
+    /// Loopback port of the sidecar's plugin HTTP route server.
+    pub fn web_port(&self) -> Option<u16> {
+        self.initialize_result().web_port
+    }
+
     pub fn initialize_result(&self) -> &InitializeResult {
         &self.result
     }
@@ -402,6 +416,36 @@ impl PluginBridge {
     #[must_use]
     pub fn profile(&self) -> &ProfileInfo {
         &self.result.profile
+    }
+
+    /// The latest profile facts, refreshed after a package operation when the
+    /// sidecar answered `profile/describe`.
+    #[must_use]
+    pub fn profile_snapshot(&self) -> ProfileInfo {
+        self.profile_override
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+            .unwrap_or_else(|| self.result.profile.clone())
+    }
+
+    /// Re-read the sidecar's composition facts after a profile write.
+    ///
+    /// # Errors
+    ///
+    /// The sidecar is not running or returned an unexpected payload.
+    pub async fn refresh_profile(&self) -> Result<ProfileInfo, BridgeError> {
+        let result = self.client.request("profile/describe", json!({})).await?;
+        let profile = result.get("profile").cloned().unwrap_or(result);
+        let profile: ProfileInfo =
+            serde_json::from_value(profile).map_err(|error| BridgeError::Protocol {
+                message: format!("profile/describe returned an unexpected payload: {error}"),
+            })?;
+        *self
+            .profile_override
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(profile.clone());
+        Ok(profile)
     }
 
     /// Startup findings (failed and pending entries, skipped bundles).
@@ -433,7 +477,7 @@ impl PluginBridge {
 
     /// Register every live sidecar tool into `registry`.
     #[must_use]
-    pub fn register_tools(&self, registry: &mut dsh_tools::ToolRegistry) -> ToolInstallation {
+    pub fn register_tools(&self, registry: &dsh_tools::ToolRegistry) -> ToolInstallation {
         self.tools.register_into(registry)
     }
 
@@ -607,10 +651,12 @@ impl PluginBridge {
         let params = serde_json::to_value(request).map_err(serialize_error)?;
         let result = self
             .client
-            .request("plugins/install", params)
+            .request_with_timeout("plugins/install", params, PACKAGE_OPERATION_TIMEOUT)
             .await
             .map_err(package_failure)?;
-        self.parse_package_outcome(result, "install")
+        let outcome = self.parse_package_outcome(result, "install")?;
+        let _ = self.refresh_profile().await;
+        Ok(outcome)
     }
 
     /// Uninstall one plugin package and drop the rows that mounted it.
@@ -639,10 +685,251 @@ impl PluginBridge {
         let params = serde_json::to_value(request).map_err(serialize_error)?;
         let result = self
             .client
-            .request("plugins/uninstall", params)
+            .request_with_timeout("plugins/uninstall", params, PACKAGE_OPERATION_TIMEOUT)
             .await
             .map_err(package_failure)?;
-        self.parse_package_outcome(result, "uninstall")
+        let outcome = self.parse_package_outcome(result, "uninstall")?;
+        let _ = self.refresh_profile().await;
+        Ok(outcome)
+    }
+
+    /// Merge one settings patch into a plugin entry's config.
+    ///
+    /// # Errors
+    /// Returns [`BridgeError::Install`] for a coded package failure, or another
+    /// [`BridgeError`] for transport and framing problems.
+    pub async fn update_settings(
+        &self,
+        ns: &str,
+        patch: serde_json::Value,
+    ) -> Result<serde_json::Value, BridgeError> {
+        let result = self
+            .client
+            .request(
+                "settings/update",
+                serde_json::json!({"ns": ns, "patch": patch}),
+            )
+            .await
+            .map_err(package_failure)?;
+        let _ = self.refresh_settings().await;
+        Ok(result)
+    }
+
+    /// Replace one plugin entry's config with a full section.
+    ///
+    /// # Errors
+    /// Returns [`BridgeError::Install`] for a coded package failure, or another
+    /// [`BridgeError`] for transport and framing problems.
+    pub async fn replace_settings(
+        &self,
+        ns: &str,
+        section: serde_json::Value,
+    ) -> Result<serde_json::Value, BridgeError> {
+        let result = self
+            .client
+            .request(
+                "settings/replace",
+                serde_json::json!({"ns": ns, "section": section}),
+            )
+            .await
+            .map_err(package_failure)?;
+        let _ = self.refresh_settings().await;
+        Ok(result)
+    }
+
+    /// Re-read the sidecar's settings namespaces into the live state.
+    ///
+    /// # Errors
+    ///
+    /// The sidecar is not running or returned an unexpected payload.
+    pub async fn refresh_settings(&self) -> Result<(), BridgeError> {
+        let raw = self
+            .client
+            .request("settings/describe", serde_json::json!({}))
+            .await?;
+        let namespaces = raw.get("namespaces").cloned().unwrap_or(raw);
+        let settings: Vec<crate::protocol::SettingsNamespace> = serde_json::from_value(namespaces)
+            .map_err(|error| BridgeError::Protocol {
+                message: format!("settings/describe returned an unexpected payload: {error}"),
+            })?;
+        let mut state = self
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.settings = settings
+            .into_iter()
+            .map(|namespace| (namespace.ns.clone(), namespace))
+            .collect();
+        Ok(())
+    }
+
+    /// Inspect one install spec before installing it.
+    ///
+    /// # Errors
+    /// Returns [`BridgeError::Install`] for a coded package failure, or another
+    /// [`BridgeError`] for transport and framing problems.
+    pub async fn inspect_spec(&self, spec: &str) -> Result<serde_json::Value, BridgeError> {
+        self.client
+            .request("plugins/inspect", serde_json::json!({"spec": spec}))
+            .await
+            .map_err(package_failure)
+    }
+
+    /// Enable or disable one plugin row in the profile patch.
+    ///
+    /// # Errors
+    /// Returns [`BridgeError::Install`] for a coded package failure, or another
+    /// [`BridgeError`] for transport and framing problems.
+    pub async fn set_plugin_enabled(
+        &self,
+        entry_id: &str,
+        enabled: bool,
+    ) -> Result<PackageOutcome<PluginChange>, BridgeError> {
+        let params = crate::protocol::SetPluginEnabledParams {
+            entry_id: entry_id.to_owned(),
+            enabled,
+        };
+        let result = self
+            .client
+            .request(
+                "plugins/set-plugin-enabled",
+                serde_json::to_value(params).map_err(serialize_error)?,
+            )
+            .await
+            .map_err(package_failure)?;
+        self.parse_package_outcome(result, "change")
+    }
+
+    /// Read one installed bundle's detail document.
+    ///
+    /// # Errors
+    /// Returns [`BridgeError::Install`] for a coded package failure, or another
+    /// [`BridgeError`] for transport and framing problems.
+    pub async fn bundle_detail(&self, name: &str) -> Result<serde_json::Value, BridgeError> {
+        self.client
+            .request("plugins/bundle-detail", serde_json::json!({"name": name}))
+            .await
+            .map_err(package_failure)
+    }
+
+    /// Select or deselect one installed bundle layer.
+    ///
+    /// # Errors
+    /// Returns [`BridgeError::Install`] for a coded package failure, or another
+    /// [`BridgeError`] for transport and framing problems.
+    pub async fn set_bundle_enabled(
+        &self,
+        name: &str,
+        enabled: bool,
+    ) -> Result<PackageOutcome<BundleChange>, BridgeError> {
+        let params = crate::protocol::SetBundleEnabledParams {
+            name: name.to_owned(),
+            enabled,
+        };
+        let result = self
+            .client
+            .request(
+                "plugins/set-bundle-enabled",
+                serde_json::to_value(params).map_err(serialize_error)?,
+            )
+            .await
+            .map_err(package_failure)?;
+        let outcome = self.parse_package_outcome(result, "change")?;
+        let _ = self.refresh_profile().await;
+        Ok(outcome)
+    }
+
+    /// List a package's published versions from the registry.
+    ///
+    /// # Errors
+    /// Returns [`BridgeError::Install`] for a coded package failure, or another
+    /// [`BridgeError`] for transport and framing problems.
+    pub async fn versions(
+        &self,
+        name: &str,
+        manager: &PackageManager,
+    ) -> Result<VersionList, BridgeError> {
+        let request = crate::protocol::VersionsParams {
+            name: name.to_owned(),
+            package_manager: Some(manager.clone()),
+            registry: None,
+        };
+        let result = self
+            .client
+            .request(
+                "plugins/versions",
+                serde_json::to_value(request).map_err(serialize_error)?,
+            )
+            .await
+            .map_err(package_failure)?;
+        serde_json::from_value(result).map_err(|error| BridgeError::Protocol {
+            message: format!("plugins/versions returned an unexpected payload: {error}"),
+        })
+    }
+
+    /// Read one exact version's manifest facts from the registry.
+    ///
+    /// # Errors
+    /// Returns [`BridgeError::Install`] for a coded package failure, or another
+    /// [`BridgeError`] for transport and framing problems.
+    pub async fn version_facts(
+        &self,
+        name: &str,
+        version: &str,
+        manager: &PackageManager,
+    ) -> Result<VersionFacts, BridgeError> {
+        let request = VersionFactsParams {
+            name: name.to_owned(),
+            version: version.to_owned(),
+            package_manager: Some(manager.clone()),
+            registry: None,
+        };
+        let result = self
+            .client
+            .request(
+                "plugins/version-facts",
+                serde_json::to_value(request).map_err(serialize_error)?,
+            )
+            .await
+            .map_err(package_failure)?;
+        serde_json::from_value(result).map_err(|error| BridgeError::Protocol {
+            message: format!("plugins/version-facts returned an unexpected payload: {error}"),
+        })
+    }
+
+    /// Replace one installed package with a new spec.
+    ///
+    /// # Errors
+    /// Returns [`BridgeError::Install`] for a coded package failure, or another
+    /// [`BridgeError`] for transport and framing problems.
+    pub async fn update(
+        &self,
+        name: &str,
+        spec: &str,
+        manager: &PackageManager,
+    ) -> Result<PackageOutcome<UpdateReport>, BridgeError> {
+        let mut request = crate::protocol::UpdateParams::new(name, spec);
+        request.package_manager = Some(manager.clone());
+        self.update_with(&request).await
+    }
+
+    /// Update with the full request, including save-exact or a registry.
+    ///
+    /// # Errors
+    /// See [`Self::update`].
+    pub async fn update_with(
+        &self,
+        request: &crate::protocol::UpdateParams,
+    ) -> Result<PackageOutcome<UpdateReport>, BridgeError> {
+        let params = serde_json::to_value(request).map_err(serialize_error)?;
+        let result = self
+            .client
+            .request_with_timeout("plugins/update", params, PACKAGE_OPERATION_TIMEOUT)
+            .await
+            .map_err(package_failure)?;
+        let outcome = self.parse_package_outcome(result, "update")?;
+        let _ = self.refresh_profile().await;
+        Ok(outcome)
     }
 
     /// Reinstall the profile's dependencies from its manifest and lockfile.
@@ -671,10 +958,12 @@ impl PluginBridge {
         let params = serde_json::to_value(request).map_err(serialize_error)?;
         let result = self
             .client
-            .request("plugins/repair", params)
+            .request_with_timeout("plugins/repair", params, PACKAGE_OPERATION_TIMEOUT)
             .await
             .map_err(package_failure)?;
-        self.parse_package_outcome(result, "repair")
+        let outcome = self.parse_package_outcome(result, "repair")?;
+        let _ = self.refresh_profile().await;
+        Ok(outcome)
     }
 
     /// The Harness product version the compatibility preflight checks against.
@@ -710,6 +999,36 @@ impl PluginBridge {
         exemptions: &Exemptions,
     ) -> Result<CompatibilityVerdict, PreflightError> {
         preflight::verdict(manifest, exemptions, &self.harness_version)
+    }
+
+    /// The profile's exemption set and reader warnings.
+    #[must_use]
+    pub fn compatibility(&self) -> preflight::ProfileCompatibility {
+        preflight::read_profile_compatibility(Path::new(&self.result.profile.dir))
+    }
+
+    /// Grant or revoke one exemption for an explicit runtime version.
+    ///
+    /// # Errors
+    ///
+    /// A non-canonical identity, a grant without risk acknowledgement, a
+    /// runtime mismatch for a grant, or a compatibility file that must be
+    /// repaired.
+    pub fn set_version_exemption_for(
+        &self,
+        package_version: &str,
+        runtime_version: &str,
+        enabled: bool,
+        accept_risk: bool,
+    ) -> Result<(), PreflightError> {
+        preflight::set_version_exemption(
+            Path::new(&self.result.profile.dir),
+            package_version,
+            runtime_version,
+            &self.harness_version,
+            enabled,
+            accept_risk,
+        )
     }
 
     /// Grant or revoke one exact-version exemption for this harness version.
@@ -761,6 +1080,11 @@ impl PluginBridge {
     }
 
     fn apply_snapshot(&self, snapshot: &InventorySnapshot) {
+        if let Some(profile) = &snapshot.profile
+            && let Ok(mut current) = self.profile_override.lock()
+        {
+            *current = Some(profile.clone());
+        }
         if let Ok(mut state) = self.state.lock() {
             state.commands = snapshot
                 .commands

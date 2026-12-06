@@ -8,24 +8,15 @@
 //! on the host's event hub, which is what `session/follow` delivers.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
 
-use dsh_agent::{Agent, AgentId};
-use dsh_agent_loop::{AgentLoop, LoopConfig};
 use dsh_llm::LlmAdapter;
 use dsh_llm_deepseek::{DeepSeekAdapter, DeepSeekConfig, DshExtensions};
 use dsh_session::SessionHandle;
 use dsh_system_prompt::SystemPromptBuilder;
-use dsh_tools::{ToolPipeline, ToolRegistry};
-use dsh_web::{EventHub, SessionEventNotice};
+use dsh_web::EventHub;
 use serde_json::Value;
-use tokio_util::sync::CancellationToken;
 
 use crate::args::Args;
-
-/// How often the runner drains newly appended events while a turn runs.
-const PUBLISH_INTERVAL: Duration = Duration::from_millis(20);
 
 /// One configured turn executor.
 pub struct TurnRunner {
@@ -82,7 +73,7 @@ impl TurnRunner {
     }
 
     /// Publish later appended events onto the host's hub.
-    pub fn attach(&self, hub: Arc<EventHub>) {
+    pub fn attach_hub(&self, hub: Arc<EventHub>) {
         let _ = self.hub.set(hub);
     }
 
@@ -90,67 +81,37 @@ impl TurnRunner {
     ///
     /// `cursor` is the next sequence number the browser has not seen, so the
     /// first published event is the user message this turn appends.
-    pub fn spawn(&self, handle: SessionHandle, cursor: u64, input: Vec<Value>, source: Value) {
+    pub fn spawn_turn(&self, handle: SessionHandle, cursor: u64, input: Vec<Value>, source: Value) {
         let adapter = Arc::clone(&self.adapter);
         let provider = self.provider.clone();
         let model = self.model.clone();
         let system = Some(self.system.clone());
         let hub = self.hub.get().cloned();
-        tokio::spawn(async move {
-            let mut config = LoopConfig::new(provider, model);
-            config.system = system;
-            let registry = ToolRegistry::new();
-            let pipeline = ToolPipeline::default();
-            let agent_loop = AgentLoop::new(adapter.as_ref(), &registry, &pipeline, config);
-            let agent_id = AgentId::new(format!("agent-{}", handle.header().id));
-            let mut agent = Agent::new(agent_id, handle.clone());
-            let done = Arc::new(AtomicBool::new(false));
-            let publisher =
-                tokio::spawn(publish_loop(handle.clone(), hub, cursor, Arc::clone(&done)));
-            let result = agent_loop
-                .run_turn(&mut agent, input, source, CancellationToken::new())
-                .await;
-            done.store(true, Ordering::SeqCst);
-            let _ = publisher.await;
-            if let Err(error) = result {
-                eprintln!("dsh-e2e-host: turn failed: {error}");
-            }
-        });
+        tokio::spawn(dsh_host::run_turn(dsh_host::runner::TurnContext {
+            adapter,
+            provider,
+            model,
+            system,
+            registry: Arc::new(dsh_tools::ToolRegistry::new()),
+            pipeline: Arc::new(dsh_tools::ToolPipeline::default()),
+            working_dir: std::env::current_dir().unwrap_or_default(),
+            handle,
+            cursor,
+            input,
+            source,
+            cancel: tokio_util::sync::CancellationToken::new(),
+            hub,
+            manager: None,
+        }));
     }
 }
 
-/// Drain the handle's log into the hub until the turn settles.
-async fn publish_loop(
-    handle: SessionHandle,
-    hub: Option<Arc<EventHub>>,
-    cursor: u64,
-    done: Arc<AtomicBool>,
-) {
-    let mut next = cursor;
-    loop {
-        let snapshot = handle.snapshot();
-        for event in &snapshot.events {
-            if event.seq.get() < next {
-                continue;
-            }
-            next = event.seq.get().saturating_add(1);
-            if let Some(hub) = &hub {
-                hub.publish(SessionEventNotice {
-                    session_id: snapshot.header.id.to_string(),
-                    event: event.clone(),
-                });
-            }
-        }
-        if done.load(Ordering::SeqCst) {
-            // The snapshot above already covered the last append.
-            return;
-        }
-        tokio::time::sleep(PUBLISH_INTERVAL).await;
+impl dsh_host::TurnRunner for TurnRunner {
+    fn attach(&self, hub: Arc<EventHub>) {
+        self.attach_hub(hub);
     }
-}
 
-/// Next sequence number a reader has not observed yet.
-#[must_use]
-pub fn cursor_of(handle: &SessionHandle) -> u64 {
-    handle.next_seq().get()
+    fn spawn(&self, handle: SessionHandle, cursor: u64, input: Vec<Value>, source: Value) {
+        self.spawn_turn(handle, cursor, input, source);
+    }
 }

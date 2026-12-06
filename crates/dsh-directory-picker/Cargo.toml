@@ -1,0 +1,15 @@
+[package]
+name = "dsh-directory-picker"
+description = "Directory-picking seam: native OS chooser, in-app browse primitives, and backend resolution."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+serde.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

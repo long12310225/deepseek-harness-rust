@@ -82,7 +82,7 @@ impl Tool for Beta {
 }
 
 fn registry() -> Arc<ToolRegistry> {
-    let mut registry = ToolRegistry::new();
+    let registry = ToolRegistry::new();
     registry.register(Arc::new(Alpha)).expect("alpha");
     registry.register(Arc::new(Beta)).expect("beta");
     Arc::new(registry)

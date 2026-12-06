@@ -855,10 +855,12 @@ dependencies = [
  "dsh-office-kit",
  "dsh-permissions",
  "dsh-plan",
+ "dsh-plugin-bridge",
  "dsh-sandbox",
  "dsh-session",
  "dsh-shell",
  "dsh-skill",
+ "dsh-spill",
  "dsh-subagent",
  "dsh-system-prompt",
  "dsh-team",
@@ -951,9 +953,21 @@ name = "dsh-desktop"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "dsh-account",
+ "dsh-cli",
+ "dsh-directory-picker",
+ "dsh-host",
+ "dsh-jobs",
+ "dsh-llm",
+ "dsh-llm-deepseek",
+ "dsh-plugin-bridge",
+ "dsh-session",
+ "dsh-system-prompt",
+ "dsh-types",
  "dsh-web",
  "mime_guess",
  "regex",
+ "reqwest 0.12.28",
  "semver",
  "serde",
  "serde_json",
@@ -970,31 +984,56 @@ dependencies = [
 name = "dsh-desktop-app"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "dsh-desktop",
  "dsh-web",
+ "reqwest 0.12.28",
+ "serde",
  "serde_json",
  "tauri",
  "tauri-build",
+ "tempfile",
  "url",
  "uuid",
+]
+
+[[package]]
+name = "dsh-directory-picker"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "tempfile",
 ]
 
 [[package]]
 name = "dsh-e2e-host"
 version = "0.1.0"
 dependencies = [
+ "async-trait",
+ "axum",
+ "base64 0.22.1",
  "dsh-agent",
  "dsh-agent-loop",
  "dsh-credentials",
+ "dsh-directory-picker",
+ "dsh-host",
  "dsh-llm",
  "dsh-llm-deepseek",
+ "dsh-plugin-bridge",
+ "dsh-plugin-detail",
+ "dsh-plugin-manager",
+ "dsh-plugin-market",
  "dsh-session",
  "dsh-settings",
  "dsh-system-prompt",
  "dsh-tools",
  "dsh-types",
  "dsh-web",
+ "flate2",
  "serde_json",
+ "sha2",
+ "tar",
+ "tempfile",
  "tokio",
  "tokio-util",
 ]
@@ -1088,6 +1127,37 @@ dependencies = [
 [[package]]
 name = "dsh-host"
 version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "base64 0.22.1",
+ "dsh-account",
+ "dsh-agent",
+ "dsh-agent-loop",
+ "dsh-credentials",
+ "dsh-llm",
+ "dsh-permissions",
+ "dsh-plugin-bridge",
+ "dsh-plugin-detail",
+ "dsh-plugin-manager",
+ "dsh-plugin-market",
+ "dsh-read-aloud",
+ "dsh-schedule",
+ "dsh-session",
+ "dsh-settings",
+ "dsh-subagent",
+ "dsh-text-to-speech",
+ "dsh-text-to-speech-deepseek",
+ "dsh-tools",
+ "dsh-types",
+ "dsh-web",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "uuid",
+]
 
 [[package]]
 name = "dsh-interaction"
@@ -1273,11 +1343,16 @@ name = "dsh-plugin-bridge"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "axum",
+ "base64 0.22.1",
  "dsh-tools",
+ "flate2",
  "indexmap 2.14.2",
  "semver",
  "serde",
  "serde_json",
+ "sha2",
+ "tar",
  "tempfile",
  "thiserror 2.0.21",
  "tokio",
@@ -1306,6 +1381,9 @@ name = "dsh-plugin-manager"
 version = "0.1.0"
 dependencies = [
  "regex",
+ "semver",
+ "serde",
+ "serde_json",
  "thiserror 2.0.21",
  "url",
 ]
@@ -1507,6 +1585,7 @@ name = "dsh-spill"
 version = "0.1.0"
 dependencies = [
  "async-trait",
+ "dsh-tools",
  "dsh-types",
  "serde_json",
  "sha2",
@@ -1706,21 +1785,29 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "axum",
+ "base64 0.22.1",
  "dom_query",
+ "dsh-account",
  "dsh-credentials",
+ "dsh-directory-picker",
+ "dsh-goal",
  "dsh-model-catalog",
+ "dsh-permissions",
  "dsh-plugin-detail",
  "dsh-plugin-market",
  "dsh-read-aloud",
+ "dsh-schedule",
  "dsh-session",
  "dsh-session-query",
  "dsh-settings",
+ "dsh-terminal",
  "dsh-text-to-speech",
  "dsh-tools",
  "dsh-types",
  "encoding_rs",
  "futures",
  "reqwest 0.12.28",
+ "semver",
  "serde",
  "serde_json",
  "sha1",
@@ -1731,6 +1818,7 @@ dependencies = [
  "tokio-tungstenite 0.28.0",
  "tokio-util",
  "url",
+ "uuid",
 ]
 
 [[package]]

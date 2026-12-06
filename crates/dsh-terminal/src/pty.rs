@@ -40,7 +40,48 @@ pub const DEFAULT_SCROLLBACK_BYTES: usize = 2 * 1024 * 1024;
 
 struct SessionState {
     scrollback: Scrollback,
+    raw: RawTrace,
     status: TerminalSessionStatus,
+}
+
+/// Bounded raw terminal stream for the interactive terminal panel.
+struct RawTrace {
+    text: String,
+    base: u64,
+    cap: usize,
+}
+
+impl RawTrace {
+    fn new(cap: usize) -> Self {
+        Self {
+            text: String::new(),
+            base: 0,
+            cap: cap.max(1),
+        }
+    }
+
+    fn push(&mut self, chunk: &str) {
+        self.text.push_str(chunk);
+        if self.text.len() > self.cap {
+            let mut cut = self.text.len() - self.cap;
+            while cut < self.text.len() && !self.text.is_char_boundary(cut) {
+                cut += 1;
+            }
+            self.text.drain(..cut);
+            self.base += cut as u64;
+        }
+    }
+
+    fn total(&self) -> u64 {
+        self.base + self.text.len() as u64
+    }
+
+    fn since(&self, from: u64) -> String {
+        let start = usize::try_from(from.saturating_sub(self.base))
+            .unwrap_or(usize::MAX)
+            .min(self.text.len());
+        self.text[start..].to_owned()
+    }
 }
 
 /// A backend allocating interactive shells in real terminals.
@@ -168,6 +209,7 @@ impl TerminalBackend for PtyBackend {
         let session = Arc::new(PtySession {
             state: Mutex::new(SessionState {
                 scrollback: Scrollback::new(self.scrollback_bytes),
+                raw: RawTrace::new(self.scrollback_bytes),
                 status: TerminalSessionStatus::Running,
             }),
             writer: Mutex::new(writer),
@@ -192,10 +234,11 @@ impl TerminalBackend for PtyBackend {
                         let raw = String::from_utf8_lossy(&chunk[..count]);
                         pump.answer_terminal_queries(&raw);
                         let text = sanitizer.push(&raw);
-                        if !text.is_empty()
-                            && let Ok(mut state) = pump.state.lock()
-                        {
-                            state.scrollback.push(&text);
+                        if let Ok(mut state) = pump.state.lock() {
+                            state.raw.push(&raw);
+                            if !text.is_empty() {
+                                state.scrollback.push(&text);
+                            }
                         }
                     }
                 }
@@ -348,6 +391,16 @@ impl TerminalBackendSession for PtySession {
             |_| String::new(),
             |state| state.scrollback.text_since(from_byte),
         )
+    }
+
+    fn raw_total_bytes(&self) -> u64 {
+        self.state.lock().map_or(0, |state| state.raw.total())
+    }
+
+    fn raw_since(&self, from_byte: u64) -> String {
+        self.state
+            .lock()
+            .map_or_else(|_| String::new(), |state| state.raw.since(from_byte))
     }
 
     fn resize(&self, cols: u16, rows: u16) -> Result<(), TerminalError> {

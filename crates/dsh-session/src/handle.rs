@@ -85,6 +85,18 @@ impl SessionHandle {
         self.lock().artifact().header.clone()
     }
 
+    /// The data of the latest event of one type, when the log has one.
+    #[must_use]
+    pub fn latest_event_data(&self, event_type: &str) -> Option<serde_json::Value> {
+        self.lock()
+            .artifact()
+            .events
+            .iter()
+            .rev()
+            .find(|event| event.event_type == event_type)
+            .map(|event| event.data.clone())
+    }
+
     /// Derive model-visible messages.
     #[must_use]
     pub fn derive_messages(&self) -> Vec<Message> {

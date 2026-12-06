@@ -406,6 +406,7 @@ pub struct SubagentManager {
     loop_template: LoopConfig,
     max_active: usize,
     lifecycle: Mutex<Option<LifecycleSink>>,
+    settled: tokio::sync::Notify,
 }
 
 impl std::fmt::Debug for SubagentManager {
@@ -427,6 +428,7 @@ impl SubagentManager {
             loop_template,
             max_active,
             lifecycle: Mutex::new(None),
+            settled: tokio::sync::Notify::new(),
         })
     }
 
@@ -486,6 +488,43 @@ impl SubagentManager {
             .children
             .get(child_id)
             .map(|child| child.name.clone())
+    }
+
+    /// Whether any descendant of `agent_id` is still running a turn.
+    #[must_use]
+    pub fn subtree_running(&self, agent_id: &str) -> bool {
+        fn busy(state: &ManagerState, parent: &str) -> bool {
+            state.children.values().any(|child| {
+                child.parent_id == parent
+                    && (child.status == ChildStatus::Running || busy(state, &child.child_id))
+            })
+        }
+        busy(&lock(&self.inner), agent_id)
+    }
+
+    /// Wait until no descendant of `agent_id` is running.
+    ///
+    /// # Errors
+    /// [`SubagentErrorCode::Cancelled`] when the caller stops waiting.
+    pub async fn wait_for_subtree_settlement(
+        &self,
+        agent_id: &str,
+        signal: &CancellationToken,
+    ) -> SubagentOutcome<()> {
+        loop {
+            if !self.subtree_running(agent_id) {
+                return Ok(());
+            }
+            tokio::select! {
+                () = self.settled.notified() => {}
+                () = signal.cancelled() => {
+                    return Err(SubagentError::new(
+                        SubagentErrorCode::Cancelled,
+                        "caller stopped waiting for the subagent tree",
+                    ));
+                }
+            }
+        }
     }
 
     /// Record whether one live agent is currently inside a turn.
@@ -1248,6 +1287,7 @@ impl SubagentManager {
                 Some(result.output.clone())
             },
         });
+        self.settled.notify_waiters();
     }
 
     fn capture_result(

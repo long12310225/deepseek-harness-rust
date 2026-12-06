@@ -8,9 +8,9 @@
  * the supervisor sees a crash instead of a wedged host.
  */
 import { createInterface } from "node:readline";
-import { RpcError, methodNotFound, notInitialized, unsupported } from "./errors.js";
+import { RpcError, methodNotFound, notInitialized } from "./errors.js";
 import { PluginHost, SERVER_NAME, SERVER_VERSION } from "./host.js";
-import { installPlugin, uninstallPlugin, repairProfile, InstallError } from "./plugins.js";
+import { installPlugin, uninstallPlugin, repairProfile, updatePlugin, listPackageVersions, readPackageVersionFacts, setBundleSelection, setPluginSelection, readBundleDocument, inspectInstallSpec, InstallError } from "./plugins.js";
 import { ErrorCodes, PROTOCOL_VERSION, failure, isNotification, isRecord, isRequest, success, } from "./protocol.js";
 const HOST_IDENTITY = `${SERVER_NAME}@${SERVER_VERSION}`;
 const HOST_REQUEST_TIMEOUT_MS = 30_000;
@@ -154,14 +154,41 @@ class Sidecar {
             case "settings/describe":
                 this.requireInitialized();
                 return { namespaces: this.host.settings() };
-            case "settings/update":
-                throw unsupported("settings/update", "profile patch writes are owned by the Rust settings service (W8.1) over the config editor, not by the sidecar", "W8.1");
             case "client/modules":
                 this.requireInitialized();
                 return { modules: this.host.clientModules() };
             case "plugins/list":
                 this.requireInitialized();
                 return { plugins: this.host.currentPlugins() };
+            case "settings/update": {
+                this.requireInitialized();
+                const ns = isRecord(params) ? params["ns"] : undefined;
+                const patch = isRecord(params) ? params["patch"] : undefined;
+                if (typeof ns !== "string" || !isRecord(patch)) {
+                    throw new RpcError(ErrorCodes.invalidParams, "settings/update needs ns and patch");
+                }
+                await this.host.updateSettings(ns, patch);
+                const inventory = await this.host.reload();
+                return { ok: true, ...inventory };
+            }
+            case "settings/replace": {
+                this.requireInitialized();
+                const ns = isRecord(params) ? params["ns"] : undefined;
+                const section = isRecord(params) ? params["section"] : undefined;
+                if (typeof ns !== "string" || !isRecord(section)) {
+                    throw new RpcError(ErrorCodes.invalidParams, "settings/replace needs ns and section");
+                }
+                await this.host.updateSettings(ns, section, true);
+                const inventory = await this.host.reload();
+                return { ok: true, ...inventory };
+            }
+            case "profile/describe": {
+                this.requireInitialized();
+                const profile = this.host.profileInfo();
+                if (profile === undefined)
+                    throw notInitialized();
+                return { profile };
+            }
             case "plugins/reload":
                 this.requireInitialized();
                 return this.host.reload();
@@ -171,6 +198,27 @@ class Sidecar {
             case "plugins/uninstall":
                 this.requireInitialized();
                 return this.uninstall(params);
+            case "plugins/update":
+                this.requireInitialized();
+                return this.update(params);
+            case "plugins/versions":
+                this.requireInitialized();
+                return this.versions(params);
+            case "plugins/version-facts":
+                this.requireInitialized();
+                return this.versionFacts(params);
+            case "plugins/bundle-detail":
+                this.requireInitialized();
+                return readBundleDocument(this.profileDir(), params);
+            case "plugins/inspect":
+                this.requireInitialized();
+                return inspectInstallSpec(this.profileDir(), params);
+            case "plugins/set-bundle-enabled":
+                this.requireInitialized();
+                return this.setBundleEnabled(params);
+            case "plugins/set-plugin-enabled":
+                this.requireInitialized();
+                return this.setPluginEnabled(params);
             case "plugins/repair":
                 this.requireInitialized();
                 return this.repair(params);
@@ -208,6 +256,52 @@ class Sidecar {
             const result = await uninstallPlugin(this.profileDir(), params);
             const inventory = await this.host.reload();
             return { ok: true, uninstall: result, ...inventory };
+        }
+        catch (error) {
+            throw packageFailure(ErrorCodes.installFailed, error);
+        }
+    }
+    async setPluginEnabled(params) {
+        try {
+            const change = setPluginSelection(this.profileDir(), params);
+            const inventory = await this.host.reload();
+            return { ok: true, change, ...inventory };
+        }
+        catch (error) {
+            throw packageFailure(ErrorCodes.installFailed, error);
+        }
+    }
+    async setBundleEnabled(params) {
+        try {
+            const change = setBundleSelection(this.profileDir(), params);
+            const inventory = await this.host.reload();
+            return { ok: true, change, ...inventory };
+        }
+        catch (error) {
+            throw packageFailure(ErrorCodes.installFailed, error);
+        }
+    }
+    async versions(params) {
+        try {
+            return await listPackageVersions(this.profileDir(), params);
+        }
+        catch (error) {
+            throw packageFailure(ErrorCodes.installFailed, error);
+        }
+    }
+    async versionFacts(params) {
+        try {
+            return await readPackageVersionFacts(this.profileDir(), params);
+        }
+        catch (error) {
+            throw packageFailure(ErrorCodes.installFailed, error);
+        }
+    }
+    async update(params) {
+        try {
+            const result = await updatePlugin(this.profileDir(), params);
+            const inventory = await this.host.reload();
+            return { ok: true, update: result, ...inventory };
         }
         catch (error) {
             throw packageFailure(ErrorCodes.installFailed, error);

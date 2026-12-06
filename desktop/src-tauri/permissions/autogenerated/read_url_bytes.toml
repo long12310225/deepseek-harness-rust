@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-read-url-bytes"
+description = "Enables the read_url_bytes command without any pre-configured scope."
+commands.allow = ["read_url_bytes"]
+
+[[permission]]
+identifier = "deny-read-url-bytes"
+description = "Denies the read_url_bytes command without any pre-configured scope."
+commands.deny = ["read_url_bytes"]

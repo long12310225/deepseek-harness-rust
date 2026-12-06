@@ -252,8 +252,10 @@ impl EventHub {
 /// One pending forwarded Remote event.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PendingEvent {
-    /// Identity of the client generation the event was delivered to.
-    pub client_id: String,
+    /// Client generations the event was delivered to; an answer from any one
+    /// settles it, exactly as the oracle broadcasts a waterfall to every
+    /// answering Client.
+    pub client_ids: Vec<String>,
     /// Correlation id of the pending event.
     pub event_id: String,
     /// Original Cordis event name.
@@ -340,17 +342,30 @@ impl RemoteEvents {
     ) -> Value {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed) + 1;
         let client_id = format!("client-{id}");
+        let client = EventClient {
+            client_id: client_id.clone(),
+            stream_id: stream_id.to_owned(),
+            sender,
+        };
         self.clients
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(
-                client_id.clone(),
-                EventClient {
-                    client_id: client_id.clone(),
-                    stream_id: stream_id.to_owned(),
-                    sender,
-                },
-            );
+            .insert(client_id.clone(), client.clone());
+        // A generation that opens after a waterfall was requested still has to
+        // see it: the oracle replays every pending event to a new client.
+        let mut pending = self
+            .pending
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        for event in pending.values_mut() {
+            event.client_ids.push(client_id.clone());
+            let _ = client.sender.send(json!({
+                "type": "item",
+                "streamId": client.stream_id,
+                "value": event.to_frame(),
+            }));
+        }
+        drop(pending);
         json!({
             "type": "ready",
             "clientId": client_id,
@@ -370,11 +385,18 @@ impl RemoteEvents {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner);
             let abandoned = pending
-                .values()
-                .filter(|pending| pending.client_id == client_id)
-                .map(|pending| pending.event_id.clone())
+                .values_mut()
+                .filter_map(|pending| {
+                    pending.client_ids.retain(|id| id != client_id);
+                    pending
+                        .client_ids
+                        .is_empty()
+                        .then(|| pending.event_id.clone())
+                })
                 .collect();
-            pending.retain(|_, pending| pending.client_id != client_id);
+            for event_id in &abandoned {
+                pending.remove(event_id);
+            }
             abandoned
         };
         let mut waiters = self
@@ -383,6 +405,25 @@ impl RemoteEvents {
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         for event_id in abandoned {
             waiters.remove(&event_id);
+        }
+    }
+
+    /// Forward one Host emit event to every connected client generation.
+    pub fn emit(&self, event: &str, args: Vec<Value>) {
+        let frame = json!({ "type": "emit", "event": event, "args": args });
+        let clients: Vec<EventClient> = self
+            .clients
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .values()
+            .cloned()
+            .collect();
+        for client in clients {
+            let _ = client.sender.send(json!({
+                "type": "item",
+                "streamId": client.stream_id,
+                "value": frame.clone(),
+            }));
         }
     }
 
@@ -400,15 +441,21 @@ impl RemoteEvents {
     ) -> (String, tokio::sync::oneshot::Receiver<OutcomeKind>) {
         let event_id = format!("event-{}", self.next_id.fetch_add(1, Ordering::Relaxed) + 1);
         let (done_sender, done_receiver) = tokio::sync::oneshot::channel();
-        let clients = self
-            .clients
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let Some(client) = clients.values().next().cloned() else {
-            return (event_id, done_receiver);
+        let clients: Vec<EventClient> = {
+            let clients = self
+                .clients
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            clients.values().cloned().collect()
         };
+        if clients.is_empty() {
+            return (event_id, done_receiver);
+        }
         let pending = PendingEvent {
-            client_id: client.client_id.clone(),
+            client_ids: clients
+                .iter()
+                .map(|client| client.client_id.clone())
+                .collect(),
             event_id: event_id.clone(),
             event: event.to_owned(),
             agent_id: agent_id.to_owned(),
@@ -423,11 +470,13 @@ impl RemoteEvents {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .insert(event_id.clone(), done_sender);
-        let _ = client.sender.send(json!({
-            "type": "item",
-            "streamId": client.stream_id,
-            "value": frame,
-        }));
+        for client in &clients {
+            let _ = client.sender.send(json!({
+                "type": "item",
+                "streamId": client.stream_id,
+                "value": frame.clone(),
+            }));
+        }
         (event_id, done_receiver)
     }
 
@@ -445,7 +494,7 @@ impl RemoteEvents {
         let Some(event) = pending.get(&outcome.event_id) else {
             return Ok(());
         };
-        if event.client_id != outcome.client_id {
+        if !event.client_ids.contains(&outcome.client_id) {
             return Err(RpcFailure::gateway(
                 "gateway/interactions-forbidden",
                 EVENT_RESULT_ENDPOINT,
@@ -570,11 +619,15 @@ pub enum Live {
         session_id: String,
         /// First event sequence the stream still needs.
         cursor: u64,
+        /// Whether a turn is running at the opening cut.
+        running: bool,
     },
     /// Deliver the whole passive state after every Session event.
     SessionState {
         /// Addressed Session.
         session_id: String,
+        /// Whether a turn is running at the opening cut.
+        running: bool,
     },
     /// Deliver forwarded events from the hub.
     Events {
@@ -730,5 +783,69 @@ mod tests {
         let broken = json!({ "clientId": "c-1" });
         let failure = parse_event_result(broken.as_object().expect("object")).expect_err("broken");
         assert_eq!(failure.message, "api gateway: invalid Remote event result");
+    }
+
+    #[tokio::test]
+    async fn forwards_host_emit_frames_to_every_client() {
+        let events = RemoteEvents::default();
+        let (sender, mut receiver) = tokio::sync::mpsc::unbounded_channel();
+        events.open("events", sender);
+        events.emit("api-session/status", vec![json!("s-1"), json!(true)]);
+        let frame = receiver.try_recv().expect("frame");
+        assert_eq!(frame["type"], "item");
+        assert_eq!(frame["value"]["type"], "emit");
+        assert_eq!(frame["value"]["event"], "api-session/status");
+        assert_eq!(frame["value"]["args"], json!(["s-1", true]));
+    }
+
+    #[tokio::test]
+    async fn broadcasts_pending_events_to_every_generation_and_late_openers() {
+        let events = RemoteEvents::default();
+        let (first_sender, mut first) = tokio::sync::mpsc::unbounded_channel();
+        let first_id = events.open("first", first_sender)["clientId"]
+            .as_str()
+            .expect("id")
+            .to_owned();
+        let (second_sender, mut second) = tokio::sync::mpsc::unbounded_channel();
+        let second_id = events.open("second", second_sender)["clientId"]
+            .as_str()
+            .expect("id")
+            .to_owned();
+
+        let (event_id, waiter) =
+            events.request("approval/request", "agent-1", json!({ "toolName": "bash" }));
+        for receiver in [&mut first, &mut second] {
+            let frame = receiver.try_recv().expect("frame");
+            assert_eq!(frame["value"]["type"], "waterfall");
+            assert_eq!(frame["value"]["eventId"], event_id.as_str());
+        }
+
+        let (late_sender, mut late) = tokio::sync::mpsc::unbounded_channel();
+        events.open("late", late_sender);
+        let replayed = late.try_recv().expect("replayed frame");
+        assert_eq!(replayed["value"]["eventId"], event_id.as_str());
+        assert_eq!(events.pending_events()[0].client_ids.len(), 3);
+
+        events
+            .resolve(&EventOutcome {
+                client_id: second_id,
+                event_id: event_id.clone(),
+                outcome: OutcomeKind::Result(Some(json!({ "decision": "allow" }))),
+            })
+            .expect("resolve");
+        assert_eq!(
+            waiter.await.expect("outcome"),
+            OutcomeKind::Result(Some(json!({ "decision": "allow" })))
+        );
+        assert_eq!(events.pending_count(), 0);
+        assert!(
+            events
+                .resolve(&EventOutcome {
+                    client_id: first_id,
+                    event_id,
+                    outcome: OutcomeKind::Next,
+                })
+                .is_ok()
+        );
     }
 }

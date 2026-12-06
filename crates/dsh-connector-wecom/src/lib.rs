@@ -9,6 +9,7 @@
 
 mod account;
 mod directory;
+pub mod locales;
 mod perform;
 mod presentation;
 mod skills;

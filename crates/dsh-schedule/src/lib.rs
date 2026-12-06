@@ -9,6 +9,7 @@
 pub mod domain;
 pub mod instant;
 pub mod rrule;
+pub mod runtime;
 pub mod service;
 pub mod store;
 pub mod tools;
@@ -19,14 +20,16 @@ pub use domain::{
     normalize_rrule, render_reminder_framing,
 };
 pub use rrule::{MAX_RRULE_COUNT, RRule, RRuleRejection, Rejection, ResolvedOccurrence};
+pub use runtime::{DeliveredMessage, ScheduleRuntime, ScheduleRuntimeConfig, ScheduleSink};
 pub use service::{
     CatalogEntry, CreateRequest, DEFAULT_LIST_LIMIT, EditRequest, EditResult, ListRequest,
     ListResult, MAX_LIST_LIMIT, NoTargets, ScheduleError, SchedulePatch, ScheduleService,
     TargetRequest, TargetSession, TargetSessions, ViewResult,
 };
 pub use store::{
-    CreateSpec, DeliveryReceipt, JsonFileStore, MemoryStore, ScheduleStore, ScheduleTarget,
-    ScheduleTask,
+    CreateSpec, DEFAULT_DELIVERY_HISTORY_DAYS, DEFAULT_DELIVERY_HISTORY_RECORDS, DeliveryHistory,
+    DeliveryHistoryRecord, DeliveryReceipt, JsonFileStore, MemoryStore, ScheduleStore,
+    ScheduleTarget, ScheduleTask, append_delivery, delivery_history_page,
 };
 pub use tools::{
     CREATE_DESCRIPTION, EDIT_DESCRIPTION, LIST_DESCRIPTION, MANAGEMENT_AUTHORIZATION, RRULE_HELP,

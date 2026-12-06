@@ -181,7 +181,8 @@ pub fn interactive_pwsh() -> Option<ShellLauncher> {
 /// Whether one path names a bash executable.
 #[must_use]
 pub fn is_bash(program: &str) -> bool {
-    Path::new(program)
+    let normalized = program.replace('\\', "/");
+    Path::new(&normalized)
         .file_stem()
         .and_then(|stem| stem.to_str())
         .is_some_and(|stem| stem.eq_ignore_ascii_case("bash"))

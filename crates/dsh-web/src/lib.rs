@@ -13,30 +13,61 @@
 
 #![forbid(unsafe_code)]
 
+mod account_api;
+mod agent_presets;
 mod auth;
 mod binary;
 mod boot;
 mod client_modules;
+mod commands;
 mod credentials;
+mod directory_picker;
+mod dynamic_runner;
 mod fetch_http;
+mod file_references;
+mod file_uploads;
+mod goals;
 mod html;
+mod jobs;
+mod llm;
 mod market;
+mod mcp_manager;
 mod media;
+mod message_feedback;
+mod misc_remotes;
 mod mux;
 mod onboarding;
+mod path_actions;
+mod permission_presets;
+mod plugin_inventory;
+mod plugin_manager;
+mod plugin_registry_probe;
+mod product_analytics;
 mod read_aloud;
+mod remote_access;
 mod rpc;
+mod schedule_api;
 mod search_deepseek;
 mod server;
+mod session_references;
+mod session_status;
 mod sessions;
 mod settings_view;
+mod skills;
+mod terminal_api;
 mod text;
 mod tool_fetch;
 mod tool_search;
+mod unavailable_remotes;
 mod upload;
 mod web;
+mod web_providers;
+mod workspace;
 mod workspace_bytes;
+mod workspace_files;
 
+pub use account_api::{ACCOUNT_METHODS, AccountApi};
+pub use agent_presets::{AGENT_PRESETS_METHODS, AgentPresetsApi};
 pub use auth::{
     AuthResponse, CONNECT_PATH, COOKIE_PREFIX, DEFAULT_COOKIE_MAX_AGE_DAYS, INDEX_PATH,
     INTERACTIONS_BODY, IndexOutcome, LaunchAuth, TOKEN_QUERY, UNAUTHORIZED_BODY, cookie_name,
@@ -61,24 +92,40 @@ pub use client_modules::{
     boot_injections, framed_hash, order_by_module_graph, package_asset_media_type, short_hash,
     strip_client_suffix,
 };
+pub use commands::{COMMANDS_METHODS, CommandFailure, CommandSource, CommandsApi};
 pub use credentials::{
     ABSENT_PROVIDER_MESSAGE as CREDENTIAL_PROVIDER_ABSENT_MESSAGE, BAD_REQUEST_CODE,
     CredentialStore, CredentialsApi, INTERNAL_CODE, MAX_DESCRIBE_REFS, REJECTED_CODE,
     invalid_describe, invalid_set, invalid_unset, project_info, rejected,
 };
+pub use directory_picker::{DIRECTORY_PICKER_METHODS, DirectoryPickerApi};
+pub use dynamic_runner::{DYNAMIC_RUNNER_METHODS, DynamicRunnerApi};
 pub use fetch_http::{
     CharsetDecoder, DEFAULT_MAX_BODY_CHARS, DEFAULT_MAX_REDIRECTS, DEFAULT_MAX_RESPONSE_BYTES,
     DEFAULT_TIMEOUT_MS, DEFAULT_USER_AGENT, FETCH_PROVIDER_DESCRIPTION, HttpFetchLimits,
     HttpFetchProvider, LOCAL_FETCH_PROVIDER_ID, WEB_FETCH_MAX_URL_LENGTH, classify_content_type,
     decoder_for_charset, is_same_origin, parse_charset, validate_fetch_url,
 };
+pub use file_references::{
+    FILE_REFERENCES_METHODS, FileReferenceCandidate, FileReferenceFailure, FileReferenceKind,
+    FileReferencesApi, FileReferencesSource,
+};
+pub use file_uploads::{
+    FILE_UPLOADS_METHODS, FileUploadFailure, FileUploadsApi, FileUploadsSource,
+};
+pub use goals::{GOALS_METHODS, GoalsApi};
+pub use jobs::{JOBS_METHODS, JobsApi, job_not_found};
+pub use llm::{LLM_METHODS, LlmApi};
 pub use market::{MARKET_METHODS, MarketApi};
+pub use mcp_manager::{MCP_MANAGER_METHODS, McpManagerApi};
 pub use media::{
     ABSOLUTE_PATH_REQUIRED, DEFAULT_MEDIA_TYPE, FILE_TOO_LARGE, MEDIA_FILE_PATH, MISSING_PATH,
     MediaFileFailure, MediaFileInfo, MediaFileKind, MediaFiles, MediaResponse,
     NO_STORE as MEDIA_NO_STORE, NOSNIFF, NOT_A_REGULAR_FILE, SANDBOX_POLICY, VERSIONED_CACHE,
     media_type, serve_file as serve_media_file,
 };
+pub use message_feedback::{MESSAGE_FEEDBACK_METHODS, MessageFeedbackApi};
+pub use misc_remotes::{MISC_METHODS, MiscRemotesApi};
 pub use mux::{
     CLOSE_BINARY, CLOSE_BINARY_REASON, CLOSE_FAILURE, CLOSE_FAILURE_REASON, CLOSE_INVALID,
     CLOSE_INVALID_REASON, ClientFrame, EVENT_CHANNEL_CAPACITY, EventClient, EventHub, EventOutcome,
@@ -94,32 +141,55 @@ pub use onboarding::{
     join_provider_directory, missing_credential, onboarding_readiness, provider_usable,
     welcome_notice_acknowledgement, welcome_notice_pending,
 };
+pub use path_actions::PATH_ACTION_METHODS;
+pub use permission_presets::{PERMISSION_PRESETS_METHODS, PermissionPresetsApi};
+pub use plugin_inventory::{PLUGIN_INVENTORY_METHODS, PluginInventoryApi, PluginInventorySource};
+pub use plugin_manager::{
+    BundleSource, InstallRequest, PLUGIN_MANAGER_DETAIL_FILE_PATH, PLUGIN_MANAGER_METHODS,
+    PluginManagerApi, VERSION_LIST_LIMIT, VersionFacts, VersionListing,
+};
+pub use plugin_registry_probe::{
+    DEFAULT_PROBE_CACHE_TTL, DEFAULT_PROBE_TIMEOUT, LiveRegistryProbe,
+    PLUGIN_REGISTRY_PROBE_METHODS, PluginRegistryProbeApi, RegistryProbe,
+};
+pub use product_analytics::{PRODUCT_ANALYTICS_METHODS, ProductAnalyticsApi};
 pub use read_aloud::{READ_ALOUD_METHODS, ReadAloudApi, SessionReplies};
+pub use remote_access::{REMOTE_ACCESS_METHODS, RemoteAccessApi};
 pub use rpc::{
     CREDENTIAL_METHODS, CallOutcome, Dispatcher, EVENT_RESULT_ENDPOINT, EVENT_STREAM_ENDPOINT,
     GATEWAY_METHODS, MethodSpec, RpcFailure, SESSION_METHODS, SETTINGS_METHODS, SettingsView,
     WORKSPACE_METHODS, address_session_id, assert_arguments, decode_payload, decode_prompt,
-    empty_event_payload, expected_revision, find_method, follow_snapshot, optional_count, path_ops,
-    quoted, request_object, request_string, required_arg, required_object_arg, session_state,
-    split_endpoint, tail_records,
+    empty_event_payload, expected_revision, find_method, follow_snapshot, method_specs,
+    optional_count, path_ops, quoted, request_object, request_string, required_arg,
+    required_object_arg, session_state, split_endpoint,
 };
+pub use schedule_api::{SCHEDULE_METHODS, ScheduleApi};
 pub use search_deepseek::{
     DEEPSEEK_DEFAULT_API_VERSION, DEEPSEEK_DEFAULT_BASE_URL, DEEPSEEK_DEFAULT_MAX_TOKENS,
     DEEPSEEK_DEFAULT_MAX_USES, DEEPSEEK_DEFAULT_MODEL, DEEPSEEK_PROVIDER_ID, DEFAULT_API_KEY_ENV,
     DeepSeekSearchConfig, DeepSeekSearchProvider, SEARCH_BASE_URL_ENV, SEARCH_PROVIDER_DESCRIPTION,
     citation_snippets, map_anthropic_response,
 };
-pub use server::{ServerState, WebAuth, WebServerConfig, WebServerHandle, start_server};
+pub use server::{
+    RecoveryPage, ServerState, WebAuth, WebServerConfig, WebServerHandle, start_server,
+};
+pub use session_references::{SESSION_REFERENCE_METHODS, SessionReferencesApi};
+pub use session_status::{SESSION_STATUS_METHODS, SessionStatusApi};
 pub use sessions::{
-    MemorySessions, PromptRequest, SESSION_LIST_LIMIT, SessionDirectory, SessionFailure,
-    SessionSource, SessionSummary, append_prompt, artifact_cursor, artifact_is_blank,
-    artifact_updated_at, projection_baseline as session_projection_baseline, summary_of,
-    wire_event, wire_header, wire_record,
+    CreateSessionRequest, CreatedSession, MemorySessions, PromptRequest, RenamedSession,
+    SESSION_LIST_LIMIT, SESSION_SEARCH_QUERY_MAX_UTF16, SESSION_SEARCH_RESULT_LIMIT,
+    SESSION_TITLE_MAX_BYTES, SessionDirectory, SessionFailure, SessionSearchItem,
+    SessionSearchValue, SessionSource, SessionSummary, append_prompt, artifact_cursor,
+    artifact_is_blank, artifact_seq, artifact_updated_at, fork_artifact, normalize_session_title,
+    projection_baseline as session_projection_baseline, session_search_memory, session_snippet,
+    summary_of, wire_event, wire_header, wire_record,
 };
 pub use settings_view::{
-    ABSENT_PROVIDER_MESSAGE as SETTINGS_PROVIDER_ABSENT_MESSAGE, SettingsWrite, SettingsWriteMode,
-    namespace_view,
+    ABSENT_PROVIDER_MESSAGE as SETTINGS_PROVIDER_ABSENT_MESSAGE, SettingsHookMode, SettingsWrite,
+    SettingsWriteHook, SettingsWriteMode, namespace_view,
 };
+pub use skills::{SKILLS_METHODS, SkillFailure, SkillsApi, SkillsSource};
+pub use terminal_api::{TERMINAL_METHODS, TerminalApi};
 pub use tool_fetch::{
     EXTERNAL_WEB_CONTENT_NOTICE, RenderedFetch, TRUNCATION_FOOTER, WebFetchTool,
     fetch_meta_from_value, format_fetch_output, parse_fetch_args, render_fetch_output,
@@ -128,6 +198,7 @@ pub use tool_search::{
     WEB_SEARCH_MAX_QUERIES, WEB_SEARCH_MAX_RESULTS, WEB_SEARCH_SUMMARY_MAX_CHARS, WebSearchTool,
     WebSearchToolConfig, format_search_output, parse_search_args, search_meta_from_value,
 };
+pub use unavailable_remotes::{UNAVAILABLE_METHODS, UnavailableRemotesApi};
 pub use upload::{
     ATTACHMENT_INVALID_CODE, CONTENT_TYPE_REFUSAL, DEFAULT_MAX_IMAGE_BYTES,
     DEFAULT_MAX_IMAGE_DIMENSION, DEFAULT_MAX_IMAGE_PIXELS, DEFAULT_MAX_IMAGES_PER_MESSAGE,
@@ -144,9 +215,21 @@ pub use web::{
     WebProviderList, WebRuntime, WebSearchProvider, WebSearchRequest, WebSearchResult,
     WebSearchSource, cap_sources,
 };
+pub use web_providers::{WEB_PROVIDER_METHODS, WebProvidersApi};
+pub use workspace::{
+    WORKSPACE_NAMESPACE_METHODS, WorkspaceApi, WorkspaceBaseline, WorkspaceFailure,
+    WorkspaceSource, WorkspaceView,
+};
 pub use workspace_bytes::{
     READ_BYTES_ENDPOINT, WorkspaceByteRequest, WorkspaceByteValue, WorkspaceBytes,
     decode_read_bytes, framed as framed_workspace_bytes,
+};
+pub use workspace_files::{
+    WORKSPACE_FILES_METHODS, WorkspaceDirectoryEntry, WorkspaceDirectoryListing,
+    WorkspaceEntryType, WorkspaceFileChange, WorkspaceFileFailure, WorkspaceFileRange,
+    WorkspaceFileSearchMatch, WorkspaceFileSearchRequest, WorkspaceFileSearchResult,
+    WorkspaceFileStat, WorkspaceFileText, WorkspaceFileWatch, WorkspaceFileWatchFrame,
+    WorkspaceFilesApi, WorkspaceFilesSource,
 };
 
 use dsh_tools::ToolRegistry;

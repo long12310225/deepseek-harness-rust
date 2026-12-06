@@ -3,7 +3,7 @@
 // Every test file owns its own host so Session logs, the settings document, and
 // the credential store never leak between assertions.
 import { spawn, type ChildProcess } from 'node:child_process'
-import { mkdtempSync } from 'node:fs'
+import { cpSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -36,6 +36,8 @@ export interface Host {
   readonly home: string
   /** Scratch Session directory. */
   readonly sessionsDir: string
+  /** Loopback fixture market index, when the host serves one. */
+  readonly marketIndex?: string
   /** Stop the process and wait for it to exit. */
   close(): Promise<void>
 }
@@ -48,6 +50,12 @@ export interface HostOptions {
   seedSession?: string
   /** Serve without a launch token. */
   anonymous?: boolean
+  /** Publish the sidecar's client-module rows; `false` pins the bare shell. */
+  clientModules?: boolean
+  /** Serve the deterministic market fixture index instead of HTTP. */
+  marketFixture?: boolean
+  /** Serve a loopback npm registry and market index for install tests. */
+  fixtureRegistry?: boolean
 }
 
 const HOST_START_TIMEOUT_MS = 30_000
@@ -68,17 +76,29 @@ export async function startHost(options: HostOptions = {}): Promise<Host> {
     '--port', '0',
   ]
   if (options.anonymous === true) args.push('--anonymous')
+  if (options.clientModules === false) args.push('--no-client-modules')
   if (options.turns === true) args.push('--llm-base-url', MOCK_LLM_BASE_URL)
   if (options.seedSession !== undefined) args.push('--seed-session', options.seedSession)
+  if (options.marketFixture === true) args.push('--market-fixture')
+  const env = { ...process.env }
+  if (options.fixtureRegistry === true) {
+    args.push('--fixture-registry')
+    const profile = join(root, 'profile')
+    cpSync(join(REPO_ROOT, 'sidecar/plugin-host/tests/fixtures/profile'), profile, { recursive: true })
+    env.DSH_SIDECAR_ENTRY = join(REPO_ROOT, 'sidecar/plugin-host/dist/index.js')
+    env.DSH_PROFILE_DIR = profile
+    env.DSH_SIDECAR_NODE = process.execPath
+    env.DSH_HOME = home
+  }
 
-  const child = spawn(HOST_BIN, args, { stdio: ['ignore', 'pipe', 'pipe'] })
+  const child = spawn(HOST_BIN, args, { stdio: ['ignore', 'pipe', 'pipe'], env })
   const stderr: string[] = []
   child.stderr.on('data', (chunk: Buffer) => { stderr.push(chunk.toString()) })
 
   let exited: number | null = null
   child.on('exit', (code) => { exited = code ?? -1 })
 
-  const info = await new Promise<{ url: string; entryUrl: string; home: string; sessionsDir: string }>(
+  const info = await new Promise<{ url: string; entryUrl: string; home: string; sessionsDir: string; marketIndex?: string }>(
     (resolveLine, rejectLine) => {
       let buffer = ''
       const timer = setTimeout(() => {
@@ -91,7 +111,7 @@ export async function startHost(options: HostOptions = {}): Promise<Host> {
         if (newline === -1) return
         const line = buffer.slice(0, newline).trim()
         try {
-          const parsed = JSON.parse(line) as { url: string; entryUrl: string; home: string; sessionsDir: string }
+          const parsed = JSON.parse(line) as { url: string; entryUrl: string; home: string; sessionsDir: string; marketIndex?: string | null }
           cleanup()
           resolveLine(parsed)
         } catch (error) {
@@ -115,6 +135,7 @@ export async function startHost(options: HostOptions = {}): Promise<Host> {
 
   return {
     ...info,
+    marketIndex: info.marketIndex ?? undefined,
     async close(): Promise<void> {
       if (exited !== null) return
       await stop(child)

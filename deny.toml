@@ -4,6 +4,9 @@ all-features = true
 [advisories]
 version = 2
 yanked = "warn"
+# chrono is unmaintained (no security impact); the schedule/session-query
+# crates still use its calendar arithmetic. Migration is D-076.
+ignore = ["RUSTSEC-2026-0543"]
 
 [licenses]
 version = 2

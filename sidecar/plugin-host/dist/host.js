@@ -18,6 +18,7 @@ import { RpcError } from "./errors.js";
 import { CONFIG_RELOAD_EVENT, ProfileWatcher, parseWatchSettings, } from "./hot-reload.js";
 import { ErrorCodes, PROTOCOL_VERSION, } from "./protocol.js";
 import { PROFILE_PATCH_FILENAME, composeProfile, fingerprintProfile } from "./profile.js";
+import { WebServerService } from "./web-server.js";
 import { CommandsService, HostBridgeService, PluginError, ToolsService, createServiceProxy, thrownPluginError, } from "./services.js";
 /** Protocol metadata reported by `initialize`. */
 export const SERVER_NAME = "@dsh-rust/plugin-host";
@@ -85,6 +86,7 @@ export class PluginHost {
     transport;
     options;
     ctx;
+    web;
     loader;
     includeEntry;
     tools;
@@ -133,7 +135,34 @@ export class PluginHost {
         const composed = this.compose();
         const ctx = new Context();
         ctx.baseUrl = pathToFileURL(dirname(composed.info.rootConfig)).href + "/";
-        ctx.provide("dshHomePath", this.profileRequest.home);
+        // The oracle provides path helpers as functions: profile configs interpolate
+        // `!!js dshHomePath('sessions')` and `!!js dshPath('cache', ...)`, so a
+        // plain string here breaks storage, session persistence, office-kit, and the
+        // native tool registry at load.
+        const home = this.profileRequest.home;
+        ctx.provide("dshHomePath", (...segments) => join(home, ...segments));
+        ctx.provide("dshPath", (location, ...segments) => {
+            const category = typeof location === "string" ? location : location.category;
+            const base = typeof location === "string" ? home : (location.dshHome ?? home);
+            return join(base, category, ...segments);
+        });
+        // Plugins (the third-party market in particular) mount Node HTTP handlers
+        // through the Cordis `webServer` service. The Rust host owns the browser
+        // listener and proxies plugin prefixes to this loopback route table.
+        const web = new WebServerService();
+        await web.start();
+        this.web = web;
+        ctx.provide("webServer", web);
+        // Plugins such as the market read the Host's own request gate from the
+        // `connection` service. The Rust host already authenticated the browser
+        // request before proxying it to this loopback server, so admit local
+        // requests and publish loopback authorities for the market's same-origin
+        // fence. Without this the gate answers 503 for every plugin route.
+        ctx.provide("connection", {
+            trustedHosts: ["127.0.0.1", "localhost"],
+            admit: (_facts) => ({ peer: { kind: "browser", label: "dsh-rust" } }),
+        });
+        ctx.provide("connection.authentication", {});
         await ctx.plugin(Loader);
         const loader = ctx.get("loader");
         if (loader === undefined)
@@ -172,6 +201,8 @@ export class PluginHost {
                 watch: this.isWatching,
                 hotModules: false,
             },
+            webHost: this.web?.host ?? "127.0.0.1",
+            webPort: this.web?.port ?? 0,
             ...inventory,
         };
     }
@@ -324,6 +355,25 @@ export class PluginHost {
             missing,
         };
     }
+    /**
+     * Merge one settings patch into a plugin entry's config and persist it
+     * through the Loader.
+     *
+     * @param ns - Settings namespace, which is the Loader entry id.
+     * @param patch - Partial config values to merge.
+     */
+    async updateSettings(ns, patch, replace = false) {
+        const loader = this.loader;
+        if (loader === undefined)
+            throw new RpcError(ErrorCodes.pluginLoadFailed, "Cordis Loader did not install");
+        const entry = [...loader.entries()].find(candidate => candidate.id === ns);
+        if (entry === undefined) {
+            throw new RpcError(ErrorCodes.invalidParams, `no plugin entry owns settings namespace ${ns}`);
+        }
+        const current = plainJson(entry.fiber?.effectiveConfig ?? {});
+        const merged = replace ? patch : mergeConfig(current, patch);
+        await entry.update({ config: merged });
+    }
     /** Settings namespaces contributed by active entries' Config schemas. */
     settings() {
         const loader = this.loader;
@@ -367,9 +417,10 @@ export class PluginHost {
             const fiber = entry.fiber;
             if (fiber === undefined || fiber.state !== 2 /* FiberState.ACTIVE */)
                 continue;
-            const manifest = this.packageManifest(entry);
-            if (manifest === undefined)
+            const info = this.packageInfo(entry);
+            if (info === undefined)
                 continue;
+            const { manifest, dir } = info;
             const dsh = manifest["dsh"];
             const client = isRecord(dsh) ? dsh["client"] : undefined;
             if (client === undefined)
@@ -378,10 +429,45 @@ export class PluginHost {
                 this.diagnostic(`dsh-plugin-host: ${entry.id} declares an invalid dsh.client`);
                 continue;
             }
+            const exportsField = manifest["exports"];
+            let bundle;
+            if (isRecord(exportsField)) {
+                const clientExport = exportsField["./client"];
+                if (typeof clientExport === "string")
+                    bundle = clientExport;
+                else if (isRecord(clientExport)) {
+                    const value = clientExport["import"] ?? clientExport["default"] ?? clientExport["require"];
+                    if (typeof value === "string")
+                        bundle = value;
+                }
+            }
+            if (bundle === undefined) {
+                this.diagnostic(`dsh-plugin-host: ${entry.id} declares no exports["./client"]`);
+                continue;
+            }
+            const assetsExport = isRecord(exportsField) ? exportsField["./assets/*"] : undefined;
+            let assets;
+            if (typeof assetsExport === "string") {
+                assets = resolve(dir, assetsExport.replace(/\*$/u, ""));
+            }
+            else if (isRecord(assetsExport)) {
+                const value = assetsExport["import"] ?? assetsExport["default"] ?? assetsExport["require"];
+                if (typeof value === "string")
+                    assets = resolve(dir, value.replace(/\*$/u, ""));
+            }
+            const isolationValue = entry.options["__unstable_enable_client_isolation"];
+            const isolation = isolationValue === "script" ||
+                isolationValue === "style" ||
+                isolationValue === "scriptandstyle"
+                ? isolationValue
+                : undefined;
             rows.push({
                 id: typeof manifest["name"] === "string" ? manifest["name"] : entry.options.name,
                 entry: entry.id,
                 platform: client["platform"],
+                bundle: resolve(dir, bundle),
+                ...(assets === undefined ? {} : { assets }),
+                ...(isolation === undefined ? {} : { isolation }),
                 inject: stringArray(client["inject"]),
                 external: stringArray(client["external"]),
                 immediately: client["immediately"] === true,
@@ -389,7 +475,7 @@ export class PluginHost {
         }
         return rows;
     }
-    packageManifest(entry) {
+    packageInfo(entry) {
         const specifier = entry.options.name;
         const base = entry.parent.tree.ctx.baseUrl;
         let resolved;
@@ -416,8 +502,9 @@ export class PluginHost {
             if (existsSync(manifestPath)) {
                 try {
                     const parsed = JSON.parse(readFileSync(manifestPath, "utf8"));
-                    if (isRecord(parsed) && typeof parsed["name"] === "string")
-                        return parsed;
+                    if (isRecord(parsed) && typeof parsed["name"] === "string") {
+                        return { manifest: parsed, dir };
+                    }
                 }
                 catch {
                     return undefined;
@@ -655,6 +742,16 @@ export class PluginHost {
             }
         }
         this.subscriptions.clear();
+        const web = this.web;
+        this.web = undefined;
+        if (web !== undefined) {
+            try {
+                await web.close();
+            }
+            catch (error) {
+                this.diagnostic(`dsh-plugin-host: web server disposal failed: ${String(error)}`);
+            }
+        }
         const ctx = this.ctx;
         this.ctx = undefined;
         if (ctx !== undefined)
@@ -681,5 +778,22 @@ function plainJson(value) {
     catch {
         return null;
     }
+}
+/** Recursively merge a settings patch over one config object. */
+function mergeConfig(current, patch) {
+    const base = isPlainObject(current) ? { ...current } : {};
+    for (const [key, value] of Object.entries(patch)) {
+        if (isPlainObject(value) && isPlainObject(base[key])) {
+            base[key] = mergeConfig(base[key], value);
+        }
+        else {
+            base[key] = value;
+        }
+    }
+    return base;
+}
+/** Whether a value is a plain object. */
+function isPlainObject(value) {
+    return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 //# sourceMappingURL=host.js.map

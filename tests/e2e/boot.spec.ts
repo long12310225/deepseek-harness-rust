@@ -68,18 +68,40 @@ test.describe('web host boot', () => {
     await expect(page.getByText(UNAUTHORIZED_BODY)).toBeVisible()
   })
 
-  test('the shell reports the missing client-module view', async ({ page }) => {
+  test('the desktop runtime mounts the shell with the keyboard capability', async ({ page }) => {
+    await page.addInitScript(() => {
+      const mark = (): void => {
+        if (document.documentElement) document.documentElement.dataset.platform = 'linux'
+      }
+      mark()
+      window.addEventListener('DOMContentLoaded', mark, { once: true })
+      ;(window as unknown as Record<string, unknown>)['dshDesktop'] = {
+        protocolVersion: 1,
+        keyboard: { subscribe: () => () => {}, closeWindow: async () => {} },
+      }
+    })
     await page.goto(host.entryUrl, { waitUntil: 'load' })
-    // Documented current state: the `__ModuleLoader__` queue facade is injected
-    // but the host composes no client-module rows, so the product surface
-    // cannot mount and the shell names the missing bootstrap module.
-    await expect(page.getByText('Failed to load plugins', { exact: true })).toBeVisible()
-    await expect(
-      page.getByText('client-modules: HTML did not preload @deepseek-ai/dsh-client-modules/client.js', { exact: true }),
-    ).toBeVisible()
+    await expect(page.getByText('Failed to load plugins', { exact: true })).toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'New session' }).first()).toBeVisible()
+  })
 
-    const boot = await page.evaluate(() => (globalThis as unknown as Record<string, any>).__DSH_BOOT__) as Record<string, any>
-    expect(boot.entries).toEqual([])
-    expect(boot.batches).toEqual([])
+  test('the shell reports the missing client-module view', async ({ page }) => {
+    // This host publishes no client-module rows, so the `__ModuleLoader__`
+    // queue facade is injected but the product surface cannot mount and the
+    // shell names the missing bootstrap module.
+    const bare = await startHost({ clientModules: false })
+    try {
+      await page.goto(bare.entryUrl, { waitUntil: 'load' })
+      await expect(page.getByText('Failed to load plugins', { exact: true })).toBeVisible()
+      await expect(
+        page.getByText('client-modules: HTML did not preload @deepseek-ai/dsh-client-modules/client.js', { exact: true }),
+      ).toBeVisible()
+
+      const boot = await page.evaluate(() => (globalThis as unknown as Record<string, any>).__DSH_BOOT__) as Record<string, any>
+      expect(boot.entries).toEqual([])
+      expect(boot.batches).toEqual([])
+    } finally {
+      await bare.close()
+    }
   })
 })

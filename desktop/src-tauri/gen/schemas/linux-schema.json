@@ -177,6 +177,270 @@
       "description": "Permission identifier",
       "oneOf": [
         {
+          "description": "Enables the app_quit command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-app-quit",
+          "markdownDescription": "Enables the app_quit command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the boot command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-boot",
+          "markdownDescription": "Enables the boot command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the clipboard_read command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-clipboard-read",
+          "markdownDescription": "Enables the clipboard_read command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the clipboard_write command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-clipboard-write",
+          "markdownDescription": "Enables the clipboard_write command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the device_info command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-device-info",
+          "markdownDescription": "Enables the device_info command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the directory_pick command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-directory-pick",
+          "markdownDescription": "Enables the directory_pick command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the file_save command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-file-save",
+          "markdownDescription": "Enables the file_save command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the notify_update_ready command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-notify-update-ready",
+          "markdownDescription": "Enables the notify_update_ready command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the onboarding_has_api_key command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-onboarding-has-api-key",
+          "markdownDescription": "Enables the onboarding_has_api_key command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the open_external command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-open-external",
+          "markdownDescription": "Enables the open_external command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the read_url_bytes command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-read-url-bytes",
+          "markdownDescription": "Enables the read_url_bytes command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the set_onboarding_active command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-set-onboarding-active",
+          "markdownDescription": "Enables the set_onboarding_active command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the set_theme command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-set-theme",
+          "markdownDescription": "Enables the set_theme command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the shortcuts_edit command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-shortcuts-edit",
+          "markdownDescription": "Enables the shortcuts_edit command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the shortcuts_get command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-shortcuts-get",
+          "markdownDescription": "Enables the shortcuts_get command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the shortcuts_read command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-shortcuts-read",
+          "markdownDescription": "Enables the shortcuts_read command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the shortcuts_write command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-shortcuts-write",
+          "markdownDescription": "Enables the shortcuts_write command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the window_close command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-window-close",
+          "markdownDescription": "Enables the window_close command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the window_minimize command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-window-minimize",
+          "markdownDescription": "Enables the window_minimize command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the window_set_fullscreen command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-window-set-fullscreen",
+          "markdownDescription": "Enables the window_set_fullscreen command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the window_state command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-window-state",
+          "markdownDescription": "Enables the window_state command without any pre-configured scope."
+        },
+        {
+          "description": "Enables the window_toggle_maximize command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-window-toggle-maximize",
+          "markdownDescription": "Enables the window_toggle_maximize command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the app_quit command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-app-quit",
+          "markdownDescription": "Denies the app_quit command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the boot command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-boot",
+          "markdownDescription": "Denies the boot command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the clipboard_read command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-clipboard-read",
+          "markdownDescription": "Denies the clipboard_read command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the clipboard_write command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-clipboard-write",
+          "markdownDescription": "Denies the clipboard_write command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the device_info command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-device-info",
+          "markdownDescription": "Denies the device_info command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the directory_pick command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-directory-pick",
+          "markdownDescription": "Denies the directory_pick command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the file_save command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-file-save",
+          "markdownDescription": "Denies the file_save command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the notify_update_ready command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-notify-update-ready",
+          "markdownDescription": "Denies the notify_update_ready command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the onboarding_has_api_key command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-onboarding-has-api-key",
+          "markdownDescription": "Denies the onboarding_has_api_key command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the open_external command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-open-external",
+          "markdownDescription": "Denies the open_external command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the read_url_bytes command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-read-url-bytes",
+          "markdownDescription": "Denies the read_url_bytes command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the set_onboarding_active command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-set-onboarding-active",
+          "markdownDescription": "Denies the set_onboarding_active command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the set_theme command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-set-theme",
+          "markdownDescription": "Denies the set_theme command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the shortcuts_edit command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-shortcuts-edit",
+          "markdownDescription": "Denies the shortcuts_edit command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the shortcuts_get command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-shortcuts-get",
+          "markdownDescription": "Denies the shortcuts_get command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the shortcuts_read command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-shortcuts-read",
+          "markdownDescription": "Denies the shortcuts_read command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the shortcuts_write command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-shortcuts-write",
+          "markdownDescription": "Denies the shortcuts_write command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the window_close command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-window-close",
+          "markdownDescription": "Denies the window_close command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the window_minimize command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-window-minimize",
+          "markdownDescription": "Denies the window_minimize command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the window_set_fullscreen command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-window-set-fullscreen",
+          "markdownDescription": "Denies the window_set_fullscreen command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the window_state command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-window-state",
+          "markdownDescription": "Denies the window_state command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the window_toggle_maximize command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-window-toggle-maximize",
+          "markdownDescription": "Denies the window_toggle_maximize command without any pre-configured scope."
+        },
+        {
           "description": "Default core plugins set.\n#### This default permission set includes:\n\n- `core:path:default`\n- `core:event:default`\n- `core:window:default`\n- `core:webview:default`\n- `core:app:default`\n- `core:image:default`\n- `core:resources:default`\n- `core:menu:default`\n- `core:tray:default`",
           "type": "string",
           "const": "core:default",

@@ -132,17 +132,18 @@ async fn session_list_reports_every_indexed_session() {
     assert_eq!(body["result"]["ok"], true);
     let items = body["result"]["value"]["items"].as_array().expect("items");
     assert_eq!(items.len(), 2);
+    assert_eq!(items[0]["agentAvailable"], true);
+    assert_eq!(items[0]["formatStatus"], "current");
+    assert_eq!(items[0]["sessionId"], "s-old");
+    assert_eq!(items[0]["updatedAt"], 1_700_000_000_100_u64);
+    assert_eq!(items[0]["running"], false);
+    assert_eq!(items[0]["blank"], false);
+    assert_eq!(items[0]["cwd"], "/work/old");
+    assert_eq!(items[0]["projections"]["kind"], "sequenced");
+    assert_eq!(items[0]["projections"]["asOfSeq"], 0);
     assert_eq!(
-        items[0],
-        json!({
-            "agentAvailable": false,
-            "formatStatus": "current",
-            "sessionId": "s-old",
-            "updatedAt": 1_700_000_000_100_u64,
-            "running": false,
-            "blank": false,
-            "cwd": "/work/old",
-        })
+        items[0]["projections"]["values"]["sessionListMetadata"]["blank"],
+        false
     );
     assert_eq!(items[1]["sessionId"], "s-new");
     assert_eq!(items[1]["blank"], true);
@@ -165,7 +166,7 @@ async fn session_page_returns_the_history_window_and_page_shape() {
     .await;
     assert_eq!(body["result"]["ok"], true);
     let value = &body["result"]["value"];
-    assert_eq!(value["cursor"], 1);
+    assert_eq!(value["cursor"], 0);
     assert_eq!(value["hasMore"], false);
     assert_eq!(value["records"][0]["type"], "event");
     assert_eq!(value["records"][0]["event"]["type"], "user/message");
@@ -186,8 +187,8 @@ async fn session_state_reports_the_cursor_and_the_queue_shape() {
     assert_eq!(
         body["result"]["value"],
         json!({
-            "cursor": 1,
-            "active": false,
+            "cursor": 0,
+            "active": true,
             "running": false,
             "queue": null,
             "pendingInput": [],
@@ -589,12 +590,22 @@ async fn a_follow_open_receives_the_opening_snapshot() {
     assert_eq!(frame["streamId"], "st-1");
     let value = &frame["value"];
     assert_eq!(value["type"], "snapshot");
-    assert_eq!(value["cursor"], 1);
+    assert_eq!(value["cursor"], 0);
     assert_eq!(value["hasMore"], false);
     assert_eq!(value["header"]["id"], "s-old");
     assert_eq!(value["header"]["cwd"], "/work/old");
     assert_eq!(value["header"]["isSeeded"], false);
-    assert_eq!(value["projections"], json!({ "asOfSeq": 1, "values": {} }));
+    assert_eq!(
+        value["projections"],
+        json!({
+            "asOfSeq": 0,
+            "values": {
+                "workingDirectory": "/work/old",
+                "modelSelection": { "lastUsed": null, "next": null },
+                "permissions": { "currentValue": "workspace-write" },
+            },
+        })
+    );
     assert_eq!(value["assistantStream"], json!({ "revision": 0 }));
     assert_eq!(value["records"][0]["event"]["type"], "user/message");
     fixture.server.shutdown().await;

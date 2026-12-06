@@ -83,6 +83,19 @@ impl NamespaceSpec {
         self.base = base;
         self
     }
+
+    /// Build a namespace from a standard JSON Schema and composition base.
+    ///
+    /// # Errors
+    ///
+    /// The schema is not a JSON object or contains an unsupported root.
+    pub fn from_standard(
+        id: impl Into<String>,
+        schema: &Value,
+        base: Value,
+    ) -> Result<Self, String> {
+        Ok(Self::new(id, Schema::from_standard_json(schema)?).with_base(base))
+    }
 }
 
 /// Configuration for one settings store.

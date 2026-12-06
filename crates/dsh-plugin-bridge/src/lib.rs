@@ -89,6 +89,7 @@ pub mod error;
 pub mod preflight;
 pub mod protocol;
 pub mod service;
+pub mod startup;
 pub mod tool;
 
 pub use bridge::{
@@ -103,12 +104,17 @@ pub use preflight::{
     set_version_exemption, validate_version_exemption, verdict,
 };
 pub use protocol::{
-    Capabilities, ClientModuleRow, CommandDescriptor, EventFrame, InitializeParams,
-    InitializeResult, InstallParams, PatchLayer, PluginFailure, PluginNotification, PluginRow,
-    ProfileInfo, ProfileRef, RepairParams, RepairReport, ServerInfo, SettingsNamespace,
-    SkippedBundle, ToolDescriptor, UninstallParams, UninstallReport, WatchOptions,
+    BundleChange, Capabilities, ClientModuleRow, CommandDescriptor, EventFrame, InitializeParams,
+    InitializeResult, InstallParams, InstalledProfilePackage, PatchLayer, PluginChange,
+    PluginFailure, PluginNotification, PluginRow, ProfileInfo, ProfileRef, RepairParams,
+    RepairReport, ServerInfo, SettingsNamespace, SkippedBundle, ToolDescriptor, UninstallParams,
+    UninstallReport, WatchOptions,
 };
 pub use service::{NoServices, ServiceHost};
+pub use startup::{
+    HARNESS_VERSION_ENV, PROFILE_DIR_ENV, SIDECAR_ENTRY_ENV, SIDECAR_NODE_ENV, start,
+    start_from_env,
+};
 pub use tool::{SidecarTool, ToolInstallation, ToolSet};
 
 #[cfg(test)]
@@ -171,9 +177,9 @@ mod tests {
     fn a_detached_tool_set_registers_nothing() {
         let set = ToolSet::detached();
         assert!(set.names().is_empty());
-        let mut registry = dsh_tools::ToolRegistry::new();
-        let installation = set.register_into(&mut registry);
+        let registry = dsh_tools::ToolRegistry::new();
+        let installation = set.register_into(&registry);
         assert!(installation.names().is_empty());
-        assert_eq!(installation.dispose(&mut registry), 0);
+        assert_eq!(installation.dispose(&registry), 0);
     }
 }

@@ -197,11 +197,37 @@ pub struct ProfileInfo {
     pub root_config: String,
     /// Selected bundles, in `dsh.profile.bundles` order.
     pub bundles: Vec<String>,
+    /// Installed direct dependencies and selected bundles with versions.
+    #[serde(default)]
+    pub installed: Vec<InstalledProfilePackage>,
+    /// Exact package-version compatibility exemptions.
+    #[serde(default)]
+    pub exemptions: std::collections::BTreeMap<String, Vec<String>>,
     /// Bundles that contributed no layer.
     #[serde(default, rename = "skippedBundles")]
     pub skipped_bundles: Vec<SkippedBundle>,
     /// Patch layers in application order.
     pub layers: Vec<PatchLayer>,
+}
+
+/// One installed profile package as the market annotations see it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InstalledProfilePackage {
+    /// Package name.
+    pub name: String,
+    /// Installed version, when its manifest declares one.
+    #[serde(default)]
+    pub version: Option<String>,
+    /// Recorded dependency spec.
+    #[serde(default)]
+    pub source: Option<String>,
+    /// Whether `dsh.profile.bundles` selects it.
+    #[serde(default)]
+    pub bundle: bool,
+    /// Whether the package manifest declares a `dsh` plugin/bundle block.
+    #[serde(default)]
+    pub plugin: bool,
 }
 
 /// Capabilities the sidecar advertises.
@@ -293,6 +319,15 @@ pub struct ClientModuleRow {
     pub entry: String,
     /// Declared platform.
     pub platform: String,
+    /// Absolute built browser artifact.
+    #[serde(default)]
+    pub bundle: Option<String>,
+    /// Absolute package assets directory.
+    #[serde(default)]
+    pub assets: Option<String>,
+    /// Requested client isolation mode.
+    #[serde(default)]
+    pub isolation: Option<String>,
     /// Package rows whose factories must arrive first.
     #[serde(default)]
     pub inject: Vec<String>,
@@ -343,6 +378,12 @@ pub struct InitializeResult {
     pub client_modules: Vec<ClientModuleRow>,
     /// Loader entries.
     pub plugins: Vec<PluginRow>,
+    /// Loopback host for plugin HTTP routes.
+    #[serde(default)]
+    pub web_host: Option<String>,
+    /// Loopback port for plugin HTTP routes.
+    #[serde(default)]
+    pub web_port: Option<u16>,
     /// Non-fatal startup findings.
     pub diagnostics: Vec<String>,
 }
@@ -550,6 +591,177 @@ pub struct InstallReport {
     /// Direct dependency names after the installation.
     #[serde(default)]
     pub dependencies: Vec<String>,
+}
+
+/// Params for `plugins/update`.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateParams {
+    /// Installed package name.
+    pub name: String,
+    /// Spec the update installs.
+    pub spec: String,
+    /// Package-manager invocation; the sidecar defaults to `pnpm` or `$DSH_PNPM`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub package_manager: Option<PackageManager>,
+    /// Save the resolved registry version without a range.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub save_exact: Option<bool>,
+    /// Registry asked first.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub registry: Option<String>,
+}
+
+impl UpdateParams {
+    /// Build update params for one installed name and target spec.
+    #[must_use]
+    pub fn new(name: impl Into<String>, spec: impl Into<String>) -> Self {
+        Self {
+            name: name.into(),
+            spec: spec.into(),
+            package_manager: None,
+            save_exact: None,
+            registry: None,
+        }
+    }
+}
+
+/// Params for `plugins/set-plugin-enabled`.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetPluginEnabledParams {
+    /// Loader entry id.
+    pub entry_id: String,
+    /// Requested enablement.
+    pub enabled: bool,
+}
+
+/// What toggling one plugin row did.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PluginChange {
+    /// Loader entry id.
+    pub entry_id: String,
+    /// Requested enablement.
+    pub enabled: bool,
+    /// Whether the patch changed.
+    pub changed: bool,
+}
+
+/// Params for `plugins/set-bundle-enabled`.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SetBundleEnabledParams {
+    /// Bundle package name.
+    pub name: String,
+    /// Requested selection.
+    pub enabled: bool,
+}
+
+/// What toggling one bundle selection did.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BundleChange {
+    /// Bundle package name.
+    pub name: String,
+    /// Requested selection.
+    pub enabled: bool,
+    /// Whether the manifest selection changed.
+    pub changed: bool,
+    /// Selected bundles after the change.
+    pub bundles: Vec<String>,
+}
+
+/// Params for `plugins/versions`.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VersionsParams {
+    /// Package name.
+    pub name: String,
+    /// Package-manager invocation.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub package_manager: Option<PackageManager>,
+    /// Registry asked first.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub registry: Option<String>,
+}
+
+/// A package's published versions.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VersionList {
+    /// Package name.
+    pub package_name: String,
+    /// Published version strings.
+    pub versions: Vec<String>,
+    /// Registry publication times, version to ISO 8601.
+    #[serde(default)]
+    pub published_at: BTreeMap<String, String>,
+    /// Registry dist-tags in registry order.
+    #[serde(default)]
+    pub dist_tags: Vec<DistTag>,
+}
+
+/// Params for `plugins/version-facts`.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VersionFactsParams {
+    /// Package name.
+    pub name: String,
+    /// Exact published version.
+    pub version: String,
+    /// Package-manager invocation.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub package_manager: Option<PackageManager>,
+    /// Registry asked first.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub registry: Option<String>,
+}
+
+/// One exact version's manifest facts.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VersionFacts {
+    /// Package name.
+    pub name: String,
+    /// Exact published version.
+    pub version: String,
+    /// The registry's `engines` object, when present.
+    #[serde(default)]
+    pub engines: Option<Value>,
+    /// The registry's `peerDependencies` object, when present.
+    #[serde(default)]
+    pub peer_dependencies: Option<Value>,
+    /// The registry's deprecation message, when present.
+    #[serde(default)]
+    pub deprecated: Option<String>,
+    /// Whether the version declares a `dsh.bundle`.
+    pub bundle: bool,
+}
+
+/// One registry dist-tag.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct DistTag {
+    /// Tag name, such as `latest`.
+    pub tag: String,
+    /// Version the tag points at.
+    pub version: String,
+}
+
+/// What one update did.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateReport {
+    /// Package name.
+    pub package_name: String,
+    /// Saved spec before the update.
+    pub from: String,
+    /// Spec the update installed.
+    pub to: String,
+    /// The installation.
+    pub install: InstallReport,
+    /// The preceding removal.
+    pub uninstall: UninstallReport,
 }
 
 /// What one uninstall did.

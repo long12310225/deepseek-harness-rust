@@ -30,6 +30,14 @@ pub struct Args {
     pub model: String,
     /// Session created before the first request, when set.
     pub seed_session: Option<String>,
+    /// Whether the host publishes the sidecar's client-module boot rows.
+    pub client_modules: bool,
+    /// Serve the deterministic market fixture index instead of HTTP.
+    pub market_fixture: bool,
+    /// Serve a loopback fixture npm registry and market index for install tests.
+    pub fixture_registry: bool,
+    /// Serve only the fixture registry and wait (for desktop UI tests).
+    pub registry_only: bool,
 }
 
 impl Args {
@@ -51,6 +59,10 @@ impl Args {
             provider: "deepseek".to_owned(),
             model: "mock-model".to_owned(),
             seed_session: None,
+            client_modules: true,
+            market_fixture: false,
+            fixture_registry: false,
+            registry_only: false,
         };
         let mut index = 0;
         while index < argv.len() {
@@ -106,6 +118,22 @@ impl Args {
                 "--seed-session" => {
                     args.seed_session = Some(value()?);
                     index += 2;
+                }
+                "--no-client-modules" => {
+                    args.client_modules = false;
+                    index += 1;
+                }
+                "--market-fixture" => {
+                    args.market_fixture = true;
+                    index += 1;
+                }
+                "--fixture-registry" => {
+                    args.fixture_registry = true;
+                    index += 1;
+                }
+                "--registry-only" => {
+                    args.registry_only = true;
+                    index += 1;
                 }
                 other => return Err(format!("unknown argument {other}")),
             }

@@ -10,6 +10,17 @@ repository.workspace = true
 
 [dependencies]
 async-trait.workspace = true
+dsh-host = { path = "../dsh-host", version = "0.1.0" }
+dsh-jobs = { path = "../dsh-jobs", version = "0.1.0" }
+dsh-cli = { path = "../dsh-cli", version = "0.1.0" }
+dsh-directory-picker = { path = "../dsh-directory-picker", version = "0.1.0" }
+dsh-system-prompt = { path = "../dsh-system-prompt", version = "0.1.0" }
+dsh-session = { path = "../dsh-session", version = "0.1.0" }
+dsh-account = { path = "../dsh-account", version = "0.1.0" }
+dsh-types = { path = "../dsh-types", version = "0.1.0" }
+dsh-llm-deepseek = { path = "../dsh-llm-deepseek", version = "0.1.0" }
+dsh-llm = { path = "../dsh-llm", version = "0.1.0" }
+dsh-plugin-bridge = { path = "../dsh-plugin-bridge", version = "0.1.0" }
 dsh-web = { path = "../dsh-web", version = "0.1.0" }
 mime_guess = "2"
 regex.workspace = true
@@ -25,3 +36,4 @@ uuid.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true
+reqwest.workspace = true

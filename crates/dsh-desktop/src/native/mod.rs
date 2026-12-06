@@ -15,6 +15,7 @@ pub mod files;
 pub mod menu;
 pub mod notification;
 pub mod open_external;
+pub mod shortcuts;
 pub mod theme;
 pub mod window;
 

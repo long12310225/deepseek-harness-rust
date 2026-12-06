@@ -15,7 +15,7 @@ import { join } from 'node:path'
 import { test, expect } from './support/playwright.ts'
 import { startHost, type Host } from './support/host.ts'
 import { openStream, muxItems, waitForFrame, lastValueOfType } from './support/mux.ts'
-import { rpcValue } from './support/rpc.ts'
+import { rpcFailure, rpcValue } from './support/rpc.ts'
 
 /** The forwarded event name the client's approval waterfall listens on. */
 const APPROVAL_EVENT = 'approval/request'
@@ -61,7 +61,7 @@ test.describe('approval channel', () => {
   let host: Host
 
   test.beforeAll(async () => {
-    host = await startHost()
+    host = await startHost({ clientModules: false })
   })
 
   test.afterAll(async () => {
@@ -143,15 +143,19 @@ test.describe('approval channel', () => {
     })
   })
 
-  test('the host documents the uncomposed Session operations', async ({ page }) => {
+  test('creates and renames a Session', async ({ page }) => {
     await page.goto(host.entryUrl, { waitUntil: 'load' })
-    const create = await rpcValue(page, 'session/create', {}).catch((error: Error) => error)
-    expect(create).toBeInstanceOf(Error)
-    expect(String(create)).toContain('this host cannot create a Session: no agent session service is composed')
+    const created = (await rpcValue(page, 'session/create', {})) as { sessionId: string }
+    expect(created.sessionId).not.toBe('')
 
-    const rename = await rpcValue(page, 'session/rename', { request: { sessionId: 'x', title: 'y' } })
-      .catch((error: Error) => error)
-    expect(rename).toBeInstanceOf(Error)
-    expect(String(rename)).toContain('this host cannot rename a Session: no session service is composed')
+    const renamed = (await rpcValue(page, 'session/rename', {
+      request: { sessionId: created.sessionId, title: 'y' },
+    })) as { title: string; seq: number }
+    expect(renamed).toEqual({ title: 'y', seq: 0 })
+
+    const unknown = await rpcFailure(page, 'session/rename', {
+      request: { sessionId: 'unknown-session', title: 'y' },
+    })
+    expect(unknown.code).toBe('session/conflict')
   })
 })

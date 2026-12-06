@@ -199,6 +199,46 @@ export class ToolsService extends Service {
     }, "tools.register()");
   }
 
+  /**
+   * Accept the native root the native registry installs. The Rust host
+   * executes tools, so the shim keeps the root only for its descriptors.
+   * @param root - registry offering `getAll()`.
+   */
+  setRoot(root: { getAll?: () => unknown }): void {
+    this.adopt(root, "tools.setRoot()");
+  }
+
+  /**
+   * Include another registry's definitions, as the oracle's scoped registry
+   * does for tools contributed by a sub-registry.
+   * @param registry - source registry offering `getAll()`.
+   * @returns the disposer that removes the adopted definitions.
+   */
+  include(registry: { getAll?: () => unknown }): () => void {
+    return this.adopt(registry, "tools.include()");
+  }
+
+  /** Register every definition a source registry offers; ignore duplicates. */
+  private adopt(source: { getAll?: () => unknown }, label: string): () => void {
+    const definitions = typeof source.getAll === "function" ? source.getAll() : [];
+    if (!Array.isArray(definitions)) return () => {};
+    const disposers: (() => void)[] = [];
+    for (const candidate of definitions) {
+      const definition = candidate as ToolDefinition;
+      if (typeof definition?.name !== "string") continue;
+      if (this.definitions.has(definition.name)) continue;
+      try {
+        disposers.push(this.register(definition));
+      } catch {
+        // A definition that fails validation keeps the including plugin alive.
+      }
+    }
+    this.ctx.logger?.debug?.(label);
+    return () => {
+      for (const dispose of disposers.reverse()) dispose();
+    };
+  }
+
   /** Live registrations in registration order. */
   list(): ToolDescriptor[] {
     return [...this.definitions.entries()].map(([name, entry]) => ({

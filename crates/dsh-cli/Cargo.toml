@@ -25,6 +25,7 @@ dsh-model-catalog = { path = "../dsh-model-catalog", version = "0.1.0" }
 dsh-jobs = { path = "../dsh-jobs", version = "0.1.0" }
 dsh-mcp = { path = "../dsh-mcp", version = "0.1.0" }
 dsh-permissions = { path = "../dsh-permissions", version = "0.1.0" }
+dsh-plugin-bridge = { path = "../dsh-plugin-bridge", version = "0.1.0" }
 dsh-plan = { path = "../dsh-plan", version = "0.1.0" }
 dsh-llm = { path = "../dsh-llm", version = "0.1.0" }
 dsh-llm-deepseek = { path = "../dsh-llm-deepseek", version = "0.1.0" }
@@ -34,6 +35,7 @@ dsh-lsp = { path = "../dsh-lsp", version = "0.1.0" }
 dsh-llm-openai = { path = "../dsh-llm-openai", version = "0.1.0" }
 dsh-sandbox = { path = "../dsh-sandbox", version = "0.1.0" }
 dsh-session = { path = "../dsh-session", version = "0.1.0" }
+dsh-spill = { path = "../dsh-spill", version = "0.1.0" }
 dsh-shell = { path = "../dsh-shell", version = "0.1.0" }
 dsh-skill = { path = "../dsh-skill", version = "0.1.0" }
 dsh-subagent = { path = "../dsh-subagent", version = "0.1.0" }

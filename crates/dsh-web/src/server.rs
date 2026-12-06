@@ -34,9 +34,9 @@ use crate::sessions::SessionSource;
 use crate::upload::{UploadResponse, handle_upload};
 use axum::{
     Router,
-    body::Bytes,
+    body::{Body, Bytes},
     extract::{
-        DefaultBodyLimit, Path as AxumPath, State as AxumState,
+        DefaultBodyLimit, Path as AxumPath, Request as AxumRequest, State as AxumState,
         ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade},
     },
     http::{HeaderMap, StatusCode, Uri, header},
@@ -67,6 +67,17 @@ pub enum WebAuth {
 /// The route serving images beside a detail document.
 pub const DETAIL_FILE_PATH: &str = "/api/plugin-market/detail-file";
 
+/// One product-level recovery document served instead of the client shell.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecoveryPage {
+    /// Page title.
+    pub title: String,
+    /// Operator-facing diagnostic.
+    pub message: String,
+    /// Optional repair command shown verbatim.
+    pub command: Option<String>,
+}
+
 /// Server configuration.
 #[derive(Clone)]
 pub struct WebServerConfig {
@@ -84,10 +95,44 @@ pub struct WebServerConfig {
     pub settings: SettingsView,
     /// Market namespace the `pluginMarket` methods serve.
     pub market: MarketApi,
+    /// Plugin-manager namespace the `pluginManager` methods serve.
+    pub plugin_manager: crate::plugin_manager::PluginManagerApi,
+    /// Plugin-inventory projection the `pluginInventory` method serves.
+    pub plugin_inventory: crate::plugin_inventory::PluginInventoryApi,
+    /// Registry probe the `pluginRegistryProbe` method serves.
+    pub plugin_registry_probe: crate::plugin_registry_probe::PluginRegistryProbeApi,
+    /// Command namespace the `commands` methods serve.
+    pub commands: crate::commands::CommandsApi,
+    /// Skill catalog the `skills/list` method serves.
+    pub skills: crate::skills::SkillsApi,
+    /// Session read-status service the `sessionStatus` methods serve.
+    pub session_status: crate::session_status::SessionStatusApi,
+    /// Shipped agent-preset patch directory for `agentPresets/read`.
+    pub agent_preset_dir: Option<std::path::PathBuf>,
+    /// Loopback port of the sidecar's plugin HTTP route server.
+    pub plugin_http_port: Option<u16>,
+    /// Host-wide schedule namespace.
+    pub schedule: crate::schedule_api::ScheduleApi,
+    /// Terminal roster/PTY namespace.
+    pub terminal: crate::terminal_api::TerminalApi,
     /// Read-aloud namespace the `readAloud` methods serve.
     pub read_aloud: crate::read_aloud::ReadAloudApi,
+    /// Directory-picker namespace the `directoryPicker` methods serve.
+    pub directory_picker: crate::directory_picker::DirectoryPickerApi,
+    /// File-reference namespace the `fileReferences` method serves.
+    pub file_references: crate::file_references::FileReferencesApi,
+    /// File-upload namespace the `fileUploads` method serves.
+    pub file_uploads: crate::file_uploads::FileUploadsApi,
+    /// Workspace namespace the `workspace` methods and stream serve.
+    pub workspace: crate::workspace::WorkspaceApi,
+    /// `workspaceFiles` text/listing namespace.
+    pub workspace_files: crate::workspace_files::WorkspaceFilesApi,
+    /// Recovery document served at the document route instead of the shell.
+    pub recovery: Option<RecoveryPage>,
     /// Credential namespace the `credentials` namespace serves.
     pub credentials: crate::credentials::CredentialsApi,
+    /// Account namespace and the loopback `/oauth/callback` route.
+    pub account: crate::account_api::AccountApi,
     /// Raw-byte upload service behind `POST /api/session/uploadFileBinary`.
     pub uploads: Option<Arc<dyn crate::upload::FileUploads>>,
     /// Byte source behind `workspaceFiles/readBytes`.
@@ -115,6 +160,12 @@ impl std::fmt::Debug for WebServerConfig {
             .field("settings", &self.settings)
             .field("market", &self.market)
             .field("read_aloud", &self.read_aloud)
+            .field("directory_picker", &self.directory_picker)
+            .field("file_references", &self.file_references)
+            .field("file_uploads", &self.file_uploads)
+            .field("workspace", &self.workspace)
+            .field("workspace_files", &self.workspace_files)
+            .field("recovery", &self.recovery)
             .field("credentials", &self.credentials)
             .field("uploads", &self.uploads.is_some())
             .field("workspace_bytes", &self.workspace_bytes.is_some())
@@ -137,14 +188,38 @@ impl WebServerConfig {
             release: env!("CARGO_PKG_VERSION").to_owned(),
             settings: SettingsView::unavailable(),
             market: MarketApi::unavailable(),
+            plugin_manager: crate::plugin_manager::PluginManagerApi::unavailable(),
+            plugin_inventory: crate::plugin_inventory::PluginInventoryApi::unavailable(),
+            plugin_registry_probe: crate::plugin_registry_probe::PluginRegistryProbeApi::disabled(),
+            commands: crate::commands::CommandsApi::unavailable(),
+            skills: crate::skills::SkillsApi::unavailable(),
+            session_status: crate::session_status::SessionStatusApi::new(),
+            agent_preset_dir: None,
+            schedule: crate::schedule_api::ScheduleApi::unavailable(),
+            terminal: crate::terminal_api::TerminalApi::new(),
             read_aloud: crate::read_aloud::ReadAloudApi::unavailable(),
+            directory_picker: crate::directory_picker::DirectoryPickerApi::unavailable(),
+            file_references: crate::file_references::FileReferencesApi::unavailable(),
+            file_uploads: crate::file_uploads::FileUploadsApi::unavailable(),
+            workspace: crate::workspace::WorkspaceApi::unavailable(),
+            workspace_files: crate::workspace_files::WorkspaceFilesApi::unavailable(),
+            recovery: None,
             credentials: crate::credentials::CredentialsApi::unavailable(),
+            account: crate::account_api::AccountApi::unavailable(),
             uploads: None,
             workspace_bytes: None,
             media_files: None,
             media_max_bytes: crate::upload::DEFAULT_MAX_IMAGE_BYTES,
+            plugin_http_port: None,
             client_modules: None,
         }
+    }
+
+    /// Proxy plugin-registered HTTP routes to the sidecar's loopback server.
+    #[must_use]
+    pub fn with_plugin_http_port(mut self, port: u16) -> Self {
+        self.plugin_http_port = Some(port);
+        self
     }
 
     /// Serve one session source over the protocol.
@@ -168,6 +243,13 @@ impl WebServerConfig {
         self
     }
 
+    /// Mount the `account` namespace and its browser callback route.
+    #[must_use]
+    pub fn with_account(mut self, account: crate::account_api::AccountApi) -> Self {
+        self.account = account;
+        self
+    }
+
     /// Serve the `pluginMarket` namespace over one market service.
     #[must_use]
     pub fn with_market(mut self, market: MarketApi) -> Self {
@@ -175,10 +257,136 @@ impl WebServerConfig {
         self
     }
 
+    /// Serve the `pluginManager` namespace over one bundle source.
+    #[must_use]
+    pub fn with_plugin_manager(
+        mut self,
+        plugin_manager: crate::plugin_manager::PluginManagerApi,
+    ) -> Self {
+        self.plugin_manager = plugin_manager;
+        self
+    }
+
     /// Serve the `readAloud` namespace over one controller.
     #[must_use]
     pub fn with_read_aloud(mut self, read_aloud: crate::read_aloud::ReadAloudApi) -> Self {
         self.read_aloud = read_aloud;
+        self
+    }
+
+    /// Mount the `pluginInventory` namespace over one projection.
+    #[must_use]
+    pub fn with_plugin_inventory(
+        mut self,
+        plugin_inventory: crate::plugin_inventory::PluginInventoryApi,
+    ) -> Self {
+        self.plugin_inventory = plugin_inventory;
+        self
+    }
+
+    /// Mount the `terminal` namespace over one PTY service.
+    #[must_use]
+    pub fn with_terminal(mut self, terminal: crate::terminal_api::TerminalApi) -> Self {
+        self.terminal = terminal;
+        self
+    }
+
+    /// Mount the `schedule` namespace over one host service.
+    #[must_use]
+    pub fn with_schedule(mut self, schedule: crate::schedule_api::ScheduleApi) -> Self {
+        self.schedule = schedule;
+        self
+    }
+
+    /// Point the `agentPresets/read` content at one shipped preset directory.
+    #[must_use]
+    pub fn with_agent_preset_dir(mut self, dir: impl Into<std::path::PathBuf>) -> Self {
+        self.agent_preset_dir = Some(dir.into());
+        self
+    }
+
+    /// Mount the `sessionStatus` read-status namespace.
+    #[must_use]
+    pub fn with_session_status(
+        mut self,
+        session_status: crate::session_status::SessionStatusApi,
+    ) -> Self {
+        self.session_status = session_status;
+        self
+    }
+
+    /// Mount the `skills` namespace over one catalog.
+    #[must_use]
+    pub fn with_skills(mut self, skills: crate::skills::SkillsApi) -> Self {
+        self.skills = skills;
+        self
+    }
+
+    /// Mount the `commands` namespace over one registry.
+    #[must_use]
+    pub fn with_commands(mut self, commands: crate::commands::CommandsApi) -> Self {
+        self.commands = commands;
+        self
+    }
+
+    /// Mount the `pluginRegistryProbe` namespace.
+    #[must_use]
+    pub fn with_plugin_registry_probe(
+        mut self,
+        plugin_registry_probe: crate::plugin_registry_probe::PluginRegistryProbeApi,
+    ) -> Self {
+        self.plugin_registry_probe = plugin_registry_probe;
+        self
+    }
+
+    /// Mount the `directoryPicker` namespace over one composed backend.
+    #[must_use]
+    pub fn with_directory_picker(
+        mut self,
+        directory_picker: crate::directory_picker::DirectoryPickerApi,
+    ) -> Self {
+        self.directory_picker = directory_picker;
+        self
+    }
+
+    /// Mount the `fileReferences` namespace over one provider.
+    #[must_use]
+    pub fn with_file_references(
+        mut self,
+        file_references: crate::file_references::FileReferencesApi,
+    ) -> Self {
+        self.file_references = file_references;
+        self
+    }
+
+    /// Mount the `fileUploads` namespace over one attachment store.
+    #[must_use]
+    pub fn with_file_uploads(mut self, file_uploads: crate::file_uploads::FileUploadsApi) -> Self {
+        self.file_uploads = file_uploads;
+        self
+    }
+
+    /// Mount the `workspace` namespace over one registry.
+    #[must_use]
+    pub fn with_workspace(mut self, workspace: crate::workspace::WorkspaceApi) -> Self {
+        self.workspace = workspace;
+        self
+    }
+
+    /// Mount the `workspaceFiles` text/listing namespace.
+    #[must_use]
+    pub fn with_workspace_files(
+        mut self,
+        workspace_files: crate::workspace_files::WorkspaceFilesApi,
+    ) -> Self {
+        self.workspace_files = workspace_files;
+        self
+    }
+
+    /// Serve a recovery document instead of the client shell.
+    #[must_use]
+    pub fn with_recovery(mut self, recovery: RecoveryPage) -> Self {
+        self.recovery = Some(recovery);
         self
     }
 
@@ -292,7 +500,10 @@ pub struct ServerState {
     events: Arc<crate::mux::EventHub>,
     remote_events: Arc<RemoteEvents>,
     client_modules: Arc<ClientModuleTable>,
+    plugin_http_port: Option<u16>,
     static_dir: PathBuf,
+    recovery: Option<RecoveryPage>,
+    account: crate::account_api::AccountApi,
     uploads: Option<Arc<dyn crate::upload::FileUploads>>,
     media_files: Option<Arc<dyn crate::media::MediaFiles>>,
     media_max_bytes: u64,
@@ -339,10 +550,28 @@ pub async fn start_server(config: WebServerConfig) -> Result<WebServerHandle, St
     let remote_events = Arc::new(RemoteEvents::default());
     let shutdown = CancellationToken::new();
     let client_modules = resolve_client_modules(&config)?;
-    let dispatcher = Dispatcher::new(sessions, config.settings.clone())
+    let mut dispatcher = Dispatcher::new(sessions, config.settings.clone())
         .with_market(config.market.clone())
+        .with_plugin_manager(config.plugin_manager.clone())
+        .with_plugin_inventory(config.plugin_inventory.clone())
+        .with_plugin_registry_probe(config.plugin_registry_probe.clone())
+        .with_commands(config.commands.clone())
+        .with_skills(config.skills.clone())
+        .with_session_status(config.session_status.clone())
         .with_read_aloud(config.read_aloud.clone())
-        .with_credentials(config.credentials.clone());
+        .with_directory_picker(config.directory_picker.clone())
+        .with_file_references(config.file_references.clone())
+        .with_file_uploads(config.file_uploads.clone())
+        .with_workspace(config.workspace.clone())
+        .with_workspace_files(config.workspace_files.clone())
+        .with_credentials(config.credentials.clone())
+        .with_account(config.account.clone());
+    if let Some(dir) = config.agent_preset_dir.clone() {
+        dispatcher = dispatcher.with_agent_preset_dir(dir);
+    }
+    dispatcher = dispatcher
+        .with_schedule(config.schedule.clone())
+        .with_terminal(config.terminal.clone());
     let dispatcher = match &config.workspace_bytes {
         Some(source) => dispatcher.with_workspace_bytes(Arc::clone(source)),
         None => dispatcher,
@@ -354,22 +583,65 @@ pub async fn start_server(config: WebServerConfig) -> Result<WebServerHandle, St
         events: Arc::clone(&events),
         remote_events: Arc::clone(&remote_events),
         client_modules,
+        plugin_http_port: config.plugin_http_port,
         static_dir: config.static_dir,
+        recovery: config.recovery,
+        account: config.account.clone(),
         uploads: config.uploads.clone(),
         media_files: config.media_files.clone(),
         media_max_bytes: config.media_max_bytes,
         shutdown: shutdown.clone(),
     });
+    {
+        let mut status_events = events.subscribe();
+        let status_remote = Arc::clone(&remote_events);
+        let status_shutdown = shutdown.clone();
+        tokio::spawn(async move {
+            let mut running = std::collections::HashSet::new();
+            loop {
+                tokio::select! {
+                    () = status_shutdown.cancelled() => break,
+                    notice = status_events.recv() => {
+                        let Ok(notice) = notice else { break };
+                        match notice.event.event_type.as_str() {
+                            "turn/start" => {
+                                running.insert(notice.session_id.clone());
+                                status_remote.emit(
+                                    "api-session/status",
+                                    vec![json!(notice.session_id), json!(true)],
+                                );
+                            }
+                            "turn/end" => {
+                                running.remove(&notice.session_id);
+                                status_remote.emit(
+                                    "api-session/status",
+                                    vec![json!(notice.session_id), json!(false)],
+                                );
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+        });
+    }
     let app = Router::new()
         .route("/api/health", get(health))
         .route("/api/remote.mux", get(ws))
         .route(CONNECT_PATH, get(connect))
+        .route(dsh_account::CALLBACK_PATH, any(account_callback))
         .route(
             crate::upload::FILE_UPLOAD_PATH,
             any(upload).layer(DefaultBodyLimit::disable()),
         )
         .route(crate::media::MEDIA_FILE_PATH, any(media_file))
         .route(DETAIL_FILE_PATH, any(detail_file))
+        .route(
+            crate::plugin_manager::PLUGIN_MANAGER_DETAIL_FILE_PATH,
+            any(plugin_manager_detail_file),
+        )
+        .route("/dsh-market", any(plugin_http_proxy))
+        .route("/dsh-market/{*rest}", any(plugin_http_proxy))
         .route("/api/{namespace}/{method}", post(rpc))
         .fallback(client_asset)
         .with_state(state);
@@ -602,6 +874,54 @@ async fn detail_file(
     write_detail_response(answer, name == "HEAD")
 }
 
+async fn plugin_manager_detail_file(
+    AxumState(state): AxumState<Arc<ServerState>>,
+    headers: HeaderMap,
+    method: axum::http::Method,
+    uri: Uri,
+) -> Response {
+    let name = method.as_str();
+    if let Err(response) = admit_index(
+        &state,
+        &headers,
+        name,
+        uri.path(),
+        uri.query().unwrap_or_default(),
+    ) {
+        return write_auth_response(response);
+    }
+    if name != "GET" && name != "HEAD" {
+        return (
+            StatusCode::METHOD_NOT_ALLOWED,
+            [(header::ALLOW, "GET, HEAD")],
+        )
+            .into_response();
+    }
+    let query = uri.query().unwrap_or_default();
+    let cache = "no-store";
+    let answer = match (
+        detail_query_param(query, "bundle"),
+        detail_query_param(query, "document"),
+        detail_query_param(query, "path"),
+    ) {
+        (Some(bundle), Some(document), Some(path)) => match state
+            .dispatcher
+            .plugin_manager()
+            .detail_image(&bundle, &document, &path)
+            .await
+        {
+            Ok(Some(image)) => detail_image_response(DetailImageOutcome::Image(&image), cache),
+            Ok(None) => detail_image_response(DetailImageOutcome::Missing, cache),
+            Err(error) => detail_image_response(DetailImageOutcome::Failure(error.reason), cache),
+        },
+        _ => detail_image_response(
+            DetailImageOutcome::Failure(dsh_plugin_detail::DetailFailureReason::Invalid),
+            cache,
+        ),
+    };
+    write_detail_response(answer, name == "HEAD")
+}
+
 fn detail_query_param(query: &str, key: &str) -> Option<String> {
     url::form_urlencoded::parse(query.as_bytes())
         .find(|(name, _)| name == key)
@@ -730,6 +1050,88 @@ fn admit_index(
     }
 }
 
+/// Proxy one plugin-registered HTTP route to the sidecar's loopback server.
+async fn plugin_http_proxy(
+    AxumState(state): AxumState<Arc<ServerState>>,
+    request: AxumRequest,
+) -> Response {
+    let Some(port) = state.plugin_http_port else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            [(header::CONTENT_TYPE, "application/json; charset=utf-8")],
+            r#"{"error":"plugin HTTP routes are unavailable: no plugin web server is mounted"}"#,
+        )
+            .into_response();
+    };
+    let (parts, body) = request.into_parts();
+    if let Err(response) = admit_index(
+        &state,
+        &parts.headers,
+        parts.method.as_str(),
+        parts.uri.path(),
+        parts.uri.query().unwrap_or_default(),
+    ) {
+        return write_auth_response(response);
+    }
+    let Ok(bytes) = axum::body::to_bytes(body, 16 * 1024 * 1024).await else {
+        return (
+            StatusCode::PAYLOAD_TOO_LARGE,
+            [(header::CONTENT_TYPE, "application/json; charset=utf-8")],
+            r#"{"error":"plugin route request body is too large"}"#,
+        )
+            .into_response();
+    };
+    let target = format!(
+        "http://127.0.0.1:{port}{}",
+        parts
+            .uri
+            .path_and_query()
+            .map_or("/", |query| query.as_str())
+    );
+    let mut builder = reqwest::Client::new()
+        .request(parts.method.clone(), &target)
+        .body(bytes);
+    for (name, value) in &parts.headers {
+        if name == header::HOST
+            || name == header::CONTENT_LENGTH
+            || name == header::CONNECTION
+            || name == header::TRANSFER_ENCODING
+        {
+            continue;
+        }
+        builder = builder.header(name, value);
+    }
+    // The plugin's same-origin fence reads Host; keep the browser's authority.
+    if let Some(host) = parts.headers.get(header::HOST) {
+        builder = builder.header(header::HOST, host);
+    }
+    let response = match builder.send().await {
+        Ok(response) => response,
+        Err(error) => {
+            return (
+                StatusCode::BAD_GATEWAY,
+                [(header::CONTENT_TYPE, "application/json; charset=utf-8")],
+                json!({ "error": format!("plugin route proxy failed: {error}") }).to_string(),
+            )
+                .into_response();
+        }
+    };
+    let status = response.status();
+    let mut builder = Response::builder().status(status);
+    for (name, value) in response.headers() {
+        if name == header::CONTENT_LENGTH
+            || name == header::CONNECTION
+            || name == header::TRANSFER_ENCODING
+        {
+            continue;
+        }
+        builder = builder.header(name, value);
+    }
+    builder
+        .body(Body::from_stream(response.bytes_stream()))
+        .unwrap_or_else(|_| StatusCode::BAD_GATEWAY.into_response())
+}
+
 fn write_auth_response(response: AuthResponse) -> Response {
     let mut builder = Response::builder().status(response.status);
     for (name, value) in &response.headers {
@@ -737,6 +1139,32 @@ fn write_auth_response(response: AuthResponse) -> Response {
     }
     builder
         .body(axum::body::Body::from(response.body))
+        .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
+}
+
+/// Answer the Platform browser callback on `/oauth/callback`.
+///
+/// The route is intentionally unauthenticated: the external browser arrives
+/// from another origin and the account service validates the PKCE `state`.
+async fn account_callback(
+    AxumState(state): AxumState<Arc<ServerState>>,
+    method: axum::http::Method,
+    uri: Uri,
+) -> Response {
+    let reply = state
+        .account
+        .handle_callback(method.as_str(), &uri.to_string())
+        .await;
+    if reply.status == dsh_account::NOT_HANDLED {
+        return NOT_FOUND.into_response();
+    }
+    let status = StatusCode::from_u16(reply.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    let mut builder = Response::builder().status(status);
+    for (name, value) in &reply.headers {
+        builder = builder.header(name.as_str(), value.as_str());
+    }
+    builder
+        .body(axum::body::Body::from(reply.body))
         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
 
@@ -782,6 +1210,14 @@ async fn client_asset(
             uri.query().unwrap_or_default(),
         ) {
             return write_auth_response(response);
+        }
+        if let Some(recovery) = &state.recovery {
+            return (
+                StatusCode::SERVICE_UNAVAILABLE,
+                [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
+                render_recovery(recovery),
+            )
+                .into_response();
         }
         return match std::fs::read_to_string(state.static_dir.join("index.html")) {
             Ok(html) => {
@@ -962,11 +1398,94 @@ enum StreamState {
         session_id: String,
         cursor: u64,
         state: bool,
+        running: std::sync::atomic::AtomicBool,
     },
     /// The forwarded-event generation.
     Events,
     /// A read-aloud stream driven by its own task.
     ReadAloud {
+        /// Cancels the producing task when the stream or socket ends.
+        cancellation: CancellationToken,
+    },
+    /// A Workspace follow stream driven by its own task.
+    Workspace {
+        /// Cancels the producing task when the stream or socket ends.
+        cancellation: CancellationToken,
+    },
+    /// A workspace-file watch stream driven by its own task.
+    WorkspaceFiles {
+        /// Cancels the producing task when the stream or socket ends.
+        cancellation: CancellationToken,
+    },
+    /// The Host-wide Session control projection stream.
+    SessionControl {
+        /// Cancels the producing task when the stream or socket ends.
+        cancellation: tokio_util::sync::CancellationToken,
+    },
+    /// A Session projection stream driven by its own task.
+    SessionProjections {
+        /// Cancels the producing task when the stream or socket ends.
+        cancellation: CancellationToken,
+    },
+    /// A constant analytics-policy stream.
+    ProductAnalytics {
+        /// Cancels the producing task when the stream or socket ends.
+        cancellation: CancellationToken,
+    },
+    /// A Session read-status stream driven by its own task.
+    SessionStatus {
+        /// Cancels the producing task when the stream or socket ends.
+        cancellation: CancellationToken,
+    },
+    /// The owner remote-access stream.
+    RemoteAccess {
+        /// Cancels the producing task when the stream or socket ends.
+        cancellation: CancellationToken,
+    },
+    /// The empty background-job list stream.
+    Jobs {
+        /// Cancels the producing task when the stream or socket ends.
+        cancellation: CancellationToken,
+    },
+    /// The terminal roster stream.
+    TerminalWatch {
+        /// Cancels the producing task when the stream or socket ends.
+        cancellation: CancellationToken,
+    },
+    /// The terminal retention keep-alive stream.
+    TerminalRetain {
+        /// Cancels the producing task when the stream or socket ends.
+        cancellation: CancellationToken,
+    },
+    /// A bidirectional terminal attachment driven by its own task.
+    TerminalAttach {
+        /// Client uplink commands for the attachment.
+        uplink: tokio::sync::mpsc::UnboundedSender<Value>,
+        /// Cancels the producing task when the stream or socket ends.
+        cancellation: CancellationToken,
+    },
+    /// The signed-out account watch stream.
+    AccountWatch {
+        /// Cancels the producing task when the stream or socket ends.
+        cancellation: CancellationToken,
+    },
+    /// The account expiry watch stream.
+    AccountExpiry {
+        /// Cancels the producing task when the stream or socket ends.
+        cancellation: CancellationToken,
+    },
+    /// The empty MCP server watch stream.
+    McpManager {
+        /// Cancels the producing task when the stream or socket ends.
+        cancellation: CancellationToken,
+    },
+    /// The constant tool-result availability stream.
+    ToolResults {
+        /// Cancels the producing task when the stream or socket ends.
+        cancellation: CancellationToken,
+    },
+    /// The empty connector-account watch stream.
+    ConnectorAccounts {
         /// Cancels the producing task when the stream or socket ends.
         cancellation: CancellationToken,
     },
@@ -1015,7 +1534,13 @@ async fn handle_socket(mut socket: WebSocket, state: Arc<ServerState>) {
                 match notice {
                     Ok(notice) => {
                         for (stream_id, stream) in &streams {
-                            let StreamState::Session { session_id, cursor, state: emit_state } = stream else {
+                            let StreamState::Session {
+                                session_id,
+                                cursor,
+                                state: emit_state,
+                                running,
+                            } = stream
+                            else {
                                 continue;
                             };
                             if session_id != &notice.session_id
@@ -1024,7 +1549,23 @@ async fn handle_socket(mut socket: WebSocket, state: Arc<ServerState>) {
                                 continue;
                             }
                             let frame = if *emit_state {
-                                session_state(notice.event.seq.get().saturating_add(1), &[], None)
+                                match notice.event.event_type.as_str() {
+                                    "turn/start" => running.store(
+                                        true,
+                                        std::sync::atomic::Ordering::Relaxed,
+                                    ),
+                                    "turn/end" => running.store(
+                                        false,
+                                        std::sync::atomic::Ordering::Relaxed,
+                                    ),
+                                    _ => {}
+                                }
+                                session_state(
+                                    i64::try_from(notice.event.seq.get()).unwrap_or(i64::MAX),
+                                    running.load(std::sync::atomic::Ordering::Relaxed),
+                                    &[],
+                                    None,
+                                )
                             } else {
                                 event_frame(&notice.event)
                             };
@@ -1070,8 +1611,11 @@ async fn handle_socket(mut socket: WebSocket, state: Arc<ServerState>) {
         }
     }
     for stream in streams.values() {
-        if let StreamState::ReadAloud { cancellation } = stream {
-            cancellation.cancel();
+        match stream {
+            StreamState::ReadAloud { cancellation }
+            | StreamState::Workspace { cancellation }
+            | StreamState::TerminalAttach { cancellation, .. } => cancellation.cancel(),
+            _ => {}
         }
     }
     if let Some(client_id) = event_client {
@@ -1143,6 +1687,221 @@ fn apply_frame(
                 }
                 return Ok(true);
             }
+            if endpoint == "workspace/follow" {
+                match state
+                    .dispatcher
+                    .workspace()
+                    .open_follow(&stream_id, frame_sender)
+                {
+                    Ok(cancellation) => {
+                        streams.insert(stream_id, StreamState::Workspace { cancellation });
+                    }
+                    Err(failure) => {
+                        let _ = frame_sender.send(json!({
+                            "type": "error",
+                            "streamId": stream_id,
+                            "error": failure.to_wire(),
+                        }));
+                    }
+                }
+                return Ok(true);
+            }
+            if endpoint == "session/control" {
+                match state.dispatcher.open_control(&stream_id, frame_sender) {
+                    Ok(cancellation) => {
+                        streams.insert(stream_id, StreamState::SessionControl { cancellation });
+                    }
+                    Err(failure) => {
+                        let _ = frame_sender.send(json!({
+                            "type": "error",
+                            "streamId": stream_id,
+                            "error": failure.to_wire(),
+                        }));
+                    }
+                }
+                return Ok(true);
+            }
+            if endpoint == "userQuestions/attachWait" {
+                let _ = frame_sender.send(json!({
+                    "type": "end",
+                    "streamId": stream_id,
+                }));
+                return Ok(true);
+            }
+            if endpoint == "connectorAccounts/watch" {
+                let cancellation = crate::unavailable_remotes::UnavailableRemotesApi
+                    .open_connector_watch(&stream_id, frame_sender);
+                streams.insert(stream_id, StreamState::ConnectorAccounts { cancellation });
+                return Ok(true);
+            }
+            if endpoint == "toolResults/watch" {
+                let cancellation =
+                    crate::misc_remotes::MiscRemotesApi.open_tool_results(&stream_id, frame_sender);
+                streams.insert(stream_id, StreamState::ToolResults { cancellation });
+                return Ok(true);
+            }
+            if endpoint == "terminal/watch" {
+                let session_id = payload
+                    .as_ref()
+                    .and_then(|payload| payload.get("args"))
+                    .and_then(|args| args.get("sessionId"))
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                let cancellation =
+                    state
+                        .dispatcher
+                        .terminal()
+                        .open_watch(session_id, &stream_id, frame_sender);
+                streams.insert(stream_id, StreamState::TerminalWatch { cancellation });
+                return Ok(true);
+            }
+            if endpoint == "terminal/retain" {
+                let cancellation = state
+                    .dispatcher
+                    .terminal()
+                    .open_retain(&stream_id, frame_sender);
+                streams.insert(stream_id, StreamState::TerminalRetain { cancellation });
+                return Ok(true);
+            }
+            if endpoint == "terminal/attach" {
+                let (uplink, commands) = tokio::sync::mpsc::unbounded_channel();
+                match state.dispatcher.terminal().open_attach(
+                    payload.as_ref(),
+                    &stream_id,
+                    frame_sender,
+                    commands,
+                ) {
+                    Ok(cancellation) => {
+                        streams.insert(
+                            stream_id,
+                            StreamState::TerminalAttach {
+                                uplink,
+                                cancellation,
+                            },
+                        );
+                    }
+                    Err(failure) => {
+                        let _ = frame_sender.send(json!({
+                            "type": "error",
+                            "streamId": stream_id,
+                            "error": failure.to_wire(),
+                        }));
+                    }
+                }
+                return Ok(true);
+            }
+            if endpoint == "account/watch" {
+                let cancellation = state.account.open_watch(&stream_id, frame_sender);
+                streams.insert(stream_id, StreamState::AccountWatch { cancellation });
+                return Ok(true);
+            }
+            if endpoint == "account/watchExpiry" {
+                let cancellation = state.account.open_watch_expiry(&stream_id, frame_sender);
+                streams.insert(stream_id, StreamState::AccountExpiry { cancellation });
+                return Ok(true);
+            }
+            if endpoint == "mcpManager/watch" {
+                let cancellation =
+                    crate::mcp_manager::McpManagerApi.open_watch(&stream_id, frame_sender);
+                streams.insert(stream_id, StreamState::McpManager { cancellation });
+                return Ok(true);
+            }
+            if endpoint == "job/list" {
+                let cancellation = crate::jobs::JobsApi.open_list(&stream_id, frame_sender);
+                streams.insert(stream_id, StreamState::Jobs { cancellation });
+                return Ok(true);
+            }
+            if endpoint == "job/follow" {
+                let request = payload
+                    .as_ref()
+                    .and_then(|payload| payload.get("args"))
+                    .and_then(|args| args.get("request"))
+                    .and_then(Value::as_object);
+                let session_id = request
+                    .and_then(|request| request.get("sessionId"))
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                let job_id = request
+                    .and_then(|request| request.get("jobId"))
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                let _ = frame_sender.send(json!({
+                    "type": "error",
+                    "streamId": stream_id,
+                    "error": crate::jobs::job_not_found(session_id, job_id).to_wire(),
+                }));
+                return Ok(true);
+            }
+            if endpoint == "remoteAccess/follow" {
+                let cancellation =
+                    crate::remote_access::RemoteAccessApi.open_follow(&stream_id, frame_sender);
+                streams.insert(stream_id, StreamState::RemoteAccess { cancellation });
+                return Ok(true);
+            }
+            if endpoint == "sessionStatus/follow" {
+                let cancellation = state
+                    .dispatcher
+                    .session_status()
+                    .open_follow(&stream_id, frame_sender);
+                streams.insert(stream_id, StreamState::SessionStatus { cancellation });
+                return Ok(true);
+            }
+            if endpoint == "productAnalytics/watchPolicy" {
+                let cancellation = crate::product_analytics::ProductAnalyticsApi
+                    .open_policy(&stream_id, frame_sender);
+                streams.insert(stream_id, StreamState::ProductAnalytics { cancellation });
+                return Ok(true);
+            }
+            if endpoint == "session/observeProjections" {
+                let args = payload
+                    .as_ref()
+                    .and_then(|payload| payload.get("args"))
+                    .and_then(Value::as_object)
+                    .cloned()
+                    .unwrap_or_default();
+                match state
+                    .dispatcher
+                    .open_projections(&endpoint, &args, &stream_id, frame_sender)
+                {
+                    Ok(cancellation) => {
+                        streams.insert(stream_id, StreamState::SessionProjections { cancellation });
+                    }
+                    Err(failure) => {
+                        let _ = frame_sender.send(json!({
+                            "type": "error",
+                            "streamId": stream_id,
+                            "error": failure.to_wire(),
+                        }));
+                    }
+                }
+                return Ok(true);
+            }
+            if endpoint == "workspaceFiles/changes" {
+                let args = payload
+                    .as_ref()
+                    .and_then(|payload| payload.get("args"))
+                    .and_then(Value::as_object)
+                    .cloned()
+                    .unwrap_or_default();
+                match state.dispatcher.workspace_files().open_changes(
+                    &endpoint,
+                    &args,
+                    &stream_id,
+                    frame_sender,
+                ) {
+                    Ok(cancellation) => {
+                        streams.insert(stream_id, StreamState::WorkspaceFiles { cancellation });
+                    }
+                    Err(failure) => {
+                        let _ = frame_sender.send(json!({
+                            "type": "error",
+                            "streamId": stream_id,
+                            "error": failure.to_wire(),
+                        }));
+                    }
+                }
+                return Ok(true);
+            }
             if endpoint == EVENT_STREAM_ENDPOINT {
                 let ready = state.remote_events.open(&stream_id, frame_sender.clone());
                 let client_id = ready
@@ -1182,15 +1941,24 @@ fn apply_frame(
                 return Ok(true);
             }
             let entry = match live {
-                Live::Session { session_id, cursor } => StreamState::Session {
+                Live::Session {
+                    session_id,
+                    cursor,
+                    running,
+                } => StreamState::Session {
                     session_id,
                     cursor,
                     state: false,
+                    running: std::sync::atomic::AtomicBool::new(running),
                 },
-                Live::SessionState { session_id } => StreamState::Session {
+                Live::SessionState {
+                    session_id,
+                    running,
+                } => StreamState::Session {
                     session_id,
                     cursor: 0,
                     state: true,
+                    running: std::sync::atomic::AtomicBool::new(running),
                 },
                 Live::Forever => StreamState::Forever,
                 Live::Events { .. } => StreamState::Events,
@@ -1199,10 +1967,32 @@ fn apply_frame(
             streams.insert(stream_id, entry);
             Ok(true)
         }
-        ClientFrame::Item { .. } => Ok(true),
+        ClientFrame::Item { stream_id, value } => {
+            if let Some(StreamState::TerminalAttach { uplink, .. }) = streams.get(&stream_id) {
+                let _ = uplink.send(value.unwrap_or(Value::Null));
+            }
+            Ok(true)
+        }
         ClientFrame::End { stream_id } | ClientFrame::Cancel { stream_id } => {
-            if let Some(StreamState::ReadAloud { cancellation }) = streams.remove(&stream_id) {
-                cancellation.cancel();
+            match streams.remove(&stream_id) {
+                Some(StreamState::ReadAloud { cancellation })
+                | Some(StreamState::Workspace { cancellation })
+                | Some(StreamState::WorkspaceFiles { cancellation })
+                | Some(StreamState::SessionProjections { cancellation })
+                | Some(StreamState::SessionControl { cancellation })
+                | Some(StreamState::ProductAnalytics { cancellation })
+                | Some(StreamState::SessionStatus { cancellation })
+                | Some(StreamState::RemoteAccess { cancellation })
+                | Some(StreamState::Jobs { cancellation })
+                | Some(StreamState::McpManager { cancellation })
+                | Some(StreamState::AccountWatch { cancellation })
+                | Some(StreamState::AccountExpiry { cancellation })
+                | Some(StreamState::TerminalWatch { cancellation })
+                | Some(StreamState::TerminalRetain { cancellation })
+                | Some(StreamState::TerminalAttach { cancellation, .. })
+                | Some(StreamState::ToolResults { cancellation })
+                | Some(StreamState::ConnectorAccounts { cancellation }) => cancellation.cancel(),
+                _ => {}
             }
             Ok(true)
         }
@@ -1226,9 +2016,19 @@ fn opening_frames(
                     let cursor = frames
                         .first()
                         .and_then(|frame| frame.get("cursor"))
-                        .and_then(Value::as_u64)
-                        .unwrap_or(0);
-                    (frames, Live::Session { session_id, cursor })
+                        .and_then(Value::as_i64)
+                        .map_or(0, |cursor| {
+                            u64::try_from(cursor.saturating_add(1)).unwrap_or(0)
+                        });
+                    let running = state.dispatcher.session_running(&session_id);
+                    (
+                        frames,
+                        Live::Session {
+                            session_id,
+                            cursor,
+                            running,
+                        },
+                    )
                 }
                 Err(failure) => (vec![failure_frame(&failure)], Live::Closed),
             }
@@ -1239,21 +2039,41 @@ fn opening_frames(
                 .observe_state_id(payload)
                 .unwrap_or_default();
             match state.dispatcher.observe_state_frames(payload) {
-                Ok(frames) => (frames, Live::SessionState { session_id }),
+                Ok(frames) => {
+                    let running = state.dispatcher.session_running(&session_id);
+                    (
+                        frames,
+                        Live::SessionState {
+                            session_id,
+                            running,
+                        },
+                    )
+                }
                 Err(failure) => (vec![failure_frame(&failure)], Live::Closed),
             }
         }
-        "session/control" => match state.dispatcher.control_frames(payload) {
-            Ok(frames) => (frames, Live::Forever),
-            Err(failure) => (vec![failure_frame(&failure)], Live::Closed),
-        },
+        "session/control" => (
+            vec![failure_frame(&RpcFailure::gateway(
+                "gateway/invocation-unavailable",
+                "session/control",
+                "the Session control stream is opened through the live socket",
+            ))],
+            Live::Closed,
+        ),
         "session/observeEvent" => {
             let (session_id, cursor) = state
                 .dispatcher
                 .observe_event_session(payload)
                 .unwrap_or_default();
             match state.dispatcher.observe_event_frames(payload) {
-                Ok(frames) => (frames, Live::Session { session_id, cursor }),
+                Ok(frames) => (
+                    frames,
+                    Live::Session {
+                        session_id,
+                        cursor,
+                        running: false,
+                    },
+                ),
                 Err(failure) => (vec![failure_frame(&failure)], Live::Closed),
             }
         }
@@ -1281,9 +2101,191 @@ fn failure_frame(failure: &RpcFailure) -> Value {
     json!({ "type": "error", "error": failure.to_wire() })
 }
 
+fn escape_html(value: &str) -> String {
+    value
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+}
+
+fn render_recovery(page: &RecoveryPage) -> String {
+    let command = page.command.as_deref().map_or_else(String::new, |command| {
+        format!("<pre>{}</pre>", escape_html(command))
+    });
+    format!(
+        "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>{title}</title><style>body{{margin:0;background:#0b0e14;color:#e6e6e6;font:15px/1.6 system-ui,sans-serif}}main{{max-width:42rem;margin:12vh auto;padding:0 1.5rem}}h1{{font-size:1.4rem}}p{{color:#b8c0cc}}pre{{background:#161b22;border:1px solid #30363d;border-radius:8px;padding:.9rem 1rem;overflow:auto}}code{{color:#9ecbff}}</style></head><body><main><h1>{title}</h1><p>{message}</p>{command}</main></body></html>",
+        title = escape_html(&page.title),
+        message = escape_html(&page.message),
+        command = command,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn account_callback_route_commits_the_grant_without_auth() {
+        use async_trait::async_trait;
+        use dsh_account::{
+            AccountConfig, AuthTransport, GrantStore, PlatformRequest, PlatformResponse,
+            TransportError,
+        };
+        use dsh_credentials::{
+            CredentialKey, CredentialRecord, CredentialRecordInfo, CredentialsError,
+        };
+        use std::sync::Mutex;
+
+        #[derive(Default)]
+        struct Store {
+            record: Mutex<Option<CredentialRecord>>,
+        }
+
+        impl GrantStore for Store {
+            fn read_record(
+                &self,
+                _key: &CredentialKey,
+            ) -> Result<Option<CredentialRecord>, CredentialsError> {
+                Ok(self.record.lock().unwrap().clone())
+            }
+
+            fn describe_record(
+                &self,
+                _key: &CredentialKey,
+            ) -> Result<CredentialRecordInfo, CredentialsError> {
+                Ok(CredentialRecordInfo {
+                    configured: self.record.lock().unwrap().is_some(),
+                    kind: None,
+                    writable: true,
+                })
+            }
+
+            fn modify_record(
+                &self,
+                _key: &CredentialKey,
+                mutate: &mut dyn FnMut(Option<&CredentialRecord>) -> Option<CredentialRecord>,
+            ) -> Result<Option<CredentialRecord>, CredentialsError> {
+                let mut slot = self.record.lock().unwrap();
+                let next = mutate(slot.as_ref());
+                *slot = next.clone();
+                Ok(next)
+            }
+
+            fn delete_record(&self, _key: &CredentialKey) -> Result<(), CredentialsError> {
+                *self.record.lock().unwrap() = None;
+                Ok(())
+            }
+        }
+
+        #[derive(Default)]
+        struct Transport {
+            state: Mutex<Option<String>>,
+        }
+
+        #[async_trait]
+        impl AuthTransport for Transport {
+            async fn execute(
+                &self,
+                request: PlatformRequest,
+            ) -> Result<PlatformResponse, TransportError> {
+                let body = request
+                    .body
+                    .as_deref()
+                    .and_then(|body| serde_json::from_slice::<Value>(body).ok())
+                    .unwrap_or(Value::Null);
+                let payload = if request.url.ends_with("/auth_init") {
+                    let state = body["state"].as_str().unwrap_or_default().to_owned();
+                    *self.state.lock().unwrap() = Some(state.clone());
+                    json!({ "code": 0, "data": { "biz_code": 0, "biz_data": {
+                        "authorize_url": format!("https://platform.deepseek.com/dsh/authorize?state={state}"),
+                        "authorize_id": "auth-1",
+                        "expires_in": 600,
+                    } } })
+                } else if request.url.ends_with("/auth_exchange") {
+                    json!({ "code": 0, "data": { "biz_code": 0, "biz_data": {
+                        "token": "account-token-1",
+                        "authorized_url": "https://platform.deepseek.com/dsh/authorized?ok=1",
+                    } } })
+                } else {
+                    json!({ "code": 0, "data": { "biz_code": 0, "biz_data": {} } })
+                };
+                Ok(PlatformResponse::new(
+                    200,
+                    serde_json::to_vec(&payload).unwrap_or_default(),
+                ))
+            }
+        }
+
+        let transport = Arc::new(Transport::default());
+        let account = Arc::new(
+            dsh_account::DeepSeekAccount::mount(
+                AccountConfig::default(),
+                transport.clone(),
+                Arc::new(Store::default()),
+            )
+            .expect("account"),
+        );
+        let directory = tempfile::tempdir().expect("tempdir");
+        std::fs::write(directory.path().join("index.html"), "<html></html>").expect("index");
+        let config = WebServerConfig::loopback(directory.path(), WebAuth::Anonymous)
+            .with_account(crate::account_api::AccountApi::with_service(account));
+        let server = start_server(config).await.expect("server");
+        let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .expect("client");
+        let origin = server.url();
+        let start = client
+            .post(format!("{origin}/api/account/startSignIn"))
+            .json(&json!({
+                "type": "client-request",
+                "rpcId": "1",
+                "method": "account/startSignIn",
+                "payload": { "args": {
+                    "client": { "version": "1.0.0", "locale": "en", "timezoneOffsetSeconds": 0 },
+                    "callbackOrigin": origin,
+                    "loginSource": "web",
+                } },
+            }))
+            .send()
+            .await
+            .expect("start")
+            .json::<Value>()
+            .await
+            .expect("json");
+        assert_eq!(start["result"]["ok"], true, "{start}");
+        assert_eq!(
+            start["result"]["value"]["attempt"]["phase"],
+            "waiting-browser"
+        );
+        let state = transport.state.lock().unwrap().clone().expect("state");
+        let callback = client
+            .get(format!("{origin}/oauth/callback?state={state}&code=code-1"))
+            .send()
+            .await
+            .expect("callback");
+        assert_eq!(callback.status(), StatusCode::FOUND);
+        let state_reply = client
+            .post(format!("{origin}/api/account/getState"))
+            .json(&json!({
+                "type": "client-request",
+                "rpcId": "2",
+                "method": "account/getState",
+                "payload": { "args": {} },
+            }))
+            .send()
+            .await
+            .expect("state")
+            .json::<Value>()
+            .await
+            .expect("json");
+        assert_eq!(
+            state_reply["result"]["value"]["status"], "credential-stored",
+            "{state_reply}"
+        );
+        server.shutdown().await;
+    }
 
     async fn fixture_server(auth: WebAuth) -> (tempfile::TempDir, WebServerHandle) {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -1323,6 +2325,110 @@ mod tests {
             .expect("head");
         assert_eq!(head.status(), StatusCode::BAD_REQUEST);
         assert_eq!(head.text().await.expect("body"), "");
+    }
+
+    #[tokio::test]
+    async fn serves_plugin_manager_detail_images_and_head_without_body() {
+        struct Images;
+
+        #[async_trait::async_trait]
+        impl crate::plugin_manager::BundleSource for Images {
+            async fn list(&self) -> Result<Value, String> {
+                Ok(json!([]))
+            }
+
+            async fn detail_image(
+                &self,
+                _name: &str,
+                _document: &str,
+                path: &str,
+            ) -> Result<Option<dsh_plugin_detail::DetailImage>, dsh_plugin_detail::DetailFailure>
+            {
+                Ok(
+                    (path == "img/a.png").then(|| dsh_plugin_detail::DetailImage {
+                        bytes: b"png".to_vec(),
+                        media_type: "image/png".to_owned(),
+                    }),
+                )
+            }
+        }
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::write(dir.path().join("index.html"), "<html></html>").expect("index");
+        let config = WebServerConfig::loopback(dir.path(), WebAuth::Anonymous).with_plugin_manager(
+            crate::plugin_manager::PluginManagerApi::with_source(Arc::new(Images)),
+        );
+        let server = start_server(config).await.expect("server");
+        let client = reqwest::Client::new();
+        let url = |path: &str| {
+            format!(
+                "{}/api/plugin-manager/detail-file?bundle=b&document=node_modules/b/README.md&path={path}",
+                server.url()
+            )
+        };
+        let image = client.get(url("img/a.png")).send().await.expect("image");
+        assert_eq!(image.status(), StatusCode::OK);
+        assert_eq!(image.headers()[header::CONTENT_TYPE], "image/png");
+        assert_eq!(image.headers()[header::CACHE_CONTROL], "no-store");
+        assert_eq!(image.text().await.expect("body"), "png");
+        let head = client.head(url("img/a.png")).send().await.expect("head");
+        assert_eq!(head.status(), StatusCode::OK);
+        assert_eq!(head.text().await.expect("body"), "");
+        let missing = client
+            .get(url("img/missing.png"))
+            .send()
+            .await
+            .expect("missing");
+        assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+        assert_eq!(missing.text().await.expect("body"), "not found");
+    }
+
+    #[tokio::test]
+    async fn plugin_manager_detail_images_require_the_launch_credential() {
+        struct AuthImages;
+
+        #[async_trait::async_trait]
+        impl crate::plugin_manager::BundleSource for AuthImages {
+            async fn list(&self) -> Result<Value, String> {
+                Ok(json!([]))
+            }
+
+            async fn detail_image(
+                &self,
+                _name: &str,
+                _document: &str,
+                _path: &str,
+            ) -> Result<Option<dsh_plugin_detail::DetailImage>, dsh_plugin_detail::DetailFailure>
+            {
+                Ok(Some(dsh_plugin_detail::DetailImage {
+                    bytes: b"png".to_vec(),
+                    media_type: "image/png".to_owned(),
+                }))
+            }
+        }
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::write(dir.path().join("index.html"), "<html></html>").expect("index");
+        let config = WebServerConfig::loopback(dir.path(), WebAuth::Required("secret".to_owned()))
+            .with_plugin_manager(crate::plugin_manager::PluginManagerApi::with_source(
+                Arc::new(AuthImages),
+            ));
+        let server = start_server(config).await.expect("server");
+        let client = reqwest::Client::new();
+        let url = format!(
+            "{}/api/plugin-manager/detail-file?bundle=b&document=node_modules/b/README.md&path=img/a.png",
+            server.url()
+        );
+        let refused = client.get(&url).send().await.expect("refused");
+        assert_eq!(refused.status(), StatusCode::UNAUTHORIZED);
+        let allowed = client
+            .get(&url)
+            .header("x-dsh-token", "secret")
+            .send()
+            .await
+            .expect("allowed");
+        assert_eq!(allowed.status(), StatusCode::OK);
+        assert_eq!(allowed.text().await.expect("body"), "png");
     }
 
     #[tokio::test]
@@ -1400,5 +2506,40 @@ mod tests {
         assert_eq!(resolve_under(root, "/../etc/passwd"), None);
         assert_eq!(resolve_under(root, "/assets/../../etc"), None);
         assert_eq!(resolve_under(root, "/"), Some(PathBuf::from("/dist")));
+    }
+    #[test]
+    fn recovery_page_escapes_its_message_and_shows_the_command() {
+        let page = RecoveryPage {
+            title: "Harness <failed>".to_owned(),
+            message: "sidecar said <script>alert(1)</script>".to_owned(),
+            command: Some("dsh-status --ensure-web-profile --install".to_owned()),
+        };
+        let html = render_recovery(&page);
+        assert!(html.contains("Harness &lt;failed&gt;"));
+        assert!(html.contains("&lt;script&gt;alert(1)&lt;/script&gt;"));
+        assert!(!html.contains("<script>"));
+        assert!(html.contains("dsh-status --ensure-web-profile --install"));
+    }
+
+    #[tokio::test]
+    async fn serves_the_recovery_document_instead_of_the_shell() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::write(dir.path().join("index.html"), "<html>shell</html>").expect("index");
+        let config =
+            WebServerConfig::loopback(dir.path(), WebAuth::Anonymous).with_recovery(RecoveryPage {
+                title: "Harness could not start".to_owned(),
+                message: "sidecar failed <badly>".to_owned(),
+                command: Some("dsh-status --ensure-web-profile --install".to_owned()),
+            });
+        let server = start_server(config).await.expect("server");
+        let response = reqwest::get(format!("{}/", server.url()))
+            .await
+            .expect("document");
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        let body = response.text().await.expect("body");
+        assert!(body.contains("Harness could not start"));
+        assert!(body.contains("sidecar failed &lt;badly&gt;"));
+        assert!(body.contains("dsh-status --ensure-web-profile --install"));
+        assert!(!body.contains("shell"));
     }
 }

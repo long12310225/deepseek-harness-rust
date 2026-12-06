@@ -130,6 +130,11 @@ async fn spawn_links_parent_and_child_and_notifies_settlement() {
         .await
         .expect("wait");
     assert_eq!(outcome, WaitOutcome::Input);
+    manager
+        .wait_for_subtree_settlement(&parent.id.to_string(), &CancellationToken::new())
+        .await
+        .expect("subtree idle");
+    assert!(!manager.subtree_running(&parent.id.to_string()));
 
     let child = manager
         .child_session(&receipt.child_id)

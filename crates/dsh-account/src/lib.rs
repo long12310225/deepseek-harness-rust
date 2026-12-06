@@ -80,6 +80,7 @@ pub mod account;
 pub mod auth;
 pub mod callback;
 pub mod config;
+pub mod details;
 pub mod device;
 pub mod error;
 pub mod logout;
@@ -105,7 +106,7 @@ pub use auth::{
     DeepSeekAuthRequest, DeepSeekAuthUnresolved, DeepSeekAuthUnresolvedKind, DeepSeekAuthorization,
     OFFICIAL_BASE_URL,
 };
-pub use callback::CallbackReply;
+pub use callback::{CallbackReply, NOT_HANDLED};
 pub use config::{
     AccountConfig, DEFAULT_ATTEMPT_TIMEOUT_MS, DEFAULT_BALANCE_TIMEOUT_MS, DEFAULT_HARNESS_ORIGIN,
     DEFAULT_INFERENCE_ORIGIN, DEFAULT_LOGOUT_MAX_RETRIES, DEFAULT_LOGOUT_RETRY_DELAY_MS,

@@ -744,7 +744,7 @@ mod tests {
 
     #[tokio::test]
     async fn registry_rejects_malformed_arguments_before_execute() {
-        let mut registry = ToolRegistry::new();
+        let registry = ToolRegistry::new();
         registry
             .register(Arc::new(TodoWriteTool::new()))
             .expect("register");

@@ -295,8 +295,8 @@ mod tests {
         )
         .await
         .expect("first child turn");
-        assert_eq!(first.session.snapshot().events.len(), 6);
-        assert_eq!(second.session.snapshot().events.len(), 6);
+        assert_eq!(first.session.snapshot().events.len(), 7);
+        assert_eq!(second.session.snapshot().events.len(), 7);
     }
 
     #[tokio::test]
@@ -319,7 +319,7 @@ mod tests {
             .await;
         assert!(matches!(unpublished, Err(LoopError::ToolsUnavailable)));
 
-        let mut tools = ToolRegistry::new();
+        let tools = ToolRegistry::new();
         tools
             .register(Arc::new(dsh_tools::TodoWriteTool::new()))
             .expect("register");
@@ -341,6 +341,6 @@ mod tests {
             deps.tools().expect("published").names(),
             vec!["todo_write".to_owned()]
         );
-        assert_eq!(child.session.snapshot().events.len(), 6);
+        assert_eq!(child.session.snapshot().events.len(), 7);
     }
 }

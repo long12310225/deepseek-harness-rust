@@ -337,6 +337,16 @@ pub trait TerminalBackendSession: Send + Sync {
     /// Retained text produced after `from_byte`.
     fn text_since(&self, from_byte: u64) -> String;
 
+    /// Absolute byte count of the raw stream with ANSI controls preserved.
+    fn raw_total_bytes(&self) -> u64 {
+        self.total_bytes()
+    }
+
+    /// Raw stream text after `from_byte`, with ANSI controls preserved.
+    fn raw_since(&self, from_byte: u64) -> String {
+        self.text_since(from_byte)
+    }
+
     /// Close the session and release its terminal.
     fn close(&self, reason: &str);
 }

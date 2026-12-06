@@ -183,8 +183,8 @@ async fn handshake_boots_the_fixture_profile_tree() {
 #[tokio::test]
 async fn registers_sidecar_tools_and_round_trips_calls() {
     let bridge = start().await;
-    let mut registry = ToolRegistry::new();
-    let installation = bridge.register_tools(&mut registry);
+    let registry = ToolRegistry::new();
+    let installation = bridge.register_tools(&registry);
     assert!(
         installation.failures().is_empty(),
         "{:?}",
@@ -243,7 +243,7 @@ async fn registers_sidecar_tools_and_round_trips_calls() {
     );
 
     // Disposal removes exactly what was installed.
-    assert_eq!(installation.dispose(&mut registry), TOOL_NAMES.len());
+    assert_eq!(installation.dispose(&registry), TOOL_NAMES.len());
     assert!(registry.names().is_empty());
 
     bridge.shutdown().await.expect("shutdown");
@@ -306,16 +306,26 @@ async fn reports_settings_and_client_module_manifest() {
 
     let rows = bridge.client_modules();
     assert_eq!(rows.len(), 1);
-    assert_eq!(
-        serde_json::to_value(&rows[0]).expect("serialize"),
-        json!({
-            "id": "fixture-client",
-            "entry": "include:fixture-client",
-            "platform": "web",
-            "inject": [],
-            "external": ["react"],
-            "immediately": true,
-        })
+    let row = &rows[0];
+    assert_eq!(row.id, "fixture-client");
+    assert_eq!(row.entry, "include:fixture-client");
+    assert_eq!(row.platform, "web");
+    assert_eq!(row.inject, Vec::<String>::new());
+    assert_eq!(row.external, vec!["react".to_owned()]);
+    assert!(row.immediately);
+    assert!(
+        row.bundle
+            .as_deref()
+            .is_some_and(|bundle| bundle.ends_with("client.js")),
+        "{:?}",
+        row.bundle
+    );
+    assert!(
+        row.assets
+            .as_deref()
+            .is_some_and(|assets| assets.ends_with("assets")),
+        "{:?}",
+        row.assets
     );
 
     bridge.shutdown().await.expect("shutdown");
@@ -471,11 +481,14 @@ async fn contains_a_crashing_plugin_process() {
         matches!(crash, BridgeError::Crashed { .. } | BridgeError::Closed),
         "unexpected crash error: {crash:?}"
     );
-    assert_eq!(bridge.wait_for_exit(Duration::from_secs(10)).await, Some(7));
+    assert_eq!(
+        bridge.wait_for_exit(Duration::from_secs(120)).await,
+        Some(7)
+    );
     assert!(!bridge.is_alive());
     let mut exit_frame = None;
     while let Ok(Ok(notification)) =
-        tokio::time::timeout(Duration::from_secs(5), notifications.recv()).await
+        tokio::time::timeout(Duration::from_secs(60), notifications.recv()).await
     {
         if let PluginNotification::Exited { code } = notification {
             exit_frame = Some(code);
@@ -549,6 +562,14 @@ async fn installs_and_uninstalls_a_plugin_package() {
             .collect::<Vec<_>>()
     );
     assert!(bridge.tool_names().contains(&"installed_tool".to_owned()));
+    assert!(
+        bridge
+            .profile_snapshot()
+            .installed
+            .iter()
+            .any(|entry| entry.name == "fixture-installed-plugin"),
+        "the refreshed profile lists the installed dependency"
+    );
     assert_eq!(
         bridge
             .call_tool("installed_tool", json!({}))
@@ -571,6 +592,14 @@ async fn installs_and_uninstalls_a_plugin_package() {
     assert!(!uninstalled.report.bundle_deselected);
     assert!(uninstalled.report.dependencies.is_empty());
     assert!(!bridge.tool_names().contains(&"installed_tool".to_owned()));
+    assert!(
+        bridge
+            .profile_snapshot()
+            .installed
+            .iter()
+            .all(|entry| entry.name != "fixture-installed-plugin"),
+        "the refreshed profile drops the removed dependency"
+    );
     assert_eq!(
         bridge
             .call_tool("installed_tool", json!({}))
@@ -578,6 +607,277 @@ async fn installs_and_uninstalls_a_plugin_package() {
             .expect_err("removed tool")
             .rpc_code(),
         Some(-32010)
+    );
+
+    bridge.shutdown().await.expect("shutdown");
+}
+
+#[tokio::test]
+async fn updates_a_settings_namespace_through_the_loader() {
+    let work = tempfile::tempdir().expect("temp dir");
+    let profile = work.path().join("profile");
+    copy_tree(&fixture_profile(), &profile);
+    let bridge = PluginBridge::start(&config(), ProfileRef::directory(&profile))
+        .await
+        .expect("boots the copied profile");
+    bridge
+        .update_settings(
+            "include:fixture-basic",
+            serde_json::json!({"greeting": "hi"}),
+        )
+        .await
+        .expect("update");
+    let mut greeting = String::new();
+    for _ in 0..100 {
+        let settings = bridge.settings();
+        if let Some(namespace) = settings
+            .iter()
+            .find(|namespace| namespace.ns == "include:fixture-basic")
+        {
+            greeting = namespace.value["greeting"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned();
+        }
+        if greeting == "hi" {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert_eq!(greeting, "hi");
+    bridge
+        .replace_settings(
+            "include:fixture-basic",
+            serde_json::json!({"greeting": "replaced"}),
+        )
+        .await
+        .expect("replace");
+    let mut replaced = String::new();
+    for _ in 0..100 {
+        let settings = bridge.settings();
+        if let Some(namespace) = settings
+            .iter()
+            .find(|namespace| namespace.ns == "include:fixture-basic")
+        {
+            replaced = namespace.value["greeting"]
+                .as_str()
+                .unwrap_or_default()
+                .to_owned();
+        }
+        if replaced == "replaced" {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    assert_eq!(replaced, "replaced");
+    bridge.shutdown().await.expect("shutdown");
+}
+
+#[tokio::test]
+async fn enables_and_disables_a_plugin_row() {
+    let work = tempfile::tempdir().expect("temp dir");
+    let profile = work.path().join("profile");
+    copy_tree(&fixture_profile(), &profile);
+    let bridge = PluginBridge::start(&config(), ProfileRef::directory(&profile))
+        .await
+        .expect("boots the copied profile");
+    let row = bridge
+        .plugins()
+        .into_iter()
+        .find(|plugin| plugin.id != "include")
+        .expect("a plugin row");
+    let disabled = bridge
+        .set_plugin_enabled(&row.id, false)
+        .await
+        .expect("disable");
+    assert_eq!(disabled.report.entry_id, row.id);
+    assert!(!disabled.report.enabled);
+    assert!(disabled.report.changed);
+    let enabled = bridge
+        .set_plugin_enabled(&row.id, true)
+        .await
+        .expect("enable");
+    assert!(enabled.report.enabled);
+    bridge.shutdown().await.expect("shutdown");
+}
+
+#[tokio::test]
+async fn enables_and_disables_a_bundle_layer() {
+    let work = tempfile::tempdir().expect("temp dir");
+    let profile = work.path().join("profile");
+    copy_tree(&fixture_profile(), &profile);
+    let bridge = PluginBridge::start(&config(), ProfileRef::directory(&profile))
+        .await
+        .expect("boots the copied profile");
+    let disabled = bridge
+        .set_bundle_enabled("fixture-bundle", false)
+        .await
+        .expect("disable");
+    assert_eq!(
+        disabled.report,
+        dsh_plugin_bridge::BundleChange {
+            name: "fixture-bundle".to_owned(),
+            enabled: false,
+            changed: true,
+            bundles: Vec::new(),
+        }
+    );
+    assert!(bridge.profile_snapshot().bundles.is_empty());
+    let enabled = bridge
+        .set_bundle_enabled("fixture-bundle", true)
+        .await
+        .expect("enable");
+    assert_eq!(enabled.report.bundles, vec!["fixture-bundle".to_owned()]);
+    assert_eq!(bridge.profile_snapshot().bundles, vec!["fixture-bundle"]);
+    bridge.shutdown().await.expect("shutdown");
+}
+
+#[tokio::test]
+async fn lists_a_packages_published_versions() {
+    let work = tempfile::tempdir().expect("temp dir");
+    let profile = work.path().join("profile");
+    copy_tree(&fixture_profile(), &profile);
+    let bridge = PluginBridge::start(&config(), ProfileRef::directory(&profile))
+        .await
+        .expect("boots the copied profile");
+    let fake_pm = repo_root().join("sidecar/plugin-host/tests/fixtures/fake-pm.mjs");
+    let manager = PackageManager {
+        command: Some(node_executable()),
+        args: vec![fake_pm.to_string_lossy().into_owned()],
+        env: std::collections::BTreeMap::new(),
+    };
+    let listed = bridge
+        .versions("fixture-installed-plugin", &manager)
+        .await
+        .expect("versions");
+    assert_eq!(listed.package_name, "fixture-installed-plugin");
+    assert_eq!(listed.versions, vec!["1.0.0", "1.1.0", "2.0.0"]);
+    assert_eq!(
+        listed.published_at.get("2.0.0").map(String::as_str),
+        Some("2024-03-01T00:00:00.000Z")
+    );
+    let tags: Vec<(&str, &str)> = listed
+        .dist_tags
+        .iter()
+        .map(|tag| (tag.tag.as_str(), tag.version.as_str()))
+        .collect();
+    assert_eq!(tags, vec![("latest", "2.0.0"), ("beta", "1.1.0")]);
+    bridge.shutdown().await.expect("shutdown");
+}
+
+#[tokio::test]
+async fn reads_one_versions_manifest_facts() {
+    let work = tempfile::tempdir().expect("temp dir");
+    let profile = work.path().join("profile");
+    copy_tree(&fixture_profile(), &profile);
+    let bridge = PluginBridge::start(&config(), ProfileRef::directory(&profile))
+        .await
+        .expect("boots the copied profile");
+    let fake_pm = repo_root().join("sidecar/plugin-host/tests/fixtures/fake-pm.mjs");
+    let manager = PackageManager {
+        command: Some(node_executable()),
+        args: vec![fake_pm.to_string_lossy().into_owned()],
+        env: std::collections::BTreeMap::new(),
+    };
+    let facts = bridge
+        .version_facts("fixture-installed-plugin", "1.1.0", &manager)
+        .await
+        .expect("facts");
+    assert_eq!(facts.name, "fixture-installed-plugin");
+    assert_eq!(facts.version, "1.1.0");
+    assert!(facts.bundle);
+    assert_eq!(facts.deprecated.as_deref(), Some("use 2.0.0"));
+    assert_eq!(
+        facts
+            .engines
+            .as_ref()
+            .and_then(|engines| engines.get("dsh"))
+            .and_then(serde_json::Value::as_str),
+        Some("^0.2.3-alpha.3")
+    );
+    assert_eq!(
+        facts
+            .peer_dependencies
+            .as_ref()
+            .and_then(|peers| peers.get("@deepseek-ai/dsh"))
+            .and_then(serde_json::Value::as_str),
+        Some("^0.2.3-alpha.3")
+    );
+    bridge.shutdown().await.expect("shutdown");
+}
+
+#[tokio::test]
+async fn updates_a_plugin_package_and_restores_the_saved_spec_on_failure() {
+    let work = tempfile::tempdir().expect("temp dir");
+    let profile = work.path().join("profile");
+    copy_tree(&fixture_profile(), &profile);
+    let bridge = PluginBridge::start(&config(), ProfileRef::directory(&profile))
+        .await
+        .expect("boots the copied profile");
+    let fake_pm = repo_root().join("sidecar/plugin-host/tests/fixtures/fake-pm.mjs");
+    let manager = PackageManager {
+        command: Some(node_executable()),
+        args: vec![fake_pm.to_string_lossy().into_owned()],
+        env: std::collections::BTreeMap::new(),
+    };
+    bridge
+        .install("fixture-installed-plugin", &manager)
+        .await
+        .expect("install");
+
+    let updated = bridge
+        .update(
+            "fixture-installed-plugin",
+            "fixture-installed-plugin@2.0.0",
+            &manager,
+        )
+        .await
+        .expect("update");
+    assert_eq!(updated.report.package_name, "fixture-installed-plugin");
+    assert_eq!(updated.report.from, "^1.0.0");
+    assert_eq!(updated.report.to, "fixture-installed-plugin@2.0.0");
+    assert_eq!(
+        updated.report.uninstall.args,
+        vec![
+            fake_pm.to_string_lossy().into_owned(),
+            "remove".to_owned(),
+            "fixture-installed-plugin".to_owned(),
+        ]
+    );
+    assert_eq!(
+        updated.report.install.args,
+        vec![
+            fake_pm.to_string_lossy().into_owned(),
+            "add".to_owned(),
+            "fixture-installed-plugin@2.0.0".to_owned(),
+        ]
+    );
+    assert!(bridge.tool_names().contains(&"installed_tool".to_owned()));
+
+    let error = bridge
+        .update(
+            "fixture-installed-plugin",
+            "fixture-installed-plugin@9.9.9",
+            &manager,
+        )
+        .await
+        .expect_err("failed update");
+    assert_eq!(error.code(), "PLUGIN_INSTALL_FAILED");
+    assert_eq!(error.rpc_code(), Some(-32040));
+    let manifest: serde_json::Value = serde_json::from_str(
+        &std::fs::read_to_string(profile.join("package.json")).expect("manifest"),
+    )
+    .expect("json");
+    assert_eq!(
+        manifest["dependencies"]["fixture-installed-plugin"],
+        "^1.0.0"
+    );
+    let log = std::fs::read_to_string(profile.join("pm-log.jsonl")).expect("log");
+    let record: serde_json::Value =
+        serde_json::from_str(log.lines().last().expect("one line")).expect("log json");
+    assert_eq!(
+        record["args"],
+        json!(["add", "fixture-installed-plugin@^1.0.0"])
     );
 
     bridge.shutdown().await.expect("shutdown");

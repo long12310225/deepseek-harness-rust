@@ -823,7 +823,7 @@ impl ClientModuleTable {
                 return None;
             }
             let expected = chunk_url(&record.entry.id, file_name, &record.entry.rev, source_map);
-            if request_url != expected {
+            if normalize_request_url(request_url) != normalize_request_url(&expected) {
                 continue;
             }
             let client_path = record.client_path.parent()?.join(file_name);
@@ -1112,6 +1112,40 @@ fn chunk_url(id: &str, file_name: &str, rev: &str, source_map: bool) -> String {
         "{PLUGIN_ROUTE}/{id}/{file_name}{}?rev={rev}",
         if source_map { ".map" } else { "" }
     )
+}
+
+/// Percent-decode a browser-normalized request URL so a `rev` colon (`%3A`)
+/// still matches the graph's raw revision.
+fn normalize_request_url(url: &str) -> String {
+    if !url.contains('%') {
+        return url.to_owned();
+    }
+    let bytes = url.as_bytes();
+    let mut decoded = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%'
+            && index + 2 < bytes.len()
+            && let (Some(high), Some(low)) =
+                (hex_digit(bytes[index + 1]), hex_digit(bytes[index + 2]))
+        {
+            decoded.push((high << 4) | low);
+            index += 3;
+            continue;
+        }
+        decoded.push(bytes[index]);
+        index += 1;
+    }
+    String::from_utf8_lossy(&decoded).into_owned()
+}
+
+fn hex_digit(byte: u8) -> Option<u8> {
+    match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    }
 }
 
 /// Source-map reference stamped into one chunk script: the bare map file name,
@@ -1471,6 +1505,18 @@ mod tests {
         assert_eq!(
             chunk_url("@scope/pkg", "client.extra.js", "abc", true),
             "/plugins/@scope/pkg/client.extra.js.map?rev=abc"
+        );
+    }
+
+    #[test]
+    fn chunk_revision_accepts_browser_percent_encoding() {
+        assert_eq!(
+            normalize_request_url("/plugins/@scope/pkg/client.extra.js?rev=1%3A2"),
+            "/plugins/@scope/pkg/client.extra.js?rev=1:2"
+        );
+        assert_eq!(
+            normalize_request_url("/plugins/@scope/pkg/client.extra.js?rev=1:2"),
+            "/plugins/@scope/pkg/client.extra.js?rev=1:2"
         );
     }
 

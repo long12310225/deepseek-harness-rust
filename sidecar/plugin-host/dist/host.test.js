@@ -198,9 +198,25 @@ test("boots a profile tree and speaks the host protocol", async () => {
         assert.equal(result.plugins.find(plugin => plugin.id === "include:fixture-failing")?.state, "failed");
         assert.deepEqual(result.diagnostics.length > 0, true);
         assert.deepEqual(result.settings.map(namespace => namespace.ns), ["include:fixture-basic"]);
-        assert.deepEqual(result.clientModules, [
+        const installed = result.profile.installed;
+        const fixtureBundle = installed.find(entry => entry.name === "fixture-bundle");
+        assert.equal(fixtureBundle?.version, "1.0.0");
+        assert.equal(fixtureBundle?.bundle, true);
+        const exemptions = result.profile.exemptions;
+        assert.deepEqual(exemptions["fixture-bundle@1.0.0"], ["0.0.0-test"]);
+        assert.deepEqual(result.clientModules.map(row => ({
+            id: row.id,
+            entry: row.entry,
+            platform: row.platform,
+            inject: row.inject,
+            external: row.external,
+            immediately: row.immediately,
+        })), [
             { id: "fixture-client", entry: "include:fixture-client", platform: "web", inject: [], external: ["react"], immediately: true },
         ]);
+        assert.ok(result.clientModules[0]?.bundle.endsWith("client.js"));
+        assert.ok(result.clientModules[0].assets?.endsWith("assets"));
+        assert.equal(result.clientModules[0].isolation, "style");
         // A tool call round-trips the plugin's value, including its resolved config.
         const echo = await sidecar.call("tools/call", { name: "fixture_echo", arguments: { text: "hi" }, callId: "c1" });
         assert.deepEqual(echo.result, { value: { text: "hi", greeting: "hello" } });
@@ -328,6 +344,310 @@ test("installs and uninstalls a plugin package in the profile directory", async 
         assert.equal((await sidecar.call("tools/call", { name: "installed_tool", arguments: {} })).error?.code, -32010);
         const manifestAfterRemoval = JSON.parse(readFileSync(join(profile, "package.json"), "utf8"));
         assert.deepEqual(manifestAfterRemoval.dependencies, {});
+        await sidecar.call("shutdown");
+        assert.equal(await sidecar.exited(), 0);
+    }
+    finally {
+        sidecar.kill();
+        rmSync(work, { recursive: true, force: true });
+    }
+});
+test("enables and disables a plugin row", async () => {
+    const work = mkdtempSync(join(tmpdir(), "dsh-plugin-host-"));
+    const profile = join(work, "profile");
+    cpSync(PROFILE, profile, { recursive: true });
+    const sidecar = new Sidecar(profile);
+    try {
+        const initialized = await sidecar.initialize();
+        const row = initialized.result.plugins
+            .find(plugin => plugin.id !== "include");
+        assert.ok(row !== undefined);
+        const disabled = await sidecar.call("plugins/set-plugin-enabled", { entryId: row.id, enabled: false });
+        assert.equal(disabled.error, undefined, JSON.stringify(disabled.error));
+        assert.equal(disabled.result.change.changed, true);
+        const afterDisable = await sidecar.call("plugins/list");
+        assert.notEqual(afterDisable.result.plugins.find(plugin => plugin.id === row.id)?.state, "active");
+        const enabled = await sidecar.call("plugins/set-plugin-enabled", { entryId: row.id, enabled: true });
+        assert.equal(enabled.result.change.changed, true);
+        const afterEnable = await sidecar.call("plugins/list");
+        assert.notEqual(afterEnable.result.plugins.find(plugin => plugin.id === row.id)?.state, "disabled");
+        await sidecar.call("shutdown");
+        assert.equal(await sidecar.exited(), 0);
+    }
+    finally {
+        sidecar.kill();
+        rmSync(work, { recursive: true, force: true });
+    }
+});
+test("replaces a settings namespace through the loaders config", async () => {
+    const work = mkdtempSync(join(tmpdir(), "dsh-plugin-host-"));
+    const profile = join(work, "profile");
+    cpSync(PROFILE, profile, { recursive: true });
+    const sidecar = new Sidecar(profile);
+    try {
+        await sidecar.initialize();
+        const replaced = await sidecar.call("settings/replace", {
+            ns: "include:fixture-basic",
+            section: { greeting: "replaced" },
+        });
+        assert.equal(replaced.error, undefined, JSON.stringify(replaced.error));
+        const after = await sidecar.call("settings/describe");
+        const namespace = after.result.namespaces
+            .find(candidate => candidate.ns === "include:fixture-basic");
+        assert.equal(namespace?.value.greeting, "replaced");
+        await sidecar.call("shutdown");
+        assert.equal(await sidecar.exited(), 0);
+    }
+    finally {
+        sidecar.kill();
+        rmSync(work, { recursive: true, force: true });
+    }
+});
+test("reports client module rows with their built bundle", async () => {
+    const work = mkdtempSync(join(tmpdir(), "dsh-plugin-host-"));
+    const profile = join(work, "profile");
+    cpSync(PROFILE, profile, { recursive: true });
+    const sidecar = new Sidecar(profile);
+    try {
+        const initialized = await sidecar.initialize();
+        const rows = initialized.result.clientModules;
+        const row = rows.find(candidate => candidate.id === "fixture-client");
+        assert.ok(row !== undefined);
+        assert.equal(row.immediately, true);
+        assert.ok(row.bundle.endsWith("client.js"), row.bundle);
+        await sidecar.call("shutdown");
+        assert.equal(await sidecar.exited(), 0);
+    }
+    finally {
+        sidecar.kill();
+        rmSync(work, { recursive: true, force: true });
+    }
+});
+test("updates a settings namespace through the loaders config", async () => {
+    const work = mkdtempSync(join(tmpdir(), "dsh-plugin-host-"));
+    const profile = join(work, "profile");
+    cpSync(PROFILE, profile, { recursive: true });
+    const sidecar = new Sidecar(profile);
+    try {
+        await sidecar.initialize();
+        const before = await sidecar.call("settings/describe");
+        const beforeNamespace = before.result.namespaces
+            .find(namespace => namespace.ns === "include:fixture-basic");
+        assert.equal(beforeNamespace?.value.greeting, "hello");
+        const updated = await sidecar.call("settings/update", {
+            ns: "include:fixture-basic",
+            patch: { greeting: "hi" },
+        });
+        assert.equal(updated.error, undefined, JSON.stringify(updated.error));
+        const after = await sidecar.call("settings/describe");
+        const afterNamespace = after.result.namespaces
+            .find(namespace => namespace.ns === "include:fixture-basic");
+        assert.equal(afterNamespace?.value.greeting, "hi");
+        await sidecar.call("shutdown");
+        assert.equal(await sidecar.exited(), 0);
+    }
+    finally {
+        sidecar.kill();
+        rmSync(work, { recursive: true, force: true });
+    }
+});
+test("inspects registry, path, and missing specs", async () => {
+    const work = mkdtempSync(join(tmpdir(), "dsh-plugin-host-"));
+    const profile = join(work, "profile");
+    cpSync(PROFILE, profile, { recursive: true });
+    const extra = join(profile, "node_modules", "extra-bundle");
+    mkdirSync(extra, { recursive: true });
+    writeFileSync(join(extra, "package.json"), JSON.stringify({
+        name: "extra-bundle", version: "0.1.0", dsh: { bundle: { patch: "cordis.patch.yml" } },
+    }));
+    const sidecar = new Sidecar(profile);
+    try {
+        await sidecar.initialize();
+        const known = await sidecar.call("plugins/inspect", { spec: "fixture-bundle" });
+        assert.deepEqual(known.result.problem, "already-installed");
+        const path = await sidecar.call("plugins/inspect", { spec: extra });
+        assert.deepEqual(path.result, {
+            status: "accepted", kind: "path", name: "extra-bundle", version: "0.1.0", bundle: true, registry: null,
+        });
+        const missing = await sidecar.call("plugins/inspect", { spec: join(profile, "node_modules", "absent") });
+        assert.deepEqual(missing.result.problem, "not-a-package");
+        assert.equal(missing.result.status, "refused");
+        await sidecar.call("shutdown");
+        assert.equal(await sidecar.exited(), 0);
+    }
+    finally {
+        sidecar.kill();
+        rmSync(work, { recursive: true, force: true });
+    }
+});
+test("reads a bundle's detail document", async () => {
+    const work = mkdtempSync(join(tmpdir(), "dsh-plugin-host-"));
+    const profile = join(work, "profile");
+    cpSync(PROFILE, profile, { recursive: true });
+    const sidecar = new Sidecar(profile);
+    try {
+        await sidecar.initialize();
+        const detail = await sidecar.call("plugins/bundle-detail", { name: "fixture-bundle" });
+        assert.deepEqual(detail.result, {
+            status: "found",
+            origin: "readme",
+            path: "README.md",
+            markdown: "# Fixture bundle\n\nDetail from the fixture package.\n",
+        });
+        await sidecar.call("shutdown");
+        assert.equal(await sidecar.exited(), 0);
+    }
+    finally {
+        sidecar.kill();
+        rmSync(work, { recursive: true, force: true });
+    }
+});
+test("enables and disables a bundle layer", async () => {
+    const work = mkdtempSync(join(tmpdir(), "dsh-plugin-host-"));
+    const profile = join(work, "profile");
+    cpSync(PROFILE, profile, { recursive: true });
+    const sidecar = new Sidecar(profile);
+    try {
+        await sidecar.initialize();
+        const disabled = await sidecar.call("plugins/set-bundle-enabled", { name: "fixture-bundle", enabled: false });
+        assert.equal(disabled.error, undefined, JSON.stringify(disabled.error));
+        assert.deepEqual(disabled.result.change, {
+            name: "fixture-bundle", enabled: false, changed: true, bundles: [],
+        });
+        const enabled = await sidecar.call("plugins/set-bundle-enabled", { name: "fixture-bundle", enabled: true });
+        assert.deepEqual(enabled.result.change.bundles, ["fixture-bundle"]);
+        const refused = await sidecar.call("plugins/set-bundle-enabled", { name: "missing-bundle", enabled: true });
+        assert.equal(refused.error?.code, -32040);
+        await sidecar.call("shutdown");
+        assert.equal(await sidecar.exited(), 0);
+    }
+    finally {
+        sidecar.kill();
+        rmSync(work, { recursive: true, force: true });
+    }
+});
+test("describes the profile after an install", async () => {
+    const work = mkdtempSync(join(tmpdir(), "dsh-plugin-host-"));
+    const profile = join(work, "profile");
+    cpSync(PROFILE, profile, { recursive: true });
+    const sidecar = new Sidecar(profile);
+    try {
+        await sidecar.initialize();
+        await sidecar.call("plugins/install", {
+            spec: "fixture-installed-plugin",
+            packageManager: { command: process.execPath, args: [FAKE_PM] },
+        });
+        const described = await sidecar.call("profile/describe");
+        const profileInfo = described.result.profile;
+        const installed = profileInfo.installed.find(entry => entry.name === "fixture-installed-plugin");
+        assert.equal(installed?.version, "1.0.0");
+        await sidecar.call("shutdown");
+        assert.equal(await sidecar.exited(), 0);
+    }
+    finally {
+        sidecar.kill();
+        rmSync(work, { recursive: true, force: true });
+    }
+});
+test("lists a package's published versions", async () => {
+    const work = mkdtempSync(join(tmpdir(), "dsh-plugin-host-"));
+    const profile = join(work, "profile");
+    cpSync(PROFILE, profile, { recursive: true });
+    const sidecar = new Sidecar(profile);
+    try {
+        await sidecar.initialize();
+        const listed = await sidecar.call("plugins/versions", {
+            name: "fixture-installed-plugin",
+            packageManager: { command: process.execPath, args: [FAKE_PM] },
+        });
+        assert.equal(listed.error, undefined, JSON.stringify(listed.error));
+        assert.deepEqual(listed.result, {
+            packageName: "fixture-installed-plugin",
+            versions: ["1.0.0", "1.1.0", "2.0.0"],
+            publishedAt: {
+                "1.0.0": "2024-01-01T00:00:00.000Z",
+                "1.1.0": "2024-02-01T00:00:00.000Z",
+                "2.0.0": "2024-03-01T00:00:00.000Z",
+            },
+            distTags: [
+                { tag: "latest", version: "2.0.0" },
+                { tag: "beta", version: "1.1.0" },
+            ],
+        });
+        await sidecar.call("shutdown");
+        assert.equal(await sidecar.exited(), 0);
+    }
+    finally {
+        sidecar.kill();
+        rmSync(work, { recursive: true, force: true });
+    }
+});
+test("reads one version's manifest facts", async () => {
+    const work = mkdtempSync(join(tmpdir(), "dsh-plugin-host-"));
+    const profile = join(work, "profile");
+    cpSync(PROFILE, profile, { recursive: true });
+    const sidecar = new Sidecar(profile);
+    try {
+        await sidecar.initialize();
+        const facts = await sidecar.call("plugins/version-facts", {
+            name: "fixture-installed-plugin",
+            version: "1.1.0",
+            packageManager: { command: process.execPath, args: [FAKE_PM] },
+        });
+        assert.equal(facts.error, undefined, JSON.stringify(facts.error));
+        assert.deepEqual(facts.result, {
+            name: "fixture-installed-plugin",
+            version: "1.1.0",
+            engines: { dsh: "^0.2.3-alpha.3" },
+            peerDependencies: { "@deepseek-ai/dsh": "^0.2.3-alpha.3" },
+            deprecated: "use 2.0.0",
+            bundle: true,
+        });
+        await sidecar.call("shutdown");
+        assert.equal(await sidecar.exited(), 0);
+    }
+    finally {
+        sidecar.kill();
+        rmSync(work, { recursive: true, force: true });
+    }
+});
+test("updates a plugin package and restores the saved spec on failure", async () => {
+    const work = mkdtempSync(join(tmpdir(), "dsh-plugin-host-"));
+    const profile = join(work, "profile");
+    cpSync(PROFILE, profile, { recursive: true });
+    const sidecar = new Sidecar(profile);
+    try {
+        await sidecar.initialize();
+        const manager = { command: process.execPath, args: [FAKE_PM] };
+        const installed = await sidecar.call("plugins/install", {
+            spec: "fixture-installed-plugin",
+            packageManager: manager,
+        });
+        assert.equal(installed.error, undefined, JSON.stringify(installed.error));
+        const updated = await sidecar.call("plugins/update", {
+            name: "fixture-installed-plugin",
+            spec: "fixture-installed-plugin@2.0.0",
+            packageManager: manager,
+        });
+        assert.equal(updated.error, undefined, JSON.stringify(updated.error));
+        const result = updated.result;
+        assert.equal(result.ok, true);
+        assert.equal(result.update.packageName, "fixture-installed-plugin");
+        assert.equal(result.update.from, "^1.0.0");
+        assert.equal(result.update.to, "fixture-installed-plugin@2.0.0");
+        assert.deepEqual(result.update.uninstall.args, [FAKE_PM, "remove", "fixture-installed-plugin"]);
+        assert.deepEqual(result.update.install.args, [FAKE_PM, "add", "fixture-installed-plugin@2.0.0"]);
+        assert.equal(result.tools.some(tool => tool.name === "installed_tool"), true);
+        const failed = await sidecar.call("plugins/update", {
+            name: "fixture-installed-plugin",
+            spec: "fixture-installed-plugin@9.9.9",
+            packageManager: manager,
+        });
+        assert.equal(failed.error?.code, -32040);
+        const manifest = JSON.parse(readFileSync(join(profile, "package.json"), "utf8"));
+        assert.deepEqual(manifest.dependencies, { "fixture-installed-plugin": "^1.0.0" });
+        const log = readFileSync(join(profile, "pm-log.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line));
+        assert.deepEqual(log.at(-1)?.args, ["add", "fixture-installed-plugin@^1.0.0"]);
         await sidecar.call("shutdown");
         assert.equal(await sidecar.exited(), 0);
     }

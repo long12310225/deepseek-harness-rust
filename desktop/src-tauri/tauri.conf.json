@@ -11,14 +11,15 @@
     "windows": [],
     "security": {
       "csp": null
-    }
+    },
+    "withGlobalTauri": true
   },
   "bundle": {
     "active": true,
     "targets": "all",
     "publisher": "DeepSeek Harness Rust contributors",
     "homepage": "https://github.com/deepseek-ai/deepseek-harness-rust",
-    "copyright": "Copyright © 2026 DeepSeek Harness Rust contributors",
+    "copyright": "Copyright \u00a9 2026 DeepSeek Harness Rust contributors",
     "license": "MIT",
     "licenseFile": "../../LICENSE",
     "category": "DeveloperTool",

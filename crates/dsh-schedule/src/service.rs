@@ -224,7 +224,7 @@ pub struct CatalogEntry {
 }
 
 impl CatalogEntry {
-    fn new(task: ScheduleTask) -> Self {
+    pub(crate) fn new(task: ScheduleTask) -> Self {
         Self { task }
     }
 
@@ -458,6 +458,7 @@ impl ScheduleService {
             created_at: Some(created_at.clone()),
             updated_at: Some(created_at),
             last_delivery: None,
+            delivery_history: Default::default(),
         };
         {
             let mut tasks = self.lock_tasks()?;
@@ -714,14 +715,23 @@ impl ScheduleService {
             },
             _ => current.record.clone(),
         };
+        let (target, involved_session_ids) = delivery_state(&current, receipt);
         let task = ScheduleTask {
             record,
+            target,
+            involved_session_ids,
             status: if ended {
                 TaskStatus::Ended
             } else {
                 current.status
             },
             last_delivery: Some(receipt.clone()),
+            delivery_history: crate::store::append_delivery(
+                &current,
+                receipt,
+                crate::store::DEFAULT_DELIVERY_HISTORY_DAYS,
+                crate::store::DEFAULT_DELIVERY_HISTORY_RECORDS,
+            ),
             ..current
         };
         tasks.insert(id.to_owned(), task.clone());
@@ -729,6 +739,88 @@ impl ScheduleService {
         drop(tasks);
         self.emit_changed();
         Ok(Some(CatalogEntry::new(task)))
+    }
+
+    /// Record one manual ("run now") delivery without consuming the scheduled
+    /// occurrence. The oracle `runNow` keeps the task's `scheduledAt` while
+    /// appending the receipt and history.
+    ///
+    /// # Errors
+    ///
+    /// Returns the store diagnostic, or a coded failure for a malformed
+    /// acknowledgment instant.
+    pub fn record_manual_delivery(
+        &self,
+        id: &str,
+        receipt: &DeliveryReceipt,
+    ) -> Result<Option<CatalogEntry>, ScheduleError> {
+        let mut tasks = self.lock_tasks()?;
+        let Some(current) = tasks.get(id).cloned() else {
+            return Ok(None);
+        };
+        four_digit_year_epoch(&receipt.delivered_at).map_err(|_| {
+            ScheduleError::Storage(
+                "deliveredAt must be a canonical four-digit-year RFC 3339 UTC instant".to_owned(),
+            )
+        })?;
+        let (target, involved_session_ids) = delivery_state(&current, receipt);
+        let task = ScheduleTask {
+            target,
+            involved_session_ids,
+            last_delivery: Some(receipt.clone()),
+            delivery_history: crate::store::append_delivery(
+                &current,
+                receipt,
+                crate::store::DEFAULT_DELIVERY_HISTORY_DAYS,
+                crate::store::DEFAULT_DELIVERY_HISTORY_RECORDS,
+            ),
+            updated_at: Some(receipt.delivered_at.clone()),
+            ..current
+        };
+        tasks.insert(id.to_owned(), task.clone());
+        self.persist(&tasks)?;
+        drop(tasks);
+        self.emit_changed();
+        Ok(Some(CatalogEntry::new(task)))
+    }
+
+    /// One newest-first page of saved deliveries for a task.
+    ///
+    /// # Errors
+    ///
+    /// Returns the store diagnostic or a cursor lookup failure.
+    pub fn history(
+        &self,
+        id: &str,
+        limit: usize,
+        before: Option<&str>,
+    ) -> Result<Value, ScheduleError> {
+        let task = self
+            .tasks
+            .lock()
+            .map_err(|_| ScheduleError::Closed("schedule service is closed".to_owned()))?
+            .get(id)
+            .cloned();
+        let Some(task) = task else {
+            return Ok(serde_json::json!({ "id": id, "code": "schedule_not_found" }));
+        };
+        crate::store::delivery_history_page(
+            &task,
+            limit,
+            before,
+            crate::store::DEFAULT_DELIVERY_HISTORY_DAYS,
+            crate::store::DEFAULT_DELIVERY_HISTORY_RECORDS,
+        )
+        .map_err(|error| {
+            if error == "delivery_cursor_not_found" {
+                ScheduleError::Input(ScheduleInputError::new(
+                    "delivery_cursor_not_found",
+                    "Delivery cursor was not found in the saved history.",
+                ))
+            } else {
+                ScheduleError::Storage(error)
+            }
+        })
     }
 
     /// The stored task, if any.
@@ -877,7 +969,37 @@ impl ScheduleService {
             created_at: current.created_at.clone(),
             updated_at: Some(revised_at(current, now)),
             last_delivery: current.last_delivery.clone(),
+            delivery_history: current.delivery_history.clone(),
         })
+    }
+}
+
+/// Target and involvement after one acknowledged delivery.
+///
+/// Ports the oracle `delivered`: a `new_once` target becomes the reserved
+/// Session on its first delivery, and every non-`new` delivery records the
+/// target Session in the involvement list.
+fn delivery_state(
+    current: &ScheduleTask,
+    receipt: &DeliveryReceipt,
+) -> (ScheduleTarget, Vec<String>) {
+    match &current.target {
+        ScheduleTarget::New { .. } => {
+            (current.target.clone(), current.involved_session_ids.clone())
+        }
+        ScheduleTarget::NewOnce { .. } | ScheduleTarget::Session { .. } => {
+            let mut involved = current.involved_session_ids.clone();
+            if !involved.iter().any(|id| id == &receipt.target_session_id) {
+                involved.push(receipt.target_session_id.clone());
+            }
+            let target = match &current.target {
+                ScheduleTarget::NewOnce { .. } => ScheduleTarget::Session {
+                    session_id: receipt.target_session_id.clone(),
+                },
+                _ => current.target.clone(),
+            };
+            (target, involved)
+        }
     }
 }
 

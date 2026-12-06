@@ -200,7 +200,7 @@ impl ToolSet {
     /// skipped and reported in [`ToolInstallation::failures`]; nothing is
     /// dropped silently.
     #[must_use]
-    pub fn register_into(&self, registry: &mut ToolRegistry) -> ToolInstallation {
+    pub fn register_into(&self, registry: &ToolRegistry) -> ToolInstallation {
         let mut names = Vec::new();
         let mut failures = Vec::new();
         let Some(client) = self.client.clone() else {
@@ -239,7 +239,7 @@ impl ToolInstallation {
     }
 
     /// Remove the installed tools; returns how many were present.
-    pub fn dispose(&self, registry: &mut ToolRegistry) -> usize {
+    pub fn dispose(&self, registry: &ToolRegistry) -> usize {
         let mut removed = 0;
         for name in &self.names {
             if registry.remove(name).is_some() {

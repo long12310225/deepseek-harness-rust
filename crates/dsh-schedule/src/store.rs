@@ -174,6 +174,233 @@ impl DeliveryReceipt {
     }
 }
 
+/// Default retention window applied to saved delivery history.
+pub const DEFAULT_DELIVERY_HISTORY_DAYS: i64 = 30;
+
+/// Default maximum saved delivery records per task.
+pub const DEFAULT_DELIVERY_HISTORY_RECORDS: usize = 200;
+
+/// One saved delivery receipt, including the prompt snapshot the oracle keeps.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DeliveryHistoryRecord {
+    /// Canonical UTC occurrence target.
+    pub scheduled_at: String,
+    /// Canonical UTC acknowledgment time.
+    pub delivered_at: String,
+    /// Delivered message identity.
+    pub message_id: String,
+    /// Session that accepted the message.
+    pub target_session_id: String,
+    /// Prompt snapshot captured at delivery time.
+    pub prompt: Option<String>,
+}
+
+impl DeliveryHistoryRecord {
+    /// Canonical JSON form.
+    #[must_use]
+    pub fn to_value(&self) -> Value {
+        let mut object = serde_json::Map::new();
+        object.insert(
+            "scheduledAt".to_owned(),
+            Value::String(self.scheduled_at.clone()),
+        );
+        object.insert(
+            "deliveredAt".to_owned(),
+            Value::String(self.delivered_at.clone()),
+        );
+        object.insert(
+            "messageId".to_owned(),
+            Value::String(self.message_id.clone()),
+        );
+        object.insert(
+            "targetSessionId".to_owned(),
+            Value::String(self.target_session_id.clone()),
+        );
+        if let Some(prompt) = &self.prompt {
+            object.insert("prompt".to_owned(), Value::String(prompt.clone()));
+        }
+        Value::Object(object)
+    }
+
+    /// Decode one saved delivery record.
+    ///
+    /// # Errors
+    ///
+    /// Returns the durable-log diagnostic for a malformed record.
+    pub fn from_value(value: &Value) -> Result<Self, String> {
+        let Some(object) = value.as_object() else {
+            return Err("delivery history record must be an object".to_owned());
+        };
+        let text = |key: &str| -> Result<String, String> {
+            object
+                .get(key)
+                .and_then(Value::as_str)
+                .filter(|value| !value.is_empty())
+                .map(ToOwned::to_owned)
+                .ok_or_else(|| format!("delivery history {key} must be a non-empty string"))
+        };
+        Ok(Self {
+            scheduled_at: text("scheduledAt")?,
+            delivered_at: text("deliveredAt")?,
+            message_id: text("messageId")?,
+            target_session_id: text("targetSessionId")?,
+            prompt: object
+                .get("prompt")
+                .and_then(Value::as_str)
+                .map(ToOwned::to_owned),
+        })
+    }
+}
+
+/// Saved delivery history of one task.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct DeliveryHistory {
+    /// Retained records in append order.
+    pub records: Vec<DeliveryHistoryRecord>,
+    /// Whether an earlier page is no longer available.
+    pub earlier_records_unavailable: bool,
+    /// Whether a retention limit removed saved records.
+    pub earlier_records_pruned: bool,
+}
+
+impl DeliveryHistory {
+    /// Whether no delivery has been saved.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.records.is_empty()
+    }
+
+    /// Canonical JSON form.
+    #[must_use]
+    pub fn to_value(&self) -> Value {
+        json!({
+            "records": self.records.iter().map(DeliveryHistoryRecord::to_value).collect::<Vec<_>>(),
+            "earlierRecordsUnavailable": self.earlier_records_unavailable,
+            "earlierRecordsPruned": self.earlier_records_pruned,
+        })
+    }
+
+    /// Decode one stored history block.
+    ///
+    /// # Errors
+    ///
+    /// Returns the durable-log diagnostic for a malformed block.
+    pub fn from_value(value: &Value) -> Result<Self, String> {
+        let Some(object) = value.as_object() else {
+            return Err("deliveryHistory must be an object".to_owned());
+        };
+        let records = match object.get("records") {
+            Some(Value::Array(records)) => records
+                .iter()
+                .map(DeliveryHistoryRecord::from_value)
+                .collect::<Result<Vec<_>, _>>()?,
+            Some(_) => return Err("deliveryHistory.records must be an array".to_owned()),
+            None => Vec::new(),
+        };
+        let flag = |key: &str| object.get(key).and_then(Value::as_bool).unwrap_or(false);
+        Ok(Self {
+            records,
+            earlier_records_unavailable: flag("earlierRecordsUnavailable"),
+            earlier_records_pruned: flag("earlierRecordsPruned"),
+        })
+    }
+}
+
+/// Append one receipt to a task's retained history, pruning by window and cap.
+///
+/// Ports the oracle `appendDelivery`: the window is measured back from the
+/// acknowledgment being appended, and the newest records survive the cap.
+#[must_use]
+pub fn append_delivery(
+    task: &ScheduleTask,
+    receipt: &DeliveryReceipt,
+    days: i64,
+    records: usize,
+) -> DeliveryHistory {
+    let mut appended = task.delivery_history.records.clone();
+    appended.push(DeliveryHistoryRecord {
+        scheduled_at: receipt.scheduled_at.clone(),
+        delivered_at: receipt.delivered_at.clone(),
+        message_id: receipt.message_id.clone(),
+        target_session_id: receipt.target_session_id.clone(),
+        prompt: Some(task.record.prompt().to_owned()),
+    });
+    let floor = crate::instant::four_digit_year_epoch(&receipt.delivered_at)
+        .map(|epoch| epoch - days * 86_400_000)
+        .unwrap_or(i64::MIN);
+    let mut retained: Vec<DeliveryHistoryRecord> = appended
+        .into_iter()
+        .filter(|record| {
+            crate::instant::four_digit_year_epoch(&record.delivered_at)
+                .is_ok_and(|epoch| epoch >= floor)
+        })
+        .collect();
+    let pruned = retained.len() != task.delivery_history.records.len() + 1;
+    if retained.len() > records {
+        retained.drain(..retained.len() - records);
+    }
+    DeliveryHistory {
+        records: retained,
+        earlier_records_unavailable: task.delivery_history.earlier_records_unavailable || pruned,
+        earlier_records_pruned: task.delivery_history.earlier_records_pruned || pruned,
+    }
+}
+
+/// One newest-first page of saved deliveries, in append order.
+///
+/// # Errors
+///
+/// Returns `Some(failure)` when the cursor names no saved record.
+pub fn delivery_history_page(
+    task: &ScheduleTask,
+    limit: usize,
+    before: Option<&str>,
+    days: i64,
+    records: usize,
+) -> Result<Value, String> {
+    let history = &task.delivery_history;
+    let end = match before {
+        None => history.records.len(),
+        Some(cursor) => history
+            .records
+            .iter()
+            .position(|record| record.message_id == cursor)
+            .ok_or_else(|| "delivery_cursor_not_found".to_owned())?,
+    };
+    let start = end.saturating_sub(limit);
+    let page: Vec<Value> = history.records[start..end]
+        .iter()
+        .rev()
+        .map(DeliveryHistoryRecord::to_value)
+        .collect();
+    let oldest = page.last().and_then(|value| {
+        value
+            .get("messageId")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+    });
+    let mut result = serde_json::Map::new();
+    result.insert("records".to_owned(), Value::Array(page));
+    result.insert(
+        "earlierRecordsUnavailable".to_owned(),
+        Value::Bool(history.earlier_records_unavailable),
+    );
+    result.insert(
+        "earlierRecordsPruned".to_owned(),
+        Value::Bool(history.earlier_records_pruned),
+    );
+    result.insert(
+        "retention".to_owned(),
+        json!({ "days": days, "records": records }),
+    );
+    if let Some(oldest) = oldest
+        && start > 0
+    {
+        result.insert("nextBefore".to_owned(), Value::String(oldest));
+    }
+    Ok(Value::Object(result))
+}
+
 /// Persistent task value; a delivery receipt does not record model execution
 /// completion.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -192,6 +419,8 @@ pub struct ScheduleTask {
     pub updated_at: Option<String>,
     /// Most recent durably acknowledged inbox delivery.
     pub last_delivery: Option<DeliveryReceipt>,
+    /// Saved delivery history in append order.
+    pub delivery_history: DeliveryHistory,
 }
 
 impl ScheduleTask {
@@ -222,6 +451,15 @@ impl ScheduleTask {
         }
         if let Some(last) = &self.last_delivery {
             object.insert("lastDelivery".to_owned(), last.to_value());
+        }
+        if !self.delivery_history.is_empty()
+            || self.delivery_history.earlier_records_unavailable
+            || self.delivery_history.earlier_records_pruned
+        {
+            object.insert(
+                "deliveryHistory".to_owned(),
+                self.delivery_history.to_value(),
+            );
         }
         Value::Object(object)
     }
@@ -300,6 +538,11 @@ impl ScheduleTask {
                 .get("lastDelivery")
                 .map(DeliveryReceipt::from_value)
                 .transpose()?,
+            delivery_history: object
+                .get("deliveryHistory")
+                .map(DeliveryHistory::from_value)
+                .transpose()?
+                .unwrap_or_default(),
         })
     }
 }
@@ -536,6 +779,7 @@ mod tests {
             created_at: Some("2026-09-16T00:00:00.000Z".to_owned()),
             updated_at: Some("2026-09-16T00:00:00.000Z".to_owned()),
             last_delivery: None,
+            delivery_history: DeliveryHistory::default(),
         }
     }
 

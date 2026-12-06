@@ -218,6 +218,52 @@ impl TerminalService {
         self.kill_owned(owner, id, reason).map(|_| ())
     }
 
+    /// Absolute byte count of everything one session produced.
+    ///
+    /// # Errors
+    ///
+    /// Returns a coded failure for an unknown or foreign session.
+    pub fn total_bytes(&self, owner: &str, id: &str) -> Result<u64, TerminalError> {
+        Ok(self.expect(owner, id)?.session.total_bytes())
+    }
+
+    /// Retained text produced after `from_byte`.
+    ///
+    /// # Errors
+    ///
+    /// Returns a coded failure for an unknown or foreign session.
+    pub fn text_since(
+        &self,
+        owner: &str,
+        id: &str,
+        from_byte: u64,
+    ) -> Result<String, TerminalError> {
+        Ok(self.expect(owner, id)?.session.text_since(from_byte))
+    }
+
+    /// Raw terminal byte count with ANSI controls preserved.
+    ///
+    /// # Errors
+    ///
+    /// Returns a coded failure for an unknown or foreign session.
+    pub fn raw_total_bytes(&self, owner: &str, id: &str) -> Result<u64, TerminalError> {
+        Ok(self.expect(owner, id)?.session.raw_total_bytes())
+    }
+
+    /// Raw terminal output after `from_byte`, with ANSI controls preserved.
+    ///
+    /// # Errors
+    ///
+    /// Returns a coded failure for an unknown or foreign session.
+    pub fn raw_since(
+        &self,
+        owner: &str,
+        id: &str,
+        from_byte: u64,
+    ) -> Result<String, TerminalError> {
+        Ok(self.expect(owner, id)?.session.raw_since(from_byte))
+    }
+
     /// Close one session and report whether it was still live.
     ///
     /// # Errors

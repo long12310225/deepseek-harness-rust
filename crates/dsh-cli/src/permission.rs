@@ -434,7 +434,7 @@ mod tests {
     }
 
     async fn ask_once(pipeline: &ToolPipeline, context: &ToolContext) -> ToolExecutionResult {
-        let mut registry = ToolRegistry::new();
+        let registry = ToolRegistry::new();
         registry.register(Arc::new(Probe)).expect("register");
         registry
             .execute(ToolCall::new("c1", "probe", json!({})), context, pipeline)

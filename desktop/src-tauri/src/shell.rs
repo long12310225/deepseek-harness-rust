@@ -29,7 +29,9 @@ use dsh_desktop::native::theme::{ThemeState, WINDOWS_TITLEBAR_HEIGHT};
 use dsh_desktop::native::window::{Geometry, STATE_FILE, WINDOW_TITLE, WindowState};
 use dsh_desktop::recovery::{Failure, FatalRecovery, RecoveryDialog, RecoveryOutcome};
 use dsh_desktop::single_instance::{InstanceOwnership, LoopbackInstance};
-use dsh_desktop::supervisor::{HealthWatchConfig, WebHostConfig, WebHostSupervisor};
+use dsh_desktop::supervisor::{
+    DesktopSidecar, HealthWatchConfig, WebHostConfig, WebHostSupervisor,
+};
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, RunEvent, WebviewUrl, WebviewWindowBuilder, WindowEvent};
@@ -141,14 +143,19 @@ pub fn run() {
         recovery: Mutex::new(FatalRecovery::new(locale)),
     };
 
-    // Single-instance ownership comes before any profile lifecycle.
+    // Single-instance ownership comes before any profile lifecycle. Tests set
+    // DSH_DESKTOP_INSTANCE_SALT so an automated instance can run beside a real
+    // one instead of forwarding its launch and exiting.
+    let instance_identifier = std::env::var("DSH_DESKTOP_INSTANCE_SALT")
+        .map(|salt| format!("{IDENTIFIER}:{salt}"))
+        .unwrap_or_else(|_| IDENTIFIER.to_owned());
     let wake = initial
         .launch
         .deep_link
         .clone()
         .unwrap_or_else(|| dsh_desktop::deeplink::OPEN_URL.to_owned());
     let instance = match LoopbackInstance::acquire_at_with(
-        dsh_desktop::single_instance::instance_port(IDENTIFIER),
+        dsh_desktop::single_instance::instance_port(&instance_identifier),
         &wake,
     ) {
         Ok(InstanceOwnership::Primary(instance)) => instance,
@@ -197,8 +204,18 @@ pub fn run() {
             crate::commands::set_theme,
             crate::commands::window_state,
             crate::commands::set_onboarding_active,
+            crate::commands::onboarding_has_api_key,
             crate::commands::boot,
             crate::commands::app_quit,
+            crate::commands::device_info,
+            crate::commands::file_save,
+            crate::commands::read_url_bytes,
+            crate::commands::shortcuts_get,
+            crate::commands::shortcuts_edit,
+            crate::commands::window_minimize,
+            crate::commands::window_toggle_maximize,
+            crate::commands::window_set_fullscreen,
+            crate::commands::window_close,
         ])
         .setup(move |app| {
             *app_handle
@@ -250,7 +267,10 @@ fn startup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     std::fs::create_dir_all(&data_dir)?;
     restore_window_state(state, &data_dir);
 
-    let config = WebHostConfig::loopback(vendored_client_dir(), launch_token());
+    let host_home = dsh_desktop::supervisor::default_host_home();
+    let config = WebHostConfig::loopback(vendored_client_dir(), launch_token())
+        .with_host_home(host_home.clone())
+        .with_sidecar(desktop_sidecar(app, host_home));
     let locale = state.locale;
     let on_failure = move |message: String| {
         let mut recovery = state
@@ -316,6 +336,29 @@ fn vendored_client_dir() -> std::path::PathBuf {
     std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../vendor/dsh-frontend/dist")
 }
 
+/// The desktop-owned sidecar bootstrap: the dev tree first, then a bundled
+/// resource. A missing entry leaves the static shell (the product logs the
+/// repair path from `dsh_status`).
+fn desktop_sidecar(app: &AppHandle, home: Option<std::path::PathBuf>) -> Option<DesktopSidecar> {
+    let home = home?;
+    let entry = sidecar_entry(app)?;
+    Some(DesktopSidecar::new(entry, home))
+}
+
+/// Locate the built sidecar entry script.
+fn sidecar_entry(app: &AppHandle) -> Option<std::path::PathBuf> {
+    let candidate = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../sidecar/plugin-host/dist/index.js");
+    if candidate.is_file() {
+        return Some(candidate);
+    }
+    app.path()
+        .resource_dir()
+        .ok()
+        .map(|directory| directory.join("sidecar/plugin-host/dist/index.js"))
+        .filter(|candidate| candidate.is_file())
+}
+
 /// The private launch token the window's entry URL carries.
 fn launch_token() -> String {
     format!("dsh-desktop-{}", uuid::Uuid::new_v4())
@@ -360,9 +403,27 @@ fn create_window(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     let window_state = state.window_state();
     let geometry = window_state.geometry();
     let minimum = window_state.minimum_size();
+    // Linux dispatches gestures through the client's DOM adapter, so the
+    // capability only needs a no-op native subscription. macOS and Windows
+    // still require the deferred native keyboard collector, so they keep the
+    // documented startup refusal until it is ported.
+    let desktop_api = if state.platform == Platform::Linux {
+        boot::desktop_api_script()
+    } else {
+        String::new()
+    };
+    let terminal_appearance = if state.platform == Platform::Linux {
+        boot::terminal_appearance_script()
+    } else {
+        String::new()
+    };
     let script = format!(
-        "{}\n{}\n{}",
+        "{}\n{}\n{}\n{}\n{}\n{}\n{}",
+        desktop_api,
+        boot::onboarding_script(),
+        boot::directory_picker_script("directory_pick"),
         boot::platform_marker_script(state.platform.as_str()),
+        terminal_appearance,
         boot::fullscreen_script(false),
         boot::windows_metrics_script(WINDOWS_TITLEBAR_HEIGHT),
     );

@@ -8,7 +8,7 @@ export interface PackageManagerInvocation {
     env?: Readonly<Record<string, string>> | undefined;
 }
 /** Management codes a package operation can fail with, as the oracle names them. */
-export type PackageFailureCode = "invalid-spec" | "ambiguous-install" | "operation-error";
+export type PackageFailureCode = "invalid-spec" | "ambiguous-install" | "operation-error" | "not-bundle";
 /** What one install did. */
 export interface InstallReport {
     /** Installed package name. */
@@ -54,6 +54,19 @@ export interface UninstallReport {
     bundleDeselected: boolean;
     /** Direct dependency names after the removal. */
     dependencies: string[];
+}
+/** What one update did. */
+export interface UpdateReport {
+    /** Package name. */
+    packageName: string;
+    /** Saved spec before the update. */
+    from: string;
+    /** Spec the update installed. */
+    to: string;
+    /** The installation. */
+    install: InstallReport;
+    /** The preceding removal. */
+    uninstall: UninstallReport;
 }
 /** What one repair did. */
 export interface RepairReport {
@@ -129,6 +142,21 @@ export declare function installPlugin(profileDir: string, params: unknown): Prom
  */
 export declare function uninstallPlugin(profileDir: string, params: unknown): Promise<UninstallReport>;
 /**
+ * Replace one installed package with a new spec, restoring the saved spec when
+ * the installation fails.
+ *
+ * The caller is expected to have validated update eligibility and the target
+ * version; this is the execution half. Removal and installation run without an
+ * intermediate reload; the host reloads once after the update returns.
+ *
+ * @param profileDir Absolute profile directory.
+ * @param params `plugins/update` params.
+ * @returns The removal and installation reports.
+ * @throws {InstallError} For a bad request, a failed removal/install, or a
+ * failed restore (with both failures in the message).
+ */
+export declare function updatePlugin(profileDir: string, params: unknown): Promise<UpdateReport>;
+/**
  * Reinstall the profile's dependencies from its manifest and lockfile.
  *
  * The arguments are the oracle's post-rejection repair form: `install` with
@@ -140,3 +168,134 @@ export declare function uninstallPlugin(profileDir: string, params: unknown): Pr
  * @throws {InstallError} When the run fails.
  */
 export declare function repairProfile(profileDir: string, params: unknown): Promise<RepairReport>;
+/** Published versions one package's registry answered. */
+export interface VersionList {
+    /** Package name. */
+    packageName: string;
+    /** Published version strings, in the registry's order. */
+    versions: string[];
+    /** Registry publication times, `version` to ISO 8601, when the registry printed them. */
+    publishedAt: Record<string, string>;
+    /** Registry dist-tags in registry order, when the registry printed them. */
+    distTags: {
+        tag: string;
+        version: string;
+    }[];
+}
+/** What one exact version's manifest says about replacing an installed bundle. */
+export interface VersionFacts {
+    /** Package name. */
+    name: string;
+    /** Exact published version. */
+    version: string;
+    /** The registry's `engines` object, when present. */
+    engines?: unknown;
+    /** The registry's `peerDependencies` object, when present. */
+    peerDependencies?: unknown;
+    /** The registry's deprecation message, when present and non-empty. */
+    deprecated?: string;
+    /** Whether the version declares a `dsh.bundle`. */
+    bundle: boolean;
+}
+/**
+ * Read one exact version's manifest fields.
+ *
+ * @param profileDir Absolute profile directory.
+ * @param params `plugins/version-facts` params (`name`, `version`, optional
+ * `registry` and `packageManager`).
+ * @returns The manifest fields compatibility reads, the bundle declaration, and
+ * the deprecation message.
+ * @throws {InstallError} For a bad request, a failed query, or non-JSON output.
+ */
+export declare function readPackageVersionFacts(profileDir: string, params: unknown): Promise<VersionFacts>;
+/**
+ * List a package's published versions from the registry.
+ *
+ * Callers compare and filter with their own semver implementation; this is the
+ * package-manager query half.
+ *
+ * @param profileDir Absolute profile directory.
+ * @param params `plugins/versions` params (`name`, optional `registry` and
+ * `packageManager`).
+ * @returns The package name and the version strings the registry printed.
+ * @throws {InstallError} For a bad request, a failed query, or non-JSON output.
+ */
+export declare function listPackageVersions(profileDir: string, params: unknown): Promise<VersionList>;
+/** What toggling one bundle selection did. */
+export interface BundleChange {
+    /** Bundle package name. */
+    name: string;
+    /** Requested selection. */
+    enabled: boolean;
+    /** Whether the manifest selection changed. */
+    changed: boolean;
+    /** Selected bundles after the change. */
+    bundles: string[];
+}
+/**
+ * Select or deselect one installed bundle layer in the profile manifest.
+ *
+ * @param profileDir Absolute profile directory.
+ * @param params `plugins/set-bundle-enabled` params (`name`, `enabled`).
+ * @returns The selection result.
+ * @throws {InstallError} For a bad request, a missing package, or a package that
+ * declares no bundle layer.
+ */
+export declare function setBundleSelection(profileDir: string, params: unknown): BundleChange;
+/** One bundle's detail document. */
+export type BundleDocument = {
+    status: "found";
+    origin: "readme";
+    path: string;
+    markdown: string;
+} | {
+    status: "none";
+};
+/**
+ * Read one installed bundle's README as its detail document.
+ *
+ * The oracle also reads `meta.detail` translations and npm files; this local
+ * half returns the package's README (Markdown or plain text) and is bounded to
+ * 1 MiB.
+ *
+ * @param profileDir Absolute profile directory.
+ * @param params `plugins/bundle-detail` params (`name`).
+ * @returns The document, or `none` when the package has no README.
+ * @throws {InstallError} For a bad request or an uninstalled package.
+ */
+export declare function readBundleDocument(profileDir: string, params: unknown): BundleDocument;
+/** What toggling one plugin row did. */
+export interface PluginChange {
+    /** Loader entry id. */
+    entryId: string;
+    /** Requested enablement. */
+    enabled: boolean;
+    /** Whether the patch changed. */
+    changed: boolean;
+}
+/**
+ * Write one row's enablement override into the profile's user patch.
+ *
+ * A map with only `id`/`disabled` is updated in place; otherwise a new override
+ * is appended. The Loader applies later patches, so the override wins without
+ * touching the bundle or home layers.
+ *
+ * @param profileDir Absolute profile directory.
+ * @param params `plugins/set-plugin-enabled` params (`entryId`, `enabled`).
+ * @returns The change.
+ * @throws {InstallError} For a bad request or a patch that is not a YAML sequence.
+ */
+export declare function setPluginSelection(profileDir: string, params: unknown): PluginChange;
+/**
+ * Inspect one install spec before installing it.
+ *
+ * Path specs read the local package manifest and check the bundle declaration.
+ * Registry/git/tarball specs are accepted without a registry lookup (`bundle`
+ * is null), so the install's own validation remains authoritative.
+ *
+ * @param profileDir Absolute profile directory.
+ * @param params `plugins/inspect` params (`spec`).
+ * @returns The oracle's inspection union.
+ * @throws {InstallError} Only for malformed params.
+ */
+export declare function inspectInstallSpec(profileDir: string, params: unknown): unknown;

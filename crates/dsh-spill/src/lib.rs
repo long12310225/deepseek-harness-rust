@@ -47,7 +47,7 @@ pub use local::{
     sweep_spill_roots,
 };
 pub use notice::{Omitted, describe_omitted, format_spill_notice, has_spill_notice};
-pub use policy::{BoundContent, SpillPolicy, SpillPolicyConfig};
+pub use policy::{BoundContent, SpillPolicy, SpillPolicyConfig, SpillToolPolicy};
 pub use retention::{GAP_TEXT, RetainedContent, retain_content};
 pub use types::{
     SaveTextSpill, SpillError, SpillLocator, SpillOwner, SpillRef, SpillSource, SpillStore,

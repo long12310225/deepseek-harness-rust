@@ -346,9 +346,12 @@ impl HostRunnerProbe {
 impl RunnerProbe for HostRunnerProbe {
     fn bwrap(&self) -> bool {
         let policy = SandboxPolicy::new(ConfinedSandboxMode::ReadOnly, "/");
-        let Ok(args) = bwrap_profile_args(&policy) else {
+        let Ok(mut args) = bwrap_profile_args(&policy) else {
             return false;
         };
+        // The profile is options only; bwrap needs a command or it prints usage
+        // and exits nonzero, which used to look like an unusable backend.
+        args.push("/bin/true".to_owned());
         run_probe("bwrap", &args, self.probe_timeout_ms).is_some_and(|probe| probe.status.success())
     }
 
@@ -753,5 +756,19 @@ mod tests {
         // Detection is not asserted here: the host may have no sandbox at all.
         let probe = HostRunnerProbe::new(250);
         assert_eq!(probe.probe_timeout_ms, 250);
+    }
+
+    #[test]
+    fn the_host_probe_detects_a_working_bwrap() {
+        if std::process::Command::new("bwrap")
+            .arg("--version")
+            .output()
+            .is_err()
+        {
+            return;
+        }
+        // The probe must append a command after the profile; a profile with no
+        // command makes bwrap print usage and exit nonzero.
+        assert!(HostRunnerProbe::new(5_000).bwrap());
     }
 }

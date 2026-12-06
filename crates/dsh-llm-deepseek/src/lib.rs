@@ -22,6 +22,9 @@ use serde_json::{Map, Value, json};
 use std::collections::BTreeMap;
 use std::time::Duration;
 
+/// Default Messages-compatible endpoint (the oracle's `PUBLIC_BASE_URL`).
+pub const DEFAULT_BASE_URL: &str = "https://api.deepseek.com/anthropic";
+
 /// DeepSeek adapter configuration.
 #[derive(Clone, Debug)]
 pub struct DeepSeekConfig {
@@ -46,8 +49,8 @@ pub struct DeepSeekConfig {
 impl DeepSeekConfig {
     /// Read the headless launch environment.
     pub fn from_env() -> Result<Self, LlmFailure> {
-        let base_url = std::env::var("DEEPSEEK_BASE_URL")
-            .unwrap_or_else(|_| "https://api.deepseek.com".to_owned());
+        let base_url =
+            std::env::var("DEEPSEEK_BASE_URL").unwrap_or_else(|_| DEFAULT_BASE_URL.to_owned());
         let api_key = std::env::var("DEEPSEEK_API_KEY")
             .map_err(|_| failure("MISSING_CREDENTIAL", "llm-deepseek: no API key for provider route \"deepseek-official\"; store DEEPSEEK_API_KEY through the credentials service (the web Models page writes it), or export DEEPSEEK_API_KEY in the launching environment", None))?;
         Ok(Self {
@@ -88,6 +91,10 @@ fn failure(code: &str, message: &str, status: Option<u16>) -> LlmFailure {
 pub struct DeepSeekAdapter {
     config: DeepSeekConfig,
     client: reqwest::Client,
+    provider: String,
+    /// When set, these headers replace the API-key headers. The DeepSeek
+    /// account route authenticates with `x-dsh-auth-token` instead of a key.
+    auth_headers: Option<BTreeMap<String, String>>,
 }
 
 impl DeepSeekAdapter {
@@ -98,7 +105,26 @@ impl DeepSeekAdapter {
             .timeout(Duration::from_secs(300))
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());
-        Self { config, client }
+        Self {
+            config,
+            client,
+            provider: "deepseek-official".to_owned(),
+            auth_headers: None,
+        }
+    }
+
+    /// Build an adapter that authenticates with explicit request headers
+    /// instead of the configured API key (the DeepSeek account route).
+    #[must_use]
+    pub fn with_auth_headers(
+        config: DeepSeekConfig,
+        provider: impl Into<String>,
+        headers: BTreeMap<String, String>,
+    ) -> Self {
+        let mut adapter = Self::new(config);
+        adapter.provider = provider.into();
+        adapter.auth_headers = Some(headers);
+        adapter
     }
 }
 
@@ -401,7 +427,7 @@ fn assistant_content(blocks: &[Value]) -> Result<Vec<Value>, LlmFailure> {
 #[async_trait::async_trait]
 impl LlmAdapter for DeepSeekAdapter {
     fn provider(&self) -> &str {
-        "deepseek-official"
+        &self.provider
     }
 
     async fn stream(
@@ -421,10 +447,20 @@ impl LlmAdapter for DeepSeekAdapter {
             .client
             .post(self.config.messages_url())
             .header("content-type", "application/json")
-            .header("authorization", format!("Bearer {}", self.config.api_key))
-            .header("x-api-key", &self.config.api_key)
             .header("user-agent", &self.config.product)
             .json(&payload);
+        match &self.auth_headers {
+            Some(headers) => {
+                for (name, value) in headers {
+                    request = request.header(name, value);
+                }
+            }
+            None => {
+                request = request
+                    .header("authorization", format!("Bearer {}", self.config.api_key))
+                    .header("x-api-key", &self.config.api_key);
+            }
+        }
         if let Some(session) = &options.session_id {
             request = request.header("x-deepseek-harness-session-id", session.to_string());
         }
@@ -505,6 +541,9 @@ struct BlockState {
     index: u64,
     content: BlockContent,
     closed: bool,
+    /// A streamed tool_use block seeds `input` with `{}` before its
+    /// `input_json_delta` fragments; the first delta replaces that seed.
+    input_delta_seen: bool,
 }
 
 fn object(value: &Value) -> Result<&Map<String, Value>, LlmFailure> {
@@ -679,6 +718,7 @@ pub fn translate(events: &[Value], model: &str) -> Result<Vec<StreamChunk>, LlmF
                         index,
                         content,
                         closed: false,
+                        input_delta_seen: false,
                     },
                 );
             }
@@ -703,8 +743,8 @@ pub fn translate(events: &[Value], model: &str) -> Result<Vec<StreamChunk>, LlmF
                 }
                 let delta = object(event.get("delta").unwrap_or(&Value::Null))?;
                 let delta_type = delta.get("type").and_then(Value::as_str).unwrap_or("");
-                match (delta_type, &mut block.content) {
-                    ("text_delta", BlockContent::Text(text)) => {
+                match (delta_type, &mut block.input_delta_seen, &mut block.content) {
+                    ("text_delta", _, BlockContent::Text(text)) => {
                         let addition = required_string(delta, "text")?;
                         text.push_str(&addition);
                         chunks.push(StreamChunk::TextDelta {
@@ -712,7 +752,7 @@ pub fn translate(events: &[Value], model: &str) -> Result<Vec<StreamChunk>, LlmF
                             text: addition,
                         });
                     }
-                    ("thinking_delta", BlockContent::Reasoning { text, .. }) => {
+                    ("thinking_delta", _, BlockContent::Reasoning { text, .. }) => {
                         let addition = required_string(delta, "thinking")?;
                         text.push_str(&addition);
                         chunks.push(StreamChunk::ReasoningDelta {
@@ -720,22 +760,28 @@ pub fn translate(events: &[Value], model: &str) -> Result<Vec<StreamChunk>, LlmF
                             text: addition,
                         });
                     }
-                    ("signature_delta", BlockContent::Reasoning { signature, .. }) => {
+                    ("signature_delta", _, BlockContent::Reasoning { signature, .. }) => {
                         let addition = required_string(delta, "signature")?;
                         let signature = signature.get_or_insert_with(String::new);
                         signature.push_str(&addition);
                     }
-                    ("input_json_delta", BlockContent::ToolCall { arguments, .. }) => {
+                    (
+                        "input_json_delta",
+                        input_delta_seen,
+                        BlockContent::ToolCall { id, arguments, .. },
+                    ) => {
                         let addition = required_string(delta, "partial_json")?;
-                        arguments.push_str(&addition);
-                        if let BlockContent::ToolCall { id, .. } = &block.content {
-                            chunks.push(StreamChunk::ToolCallDelta {
-                                index: block.index,
-                                id: id.clone(),
-                                name: None,
-                                arguments_delta: addition,
-                            });
+                        if !*input_delta_seen {
+                            arguments.clear();
+                            *input_delta_seen = true;
                         }
+                        arguments.push_str(&addition);
+                        chunks.push(StreamChunk::ToolCallDelta {
+                            index: block.index,
+                            id: id.clone(),
+                            name: None,
+                            arguments_delta: addition,
+                        });
                     }
                     _ => {
                         return Err(failure(
@@ -949,6 +995,18 @@ mod tests {
         ];
         let chunks = translate(&events, "deepseek-v4-flash").expect("translates");
         assert!(chunks.iter().any(|chunk| matches!(chunk, StreamChunk::ToolCallDelta { name: Some(name), .. } if name == "bash")));
+        let block = chunks
+            .iter()
+            .find_map(|chunk| match chunk {
+                StreamChunk::BlockEnd { block, .. } => Some(block),
+                _ => None,
+            })
+            .expect("block end");
+        let arguments = block["arguments"].as_str().expect("arguments string");
+        assert_eq!(
+            serde_json::from_str::<Value>(arguments).expect("valid arguments"),
+            json!({ "command": "echo hi" })
+        );
         assert!(matches!(
             chunks.last(),
             Some(StreamChunk::Finish {
@@ -964,6 +1022,70 @@ mod http_tests {
     use super::*;
     use dsh_types::MessageId;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    #[tokio::test]
+    async fn account_auth_sends_the_grant_header_without_a_bearer_key() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let address = listener.local_addr().expect("addr");
+        let captured = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
+        let captured_for_server = captured.clone();
+        tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.expect("accept");
+            let mut buffer = [0u8; 8192];
+            let read = socket.read(&mut buffer).await.unwrap_or_default();
+            *captured_for_server.lock().unwrap() =
+                String::from_utf8_lossy(&buffer[..read]).into_owned();
+            let body = "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n";
+            let response = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\n\r\n{}",
+                body.len(),
+                body
+            );
+            socket.write_all(response.as_bytes()).await.expect("write");
+            socket.shutdown().await.expect("shutdown");
+        });
+
+        let mut headers = BTreeMap::new();
+        headers.insert("x-dsh-auth-token".to_owned(), "account-token".to_owned());
+        let adapter = DeepSeekAdapter::with_auth_headers(
+            DeepSeekConfig {
+                base_url: format!("http://{address}/v1"),
+                api_key: String::new(),
+                max_tokens: 10,
+                thinking: false,
+                effort: None,
+                product: "test/1".to_owned(),
+                user_id: None,
+                extensions: DshExtensions::default(),
+            },
+            "deepseek-account",
+            headers,
+        );
+        let message = Message::User(dsh_types::UserMessage {
+            base: dsh_types::MessageBase {
+                id: MessageId::new("m1"),
+                content: vec![json!({"type": "text", "text": "hi"})],
+                source: json!({"kind": "user"}),
+            },
+        });
+        let stream = adapter
+            .stream(GenerateOptions::new(
+                "deepseek-account",
+                "deepseek-v4-flash",
+                vec![RequestMessage::Durable(message)],
+            ))
+            .await;
+        let request = captured.lock().unwrap().to_lowercase();
+        assert!(
+            request.contains("x-dsh-auth-token: account-token"),
+            "{request}"
+        );
+        assert!(!request.contains("authorization:"), "{request}");
+        assert!(!request.contains("x-api-key:"), "{request}");
+        drop(stream);
+    }
 
     #[tokio::test]
     async fn streams_from_local_sse_server() {

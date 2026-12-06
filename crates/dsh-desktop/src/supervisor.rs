@@ -1,4 +1,4 @@
-﻿//! The in-process web host supervisor.
+//! The in-process web host supervisor.
 //!
 //! The oracle spawns the Web host as an Electron Node-mode child and supervises
 //! it over IPC (`apps/desktop/src/host-process.ts` +
@@ -23,7 +23,7 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use dsh_web::{WebAuth, WebServerConfig, WebServerHandle};
+use dsh_web::{EventHub, WebAuth, WebServerConfig, WebServerHandle};
 
 use crate::backend::{
     BackendController, BackendHost, BackendState, FailureSink, HostFactory, StateSink,
@@ -51,6 +51,117 @@ pub fn missing_frontend(static_dir: &Path) -> String {
     )
 }
 
+/// The Harness version the product host reports and the sidecar preflight checks.
+const PRODUCT_VERSION: &str = dsh_host::profile::PRODUCT_VERSION;
+
+/// The default sidecar and web-profile bootstrap the desktop owns.
+///
+/// `DSH_SIDECAR_ENTRY`/`DSH_PROFILE_DIR` still override this (a developer
+/// escape hatch); otherwise the desktop creates/upgrades
+/// `$DSH_HOME/profiles/web`, installs missing bundles when `install` is set, and
+/// starts the bridge from `entry`.
+#[derive(Clone, Debug)]
+pub struct DesktopSidecar {
+    /// Absolute sidecar entry (`sidecar/plugin-host/dist/index.js`).
+    pub entry: PathBuf,
+    /// Node executable; omission uses `SidecarConfig`'s `DSH_NODE`/`node`.
+    pub node: Option<PathBuf>,
+    /// Package manager used to install missing bundles.
+    pub pnpm: Option<PathBuf>,
+    /// Harness home whose `profiles/web` the desktop owns.
+    pub home: PathBuf,
+    /// Install missing bundles before starting the bridge.
+    pub install: bool,
+    /// Harness product version the bundles and preflight use.
+    pub version: String,
+}
+
+impl DesktopSidecar {
+    /// Build the bootstrap for one entry and home.
+    #[must_use]
+    pub fn new(entry: impl Into<PathBuf>, home: impl Into<PathBuf>) -> Self {
+        Self {
+            entry: entry.into(),
+            node: std::env::var_os("DSH_SIDECAR_NODE").map(PathBuf::from),
+            pnpm: std::env::var_os("DSH_PNPM").map(PathBuf::from),
+            home: home.into(),
+            install: std::env::var("DSH_BOOTSTRAP_INSTALL").is_ok_and(|value| value == "1"),
+            version: PRODUCT_VERSION.to_owned(),
+        }
+    }
+}
+
+fn bootstrap_is_fatal(message: &str) -> bool {
+    !message.contains("missing packages")
+}
+
+/// Start the sidecar from the environment override or the desktop bootstrap.
+async fn start_bridge(
+    sidecar: Option<&DesktopSidecar>,
+) -> Result<Option<Arc<dsh_plugin_bridge::PluginBridge>>, String> {
+    if std::env::var_os(dsh_plugin_bridge::startup::SIDECAR_ENTRY_ENV).is_some() {
+        return dsh_plugin_bridge::start_from_env(PRODUCT_VERSION).await;
+    }
+    let Some(sidecar) = sidecar else {
+        return Ok(None);
+    };
+    let owned = sidecar.clone();
+    let profile = tokio::task::spawn_blocking(move || {
+        let node_bin = owned
+            .node
+            .as_deref()
+            .and_then(|node| node.parent())
+            .map(std::path::Path::to_path_buf);
+        dsh_host::profile::bootstrap_web_profile(
+            &owned.home,
+            &owned.version,
+            owned.pnpm.as_deref(),
+            node_bin.as_deref(),
+            owned.install,
+        )
+    })
+    .await
+    .map_err(|error| format!("profile bootstrap task failed: {error}"))??;
+    let mut config = dsh_plugin_bridge::SidecarConfig::new(&sidecar.entry);
+    if let Some(node) = &sidecar.node {
+        config.node = node.clone();
+    }
+    config.harness_version = sidecar.version.clone();
+    config = config.with_home(sidecar.home.clone());
+    let reference = dsh_plugin_bridge::ProfileRef {
+        name: dsh_host::profile::WEB_PROFILE_NAME.to_owned(),
+        home: Some(sidecar.home.to_string_lossy().into_owned()),
+        dir: Some(profile.dir.to_string_lossy().into_owned()),
+        overlays: Vec::new(),
+    };
+    dsh_plugin_bridge::PluginBridge::start(&config, reference)
+        .await
+        .map(|bridge| Some(Arc::new(bridge)))
+        .map_err(|error| format!("plugins: {error}"))
+}
+
+/// The per-user Harness home (`$DSH_HOME`, else `~/.dsh`).
+#[must_use]
+pub fn default_host_home() -> Option<PathBuf> {
+    if let Some(path) = std::env::var_os("DSH_HOME") {
+        return Some(PathBuf::from(path));
+    }
+    std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(|home| PathBuf::from(home).join(".dsh"))
+}
+
+/// Whether the per-user Harness home has a DeepSeek model API key.
+///
+/// The desktop onboarding's `dshOnboarding.hasApiKey` reads this fact so an
+/// API-key login completes the introduction without the account sign-in.
+#[must_use]
+pub fn onboarding_has_api_key() -> bool {
+    default_host_home().is_some_and(|home| {
+        dsh_host::resolve_credential(&home, dsh_account::DEEPSEEK_API_KEY_REF).is_some()
+    })
+}
+
 /// Launch configuration of the in-process host.
 #[derive(Clone, Debug)]
 pub struct WebHostConfig {
@@ -60,6 +171,12 @@ pub struct WebHostConfig {
     pub launch_token: String,
     /// Bind address; port 0 picks an ephemeral port.
     pub bind: SocketAddr,
+    /// The Harness home whose settings, credentials, and plugins the host
+    /// serves; omission starts the static/auth-only shell.
+    pub host_home: Option<PathBuf>,
+    /// The desktop-owned sidecar/web-profile bootstrap; omission (without the
+    /// environment override) serves the vendor client modules only.
+    pub sidecar: Option<DesktopSidecar>,
 }
 
 impl WebHostConfig {
@@ -70,7 +187,23 @@ impl WebHostConfig {
             static_dir: static_dir.into(),
             launch_token: launch_token.into(),
             bind: SocketAddr::from(([127, 0, 0, 1], 0)),
+            host_home: None,
+            sidecar: None,
         }
+    }
+
+    /// Compose the product services over one Harness home.
+    #[must_use]
+    pub fn with_host_home(mut self, home: Option<PathBuf>) -> Self {
+        self.host_home = home;
+        self
+    }
+
+    /// Start the sidecar from the desktop-owned web-profile bootstrap.
+    #[must_use]
+    pub fn with_sidecar(mut self, sidecar: Option<DesktopSidecar>) -> Self {
+        self.sidecar = sidecar;
+        self
     }
 
     /// Serve one explicit address instead of an ephemeral port.
@@ -180,10 +313,388 @@ impl HostAddress {
     }
 }
 
+/// Adapter that reports the Models page's request-time `MISSING_CREDENTIAL`
+/// failure, so a Session can exist (and the automation surface can load)
+/// before an API key is stored. The oracle raises the same refusal at request
+/// time rather than refusing to create the Session.
+struct MissingCredentialAdapter {
+    provider: String,
+    failure: dsh_types::LlmFailure,
+}
+
+#[async_trait]
+impl dsh_llm::LlmAdapter for MissingCredentialAdapter {
+    fn provider(&self) -> &str {
+        &self.provider
+    }
+
+    async fn stream(
+        &self,
+        _options: dsh_llm::GenerateOptions,
+    ) -> Result<
+        dsh_llm::BoxStream<Result<dsh_llm::StreamChunk, dsh_types::LlmFailure>>,
+        dsh_types::LlmFailure,
+    > {
+        Err(self.failure.clone())
+    }
+}
+
 /// One in-process host lifetime.
+/// A live turn runner for the desktop chat surface.
+struct ProductTurnRunner {
+    home: PathBuf,
+    reference: String,
+    provider: String,
+    model: String,
+    system: String,
+    bridge: Option<Arc<dsh_plugin_bridge::PluginBridge>>,
+    hub: std::sync::OnceLock<Arc<EventHub>>,
+    cancellations: std::sync::Arc<
+        std::sync::Mutex<std::collections::HashMap<String, tokio_util::sync::CancellationToken>>,
+    >,
+}
+
+fn selected_model(handle: &dsh_session::SessionHandle) -> Option<(String, String)> {
+    handle
+        .snapshot()
+        .events
+        .iter()
+        .rev()
+        .find(|event| event.event_type == "model/selection")
+        .and_then(|event| {
+            let provider = event.data.get("provider")?.as_str()?.to_owned();
+            let model = event.data.get("model")?.as_str()?.to_owned();
+            (!provider.is_empty() && !model.is_empty()).then_some((provider, model))
+        })
+}
+
+impl ProductTurnRunner {
+    fn spawn_inner(
+        &self,
+        handle: dsh_session::SessionHandle,
+        cursor: u64,
+        prompt: Option<(Vec<serde_json::Value>, serde_json::Value)>,
+    ) {
+        let home = self.home.clone();
+        let reference = self.reference.clone();
+        // The Session header owns the chosen workspace; the process cwd is only
+        // a fallback for a Session created without one (CLI cases).
+        let cwd = handle
+            .header()
+            .cwd
+            .as_deref()
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
+        let (provider, model, seed) = match selected_model(&handle) {
+            Some((provider, model)) => {
+                let seed = dsh_system_prompt::SystemPromptBuilder::new()
+                    .persona(&model)
+                    .environment(&cwd.to_string_lossy())
+                    .render();
+                (provider, model, seed)
+            }
+            None => (
+                self.provider.clone(),
+                self.model.clone(),
+                self.system.clone(),
+            ),
+        };
+        let bridge = self.bridge.clone();
+        let hub = self.hub.get().cloned();
+        let session_id = handle.header().id.to_string();
+        let cancel = tokio_util::sync::CancellationToken::new();
+        self.cancellations
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(session_id.clone(), cancel.clone());
+        let cancellations = std::sync::Arc::clone(&self.cancellations);
+        tokio::spawn(async move {
+            // Resolve the key per turn: the Models page can store a credential
+            // after the host started, and the oracle uses it without a restart.
+            let adapter: Arc<dyn dsh_llm::LlmAdapter> =
+                match runner_adapter(&home, &reference, &provider) {
+                    Ok(adapter) => adapter,
+                    Err(failure) => Arc::new(MissingCredentialAdapter {
+                        provider: provider.clone(),
+                        failure,
+                    }),
+                };
+            let permission = handle
+                .latest_event_data("permission/preset")
+                .and_then(|data| {
+                    data.get("preset")
+                        .and_then(serde_json::Value::as_str)
+                        .map(str::to_owned)
+                });
+            let permissions =
+                match dsh_cli::permission::PermissionSetup::resolve(permission.as_deref(), None) {
+                    Ok(permissions) => permissions,
+                    Err(error) => {
+                        eprintln!("[host] permissions: {error}");
+                        return;
+                    }
+                };
+            // Pin the first turn's selection so the picker's projection exists
+            // before the user opens it.
+            if permission.is_none()
+                && let Err(error) = permissions.record(&handle)
+            {
+                eprintln!("[host] permissions: {error}");
+            }
+            let sandbox = match permissions.sandbox(&cwd, &[]) {
+                Ok(sandbox) => sandbox,
+                Err(error) => {
+                    eprintln!("[host] sandbox: {error}");
+                    return;
+                }
+            };
+            let fs = match sandbox.filesystem(&cwd, &[]) {
+                Ok(fs) => fs,
+                Err(error) => {
+                    eprintln!("[host] filesystem: {error}");
+                    return;
+                }
+            };
+            let shell_sandbox = dsh_cli::wiring::ShellSandbox::from_setup(
+                &sandbox,
+                Arc::clone(&permissions.approval),
+            );
+            let mut pipeline = permissions.pipeline;
+            if let Err(error) = dsh_cli::spill::mount_from_env(&mut pipeline) {
+                eprintln!("[host] spill: {error}");
+            }
+            let pipeline = Arc::new(pipeline);
+            let skills_root = cwd.join(".kilo/skills");
+            let selection = match dsh_cli::wiring::SurfaceSelection::from_env() {
+                Ok(selection) => selection,
+                Err(error) => {
+                    eprintln!("[host] surface selection: {error}");
+                    return;
+                }
+            };
+            let surface = match dsh_cli::wiring::compose_selected(
+                dsh_cli::wiring::SurfaceRequest {
+                    adapter: Arc::clone(&adapter),
+                    bridge,
+                    bridge_owned: false,
+                    pipeline: Arc::clone(&pipeline),
+                    fs,
+                    shell_sandbox,
+                    jobs: Arc::new(dsh_jobs::JobRegistry::new()),
+                    skills_root: &skills_root,
+                    cwd: &cwd,
+                    provider: &provider,
+                    model: &model,
+                    session: handle.clone(),
+                    root_agent_id: format!("agent-{}", handle.header().id),
+                    system: seed,
+                },
+                selection,
+            )
+            .await
+            {
+                Ok(surface) => surface,
+                Err(error) => {
+                    eprintln!("[host] tools: {error}");
+                    return;
+                }
+            };
+            let is_prompt = prompt.is_some();
+            let (input, source) = match prompt {
+                Some((input, source)) => (input, source),
+                None => (Vec::new(), serde_json::Value::Null),
+            };
+            let context = dsh_host::runner::TurnContext {
+                adapter,
+                provider,
+                model,
+                system: Some(surface.system.clone()),
+                registry: Arc::clone(&surface.registry),
+                pipeline: Arc::clone(&surface.pipeline),
+                working_dir: cwd.clone(),
+                handle,
+                cursor,
+                input,
+                source,
+                cancel,
+                hub,
+                manager: Some(Arc::clone(&surface.manager)),
+            };
+            if is_prompt {
+                dsh_host::run_turn(context).await;
+            } else {
+                dsh_host::run_continuation(context).await;
+            }
+            surface.dispose().await;
+            cancellations
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .remove(&session_id);
+        });
+    }
+}
+
+impl dsh_host::TurnRunner for ProductTurnRunner {
+    fn attach(&self, hub: Arc<EventHub>) {
+        let _ = self.hub.set(hub);
+    }
+
+    fn cancel(&self, session_id: &str) {
+        if let Some(cancel) = self
+            .cancellations
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(session_id)
+        {
+            cancel.cancel();
+        }
+    }
+
+    fn spawn(
+        &self,
+        handle: dsh_session::SessionHandle,
+        cursor: u64,
+        input: Vec<serde_json::Value>,
+        source: serde_json::Value,
+    ) {
+        self.spawn_inner(handle, cursor, Some((input, source)));
+    }
+
+    fn spawn_continuation(&self, handle: dsh_session::SessionHandle, cursor: u64) {
+        self.spawn_inner(handle, cursor, None);
+    }
+}
+
+fn runner_route(described: &serde_json::Value) -> (String, String, String) {
+    let namespace = described["namespaces"].as_array().and_then(|namespaces| {
+        namespaces
+            .iter()
+            .find(|namespace| namespace["ns"] == "llm-deepseek")
+            .or_else(|| {
+                namespaces.iter().find(|namespace| {
+                    namespace["ns"]
+                        .as_str()
+                        .is_some_and(|ns| ns.starts_with("llm-"))
+                })
+            })
+    });
+    let provider = namespace
+        .and_then(|namespace| namespace["ns"].as_str())
+        .and_then(|ns| ns.strip_prefix("llm-"))
+        .map(str::to_owned)
+        .or_else(|| std::env::var("DEEPSEEK_PROVIDER").ok())
+        .unwrap_or_else(|| "deepseek".to_owned());
+    let model = namespace
+        .and_then(|namespace| namespace["value"]["models"][0].as_str())
+        .map(str::to_owned)
+        .or_else(|| std::env::var("DEEPSEEK_MODEL").ok())
+        .unwrap_or_else(|| "deepseek-chat".to_owned());
+    let reference = namespace
+        .and_then(|namespace| namespace["value"]["apiKeyEnv"].as_str())
+        .map(str::to_owned)
+        .or_else(|| std::env::var("DEEPSEEK_API_KEY_REF").ok())
+        .unwrap_or_else(|| "DEEPSEEK_API_KEY".to_owned());
+    (provider, model, reference)
+}
+
+/// Build the request-time adapter for one turn from the current credential
+/// store, falling back to the launch environment. Omission is the oracle's
+/// request-time `MISSING_CREDENTIAL` refusal, not a host-startup refusal.
+///
+/// The DeepSeek account route (or a machine with only a stored account sign-in)
+/// authenticates with `x-dsh-auth-token`; the API-key route keeps the bearer
+/// key. The key/grant is re-read per turn so either sign-in method works without
+/// restarting the host.
+fn runner_adapter(
+    home: &std::path::Path,
+    reference: &str,
+    provider: &str,
+) -> Result<Arc<dyn dsh_llm::LlmAdapter>, dsh_types::LlmFailure> {
+    let stored_key = dsh_host::resolve_credential(home, reference);
+    let env_key = std::env::var("DEEPSEEK_API_KEY").ok();
+    let account_token = dsh_host::resolve_account_token(home);
+    let account_route = provider == "deepseek-account";
+    let base_url = || {
+        std::env::var("DEEPSEEK_BASE_URL")
+            .unwrap_or_else(|_| dsh_llm_deepseek::DEFAULT_BASE_URL.to_owned())
+    };
+    if let Some(token) = account_token
+        && (account_route || (stored_key.is_none() && env_key.is_none()))
+    {
+        let config = dsh_llm_deepseek::DeepSeekConfig {
+            base_url: base_url(),
+            api_key: String::new(),
+            max_tokens: 256_000,
+            thinking: true,
+            effort: None,
+            product: "deepseek-harness-rust/0.1.0".to_owned(),
+            user_id: None,
+            extensions: dsh_llm_deepseek::DshExtensions::default(),
+        };
+        let mut headers = std::collections::BTreeMap::new();
+        headers.insert(dsh_account::ACCOUNT_TOKEN_HEADER.to_owned(), token);
+        return Ok(Arc::new(
+            dsh_llm_deepseek::DeepSeekAdapter::with_auth_headers(config, provider, headers),
+        ));
+    }
+    let config = match stored_key.or(env_key) {
+        Some(api_key) => dsh_llm_deepseek::DeepSeekConfig {
+            base_url: base_url(),
+            api_key,
+            max_tokens: 256_000,
+            thinking: true,
+            effort: None,
+            product: "deepseek-harness-rust/0.1.0".to_owned(),
+            user_id: None,
+            extensions: dsh_llm_deepseek::DshExtensions::default(),
+        },
+        None => {
+            let failure = dsh_web::missing_credential(reference);
+            return Err(dsh_types::LlmFailure {
+                message: failure.message,
+                code: failure.code,
+                status: None,
+                provider_retry_after_ms: None,
+                request_id: None,
+                offload_images: None,
+            });
+        }
+    };
+    Ok(Arc::new(dsh_llm_deepseek::DeepSeekAdapter::new(config)))
+}
+
+/// Build the desktop runner from the profile route and credential store. It is
+/// always mounted so Sessions, automation, and the rest of the live surface
+/// exist before a key is added; the missing key becomes a request-time error.
+fn product_runner(
+    home: &std::path::Path,
+    settings: &dsh_web::SettingsView,
+    bridge: Option<&Arc<dsh_plugin_bridge::PluginBridge>>,
+) -> Arc<ProductTurnRunner> {
+    let (provider, model, reference) = runner_route(&settings.describe());
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let system = dsh_system_prompt::SystemPromptBuilder::new()
+        .persona(&model)
+        .environment(&cwd.to_string_lossy())
+        .render();
+    Arc::new(ProductTurnRunner {
+        home: home.to_path_buf(),
+        reference,
+        provider,
+        model,
+        system,
+        bridge: bridge.cloned(),
+        hub: std::sync::OnceLock::new(),
+        cancellations: std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
+    })
+}
+
 pub struct WebHost {
     config: WebHostConfig,
     handle: Mutex<Option<WebServerHandle>>,
+    bridge: Mutex<Option<Arc<dsh_plugin_bridge::PluginBridge>>>,
+    schedule_loop: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    account: Mutex<Option<dsh_web::AccountApi>>,
     failure: FailureSink,
     address: HostAddress,
 }
@@ -214,6 +725,9 @@ impl WebHost {
         Self {
             config,
             handle: Mutex::new(None),
+            bridge: Mutex::new(None),
+            schedule_loop: Mutex::new(None),
+            account: Mutex::new(None),
             failure: Box::new(move |message| shared(message)),
             address,
         }
@@ -263,7 +777,143 @@ impl BackendHost for WebHost {
             WebAuth::LaunchToken(self.config.launch_token.clone()),
         );
         config.bind = self.config.bind;
+        // The desktop serves the native chooser and the in-app browse
+        // primitives together: the client's Choose Workspace calls
+        // `directoryPicker/pick`, while a fixture or remote client can browse
+        // without the native surface (D-106 records the deviation from the
+        // oracle's single resolved backend).
+        let platform = dsh_directory_picker::process_platform();
+        config = config.with_directory_picker(
+            dsh_web::DirectoryPickerApi::unavailable()
+                .with_native(Arc::new(dsh_directory_picker::NativePicker::new(platform)))
+                .with_browse(Arc::new(dsh_directory_picker::Browser::new(platform))),
+        );
+        let mut bridge_handle = None;
+        let mut live_sessions: Option<Arc<dsh_host::LiveSessions>> = None;
+        if let Some(home) = &self.config.host_home {
+            let bridge = match start_bridge(self.config.sidecar.as_ref()).await {
+                Ok(bridge) => bridge,
+                Err(message) => {
+                    eprintln!("[host] {message}");
+                    if bootstrap_is_fatal(&message) {
+                        config = config.with_recovery(dsh_web::RecoveryPage {
+                            title: "DeepSeek Harness could not start".to_owned(),
+                            message: message.clone(),
+                            command: Some("dsh-status --ensure-web-profile --install".to_owned()),
+                        });
+                    }
+                    None
+                }
+            };
+            let settings = match &bridge {
+                Some(bridge) => {
+                    let descriptors = bridge
+                        .describe_settings()
+                        .await
+                        .map_err(|error| format!("settings: {error}"))?;
+                    dsh_host::settings_with_bridge(home, &descriptors, Some(bridge))?
+                }
+                None => dsh_host::settings_at(home)?,
+            };
+            let runner = product_runner(home, &settings, bridge.as_ref());
+            match dsh_host::LiveSessions::new(Some(runner), None) {
+                Ok(sessions) => live_sessions = Some(Arc::new(sessions)),
+                Err(error) => eprintln!("[host] sessions: {error}"),
+            }
+            let market = match &bridge {
+                Some(bridge) => dsh_host::market_with_profile(
+                    settings.clone(),
+                    Arc::new(dsh_host::LiveBridgeProfile::new(Arc::clone(bridge))),
+                )?,
+                None => dsh_host::market(settings.clone())?,
+            };
+            let attachments = dsh_host::attachment_store(home)?;
+            config = config
+                .with_settings(settings)
+                .with_credentials(dsh_host::credentials_at(home)?)
+                .with_market(market)
+                .with_plugin_manager(dsh_host::plugin_manager(bridge.as_ref()))
+                .with_plugin_inventory(dsh_web::PluginInventoryApi::new(Arc::new(
+                    dsh_host::BridgePluginInventory::new(bridge.as_ref()),
+                )))
+                .with_plugin_registry_probe(dsh_web::PluginRegistryProbeApi::live())
+                .with_commands(dsh_web::CommandsApi::new(Arc::new(
+                    dsh_host::BridgeCommands::new(bridge.as_ref()),
+                )))
+                .with_workspace(dsh_web::WorkspaceApi::new(
+                    dsh_host::workspace_store(home)? as Arc<dyn dsh_web::WorkspaceSource>
+                ))
+                .with_file_uploads(dsh_web::FileUploadsApi::new(Arc::new(
+                    dsh_host::LiveFileUploads::new(Arc::clone(&attachments)),
+                )))
+                .with_uploads(Arc::new(dsh_host::LiveUploadRoute::new(attachments)));
+            let account = match dsh_host::compose_account(home) {
+                Ok(account) => account,
+                Err(error) => {
+                    eprintln!("[host] account: {error}");
+                    dsh_web::AccountApi::unavailable()
+                }
+            };
+            *self
+                .account
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(account.clone());
+            config = config.with_account(account);
+            let vendor_manifest = dsh_web::ManifestClientModules::new(
+                self.config.static_dir.join(dsh_web::CLIENT_MODULE_MANIFEST),
+            );
+            if let Some(modules) =
+                dsh_host::merged_client_modules(bridge.as_ref(), Arc::new(vendor_manifest))
+            {
+                config = config.with_client_modules(dsh_host::product_surfaces(
+                    modules,
+                    &home.join("profiles/web/node_modules"),
+                ));
+            }
+            if let Some(port) = bridge.as_ref().and_then(|bridge| bridge.web_port()) {
+                config = config.with_plugin_http_port(port);
+            }
+            if let Some(sessions) = &live_sessions {
+                let session_source = Arc::clone(sessions) as Arc<dyn dsh_web::SessionSource>;
+                config = config
+                    .with_sessions(Arc::clone(&session_source))
+                    .with_workspace_files(dsh_web::WorkspaceFilesApi::new(Arc::new(
+                        dsh_host::LiveWorkspaceFiles::new(Arc::clone(&session_source)),
+                    )))
+                    .with_file_references(dsh_web::FileReferencesApi::new(Arc::new(
+                        dsh_host::LiveFileReferences::new(Arc::clone(&session_source)),
+                    )))
+                    .with_skills(dsh_web::SkillsApi::new(dsh_host::live_skills(
+                        Arc::clone(&session_source),
+                        home,
+                    )))
+                    .with_schedule({
+                        let runtime = dsh_host::schedule_runtime(home, Arc::clone(sessions))?;
+                        *self
+                            .schedule_loop
+                            .lock()
+                            .unwrap_or_else(std::sync::PoisonError::into_inner) =
+                            Some(dsh_host::spawn_schedule_loop(Arc::clone(&runtime)));
+                        dsh_web::ScheduleApi::new(Arc::clone(runtime.service()))
+                            .with_runtime(runtime)
+                    })
+                    .with_terminal(
+                        dsh_web::TerminalApi::new().with_sessions(Arc::clone(&session_source)),
+                    );
+                match dsh_host::read_aloud_at(
+                    home,
+                    Arc::clone(sessions) as Arc<dyn dsh_web::SessionSource>,
+                ) {
+                    Ok(api) => config = config.with_read_aloud(api),
+                    Err(error) => eprintln!("[host] read-aloud: {error}"),
+                }
+            }
+            bridge_handle = bridge;
+        }
         let handle = dsh_web::start_server(config).await?;
+        if let Some(sessions) = &live_sessions {
+            sessions.attach(handle.events());
+        }
         if !is_owned_host_url(&handle.url()) {
             // A host that answers anything outside loopback never gets a
             // window; the port refuses it instead of navigating to it.
@@ -281,17 +931,47 @@ impl BackendHost for WebHost {
             .handle
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(handle);
+        *self
+            .bridge
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = bridge_handle;
         self.address.publish(addr, entry_url, origin);
         Ok(())
     }
 
     async fn stop(&self) -> Result<(), String> {
+        let account = self
+            .account
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        if let Some(account) = account {
+            account.close().await;
+        }
+        if let Some(loop_handle) = self
+            .schedule_loop
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+        {
+            loop_handle.abort();
+        }
         let handle = self
             .handle
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .take();
+        let bridge = self
+            .bridge
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
         self.address.clear();
+        if let Some(bridge) = bridge
+            && let Err(error) = bridge.shutdown().await
+        {
+            eprintln!("[host] plugin sidecar shutdown: {error}");
+        }
         match handle {
             Some(handle) => {
                 handle.shutdown().await;
@@ -462,6 +1142,19 @@ mod tests {
     use crate::backend::StateSink;
     use std::sync::atomic::AtomicUsize;
 
+    #[test]
+    fn reads_the_profile_model_route() {
+        let (provider, model, reference) = runner_route(&serde_json::json!({
+            "namespaces": [{
+                "ns": "llm-deepseek",
+                "value": {"apiKeyEnv": "MY_DEEPSEEK_KEY", "models": ["deepseek-reasoner"]}
+            }]
+        }));
+        assert_eq!(provider, "deepseek");
+        assert_eq!(model, "deepseek-reasoner");
+        assert_eq!(reference, "MY_DEEPSEEK_KEY");
+    }
+
     fn static_dir() -> tempfile::TempDir {
         let directory = tempfile::tempdir().expect("temp dir");
         std::fs::write(directory.path().join("index.html"), "<!doctype html>").expect("index");
@@ -594,5 +1287,102 @@ mod tests {
             ["dsh desktop host stopped"]
         );
         let _ = supervisor.controller().close().await;
+    }
+    #[tokio::test]
+    async fn no_sidecar_means_no_bridge() {
+        assert!(start_bridge(None).await.expect("none").is_none());
+    }
+
+    #[test]
+    fn a_missing_key_is_a_request_time_failure() {
+        let home = tempfile::tempdir().expect("home");
+        let failure = match runner_adapter(home.path(), "DSH_TEST_MISSING_KEY_XYZ", "deepseek") {
+            Ok(_) => panic!("a missing credential must not build an adapter"),
+            Err(failure) => failure,
+        };
+        assert_eq!(failure.code, dsh_web::MISSING_CREDENTIAL_CODE);
+        assert!(
+            failure.message.contains("no API key"),
+            "{}",
+            failure.message
+        );
+    }
+
+    #[tokio::test]
+    async fn serves_sessions_and_schedule_before_a_key_is_stored() {
+        // The live surface (Sessions, automation) must exist before the user
+        // stores a key, like the oracle: the missing key is reported when a
+        // model request runs, not by refusing to mount the product.
+        let directory = static_dir();
+        let home = tempfile::tempdir().expect("home");
+        let config = WebHostConfig::loopback(directory.path(), "token")
+            .with_host_home(Some(home.path().to_path_buf()));
+        let host = WebHost::new(config, Box::new(|_| {}), HostAddress::default());
+        host.start().await.expect("start");
+        let base = format!("http://{}", host.addr().expect("address"));
+        let client = reqwest::Client::new();
+        let call = |endpoint: &'static str, args: serde_json::Value| {
+            let client = client.clone();
+            let base = base.clone();
+            async move {
+                let body = serde_json::json!({
+                    "type": "client-request",
+                    "rpcId": "rpc-1",
+                    "method": endpoint,
+                    "payload": { "args": args },
+                });
+                client
+                    .post(format!("{base}/api/{endpoint}"))
+                    .header("authorization", "Bearer token")
+                    .header("content-type", "application/json")
+                    .body(body.to_string())
+                    .send()
+                    .await
+                    .expect("send")
+                    .json::<serde_json::Value>()
+                    .await
+                    .expect("json")
+            }
+        };
+
+        let schedule = call("schedule/list", serde_json::json!({ "request": {} })).await;
+        assert_eq!(schedule["result"]["ok"], true, "{schedule}");
+        assert_eq!(schedule["result"]["value"]["items"], serde_json::json!([]));
+
+        let created = call(
+            "session/create",
+            serde_json::json!({ "request": { "cwd": "/tmp" } }),
+        )
+        .await;
+        assert_eq!(created["result"]["ok"], true, "{created}");
+        assert!(created["result"]["value"]["sessionId"].is_string());
+
+        host.stop().await.expect("stop");
+    }
+
+    #[tokio::test]
+    async fn a_web_profile_without_bundles_reports_the_repair_path() {
+        let home = tempfile::tempdir().expect("home");
+        let sidecar = DesktopSidecar {
+            entry: home.path().join("missing.js"),
+            node: None,
+            pnpm: None,
+            home: home.path().to_path_buf(),
+            install: false,
+            version: "0.0.0".to_owned(),
+        };
+        let error = start_bridge(Some(&sidecar))
+            .await
+            .expect_err("bundles missing");
+        assert!(error.contains("missing packages"), "{error}");
+        assert!(home.path().join("profiles/web/package.json").is_file());
+    }
+    #[test]
+    fn only_a_missing_package_bootstrap_is_degraded() {
+        assert!(!bootstrap_is_fatal(
+            "web profile /x is missing packages @deepseek-ai/dsh; run pnpm add"
+        ));
+        assert!(bootstrap_is_fatal("plugins: sidecar exited with status 1"));
+        assert!(bootstrap_is_fatal("pnpm add failed: network"));
     }
 }

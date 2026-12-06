@@ -1188,9 +1188,11 @@ pub fn resolve_output_path(output_dir: &Path, name: &str) -> Result<PathBuf, Too
     if candidate.is_absolute() {
         return Ok(candidate.to_path_buf());
     }
+    let normalized = name.replace('\\', "/");
     if candidate
         .components()
         .any(|component| matches!(component, std::path::Component::ParentDir))
+        || normalized.split('/').any(|part| part == "..")
     {
         return Err(ToolError::new(
             "INVALID_ARGS",

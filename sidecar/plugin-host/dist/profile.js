@@ -164,6 +164,51 @@ function readPatchFile(file, label) {
     }
     return anchorInsertedNames(parsed, file);
 }
+/** Installed direct dependencies and selected bundles, with versions when readable. */
+function profileInstalled(dir, bundles) {
+    let dependencies = {};
+    try {
+        const manifest = readJsonFile(join(dir, "package.json"));
+        if (isRecord(manifest["dependencies"]))
+            dependencies = manifest["dependencies"];
+    }
+    catch {
+        // A profile without a readable manifest has only its selected bundles.
+    }
+    const names = [...new Set([...Object.keys(dependencies), ...bundles])];
+    return names.map(name => {
+        let version = null;
+        let plugin = false;
+        try {
+            const installed = readJsonFile(join(dir, "node_modules", ...name.split("/"), "package.json"));
+            version = typeof installed["version"] === "string" ? installed["version"] : null;
+            plugin = isRecord(installed["dsh"]);
+        }
+        catch {
+            version = null;
+        }
+        const source = typeof dependencies[name] === "string" ? dependencies[name] : null;
+        return { name, version, source, bundle: bundles.includes(name), plugin };
+    });
+}
+/** Exact package-version exemptions recorded beside the profile manifest. */
+function profileExemptions(dir) {
+    try {
+        const value = readJsonFile(join(dir, "compatibility.json"));
+        if (!isRecord(value))
+            return {};
+        const exemptions = {};
+        for (const [key, versions] of Object.entries(value)) {
+            if (Array.isArray(versions) && versions.every(version => typeof version === "string")) {
+                exemptions[key] = [...versions];
+            }
+        }
+        return exemptions;
+    }
+    catch {
+        return {};
+    }
+}
 /** Compose one profile: bundle layers, user layer, home layer, overlays. */
 export function composeProfile(request) {
     const dir = request.dir !== undefined ? resolve(request.dir) : join(request.home, "profiles", request.name);
@@ -228,7 +273,16 @@ export function composeProfile(request) {
     // changed bundle patch is composition input even though it is not watched).
     const files = [...new Set([rootConfig, ...layers.map(layer => resolve(layer.file))])];
     return {
-        info: { name: request.name, dir, rootConfig, bundles, skippedBundles, layers },
+        info: {
+            name: request.name,
+            dir,
+            rootConfig,
+            bundles,
+            installed: profileInstalled(dir, bundles),
+            exemptions: profileExemptions(dir),
+            skippedBundles,
+            layers,
+        },
         patches,
         rootConfig,
         entries,

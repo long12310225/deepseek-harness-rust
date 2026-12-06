@@ -1,0 +1,36 @@
+{
+  "identifier": "loopback-remote",
+  "description": "Allow the loopback-served product document to use the desktop host API.",
+  "windows": [
+    "main"
+  ],
+  "remote": {
+    "urls": [
+      "http://127.0.0.1:*",
+      "http://localhost:*"
+    ]
+  },
+  "permissions": [
+    "core:default",
+    "allow-directory-pick",
+    "allow-open-external",
+    "allow-clipboard-read",
+    "allow-clipboard-write",
+    "allow-notify-update-ready",
+    "allow-set-theme",
+    "allow-window-state",
+    "allow-boot",
+    "allow-set-onboarding-active",
+    "allow-onboarding-has-api-key",
+    "allow-app-quit",
+    "allow-device-info",
+    "allow-file-save",
+    "allow-read-url-bytes",
+    "allow-shortcuts-get",
+    "allow-shortcuts-edit",
+    "allow-window-minimize",
+    "allow-window-toggle-maximize",
+    "allow-window-set-fullscreen",
+    "allow-window-close"
+  ]
+}

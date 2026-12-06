@@ -1,6 +1,6 @@
 [package]
 name = "dsh-host"
-description = "Profile/bundle/patch composition, startup, service assembly, and handoff lifecycle."
+description = "Reusable product-host composition: settings, credentials, market, and plugin management."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -9,3 +9,34 @@ authors.workspace = true
 repository.workspace = true
 
 [dependencies]
+async-trait.workspace = true
+base64 = "0.22"
+dsh-agent = { path = "../dsh-agent", version = "0.1.0" }
+dsh-account = { path = "../dsh-account", version = "0.1.0" }
+dsh-agent-loop = { path = "../dsh-agent-loop", version = "0.1.0" }
+dsh-llm = { path = "../dsh-llm", version = "0.1.0" }
+dsh-credentials = { path = "../dsh-credentials", version = "0.1.0" }
+dsh-plugin-bridge = { path = "../dsh-plugin-bridge", version = "0.1.0" }
+dsh-read-aloud = { path = "../dsh-read-aloud", version = "0.1.0" }
+dsh-plugin-detail = { path = "../dsh-plugin-detail", version = "0.1.0" }
+dsh-plugin-manager = { path = "../dsh-plugin-manager", version = "0.1.0" }
+dsh-plugin-market = { path = "../dsh-plugin-market", version = "0.1.0" }
+dsh-settings = { path = "../dsh-settings", version = "0.1.0" }
+dsh-text-to-speech = { path = "../dsh-text-to-speech", version = "0.1.0" }
+dsh-tools = { path = "../dsh-tools", version = "0.1.0" }
+dsh-permissions = { path = "../dsh-permissions", version = "0.1.0" }
+dsh-text-to-speech-deepseek = { path = "../dsh-text-to-speech-deepseek", version = "0.1.0" }
+dsh-types = { path = "../dsh-types", version = "0.1.0" }
+dsh-session = { path = "../dsh-session", version = "0.1.0" }
+dsh-subagent = { path = "../dsh-subagent", version = "0.1.0" }
+dsh-schedule = { path = "../dsh-schedule", version = "0.1.0" }
+dsh-web = { path = "../dsh-web", version = "0.1.0" }
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+uuid.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

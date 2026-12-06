@@ -1,0 +1,782 @@
+{
+  "generatedAt": "2026-12-05T00:15:42.201Z",
+  "clientEndpoints": 168,
+  "rustEndpoints": 175,
+  "servedNamespaces": [
+    "$events",
+    "account",
+    "actionCards",
+    "agentPresets",
+    "agentTeams",
+    "commands",
+    "connectorAccounts",
+    "credentials",
+    "directoryPicker",
+    "dynamicCordisRunner",
+    "fileReferences",
+    "fileUploads",
+    "goals",
+    "job",
+    "llm",
+    "mcpManager",
+    "messageFeedback",
+    "officeKit",
+    "permissionPresets",
+    "pluginInventory",
+    "pluginManager",
+    "pluginMarket",
+    "pluginRecommendations",
+    "pluginRegistryProbe",
+    "productAnalytics",
+    "readAloud",
+    "remoteAccess",
+    "schedule",
+    "session",
+    "sessionFeedback",
+    "sessionReferenceResolver",
+    "sessionStatus",
+    "settings",
+    "skills",
+    "subagents",
+    "terminal",
+    "toolResults",
+    "userQuestions",
+    "web",
+    "workspace",
+    "workspaceFiles"
+  ],
+  "missingNamespaces": [],
+  "missing": [],
+  "unexpected": [
+    "$events",
+    "$events/result",
+    "readAloud/configure",
+    "readAloud/follow",
+    "readAloud/plan",
+    "readAloud/sample",
+    "readAloud/synthesize"
+  ],
+  "clientModules": {
+    "count": 30,
+    "ids": [
+      "@deepseek-ai/dsh-typert-registry",
+      "@deepseek-ai/dsh-client-connection",
+      "@deepseek-ai/dsh-api-gateway",
+      "@deepseek-ai/dsh-client-modules",
+      "@deepseek-ai/dsh-client-ui-renderer",
+      "@deepseek-ai/dsh-api-remote-access",
+      "@deepseek-ai/dsh-api-remotes",
+      "@deepseek-ai/dsh-client-file-upload",
+      "@deepseek-ai/dsh-api-session-controller",
+      "@deepseek-ai/dsh-api-workspace-controller",
+      "@deepseek-ai/dsh-client-ui-settings",
+      "@deepseek-ai/dsh-client-locale",
+      "@deepseek-ai/dsh-client-resources",
+      "@deepseek-ai/dsh-client-shortcuts",
+      "@deepseek-ai/dsh-client-ui-session",
+      "@deepseek-ai/dsh-client-ui-theme",
+      "@deepseek-ai/dsh-client-ui-layout",
+      "@deepseek-ai/dsh-client-ui-session-status",
+      "@deepseek-ai/dsh-client-ui-sidebar",
+      "@deepseek-ai/dsh-client-ui-context-menu",
+      "@deepseek-ai/dsh-client-ui-workspace",
+      "@deepseek-ai/dsh-client-ui-responsive",
+      "@deepseek-ai/dsh-client-ui-conversation",
+      "@deepseek-ai/dsh-client-ui-input-trigger",
+      "@deepseek-ai/dsh-client-ui-sidebar-right",
+      "@deepseek-ai/dsh-client-ui-file-drag",
+      "@deepseek-ai/dsh-client-ui-chat",
+      "@deepseek-ai/dsh-client-ui-dockkit",
+      "@deepseek-ai/dsh-client-ui-primitives",
+      "@deepseek-ai/dsh-client-ui-slots"
+    ]
+  },
+  "desktopSurfaces": [
+    "@deepseek-ai/dsh-client-ui-directory-picker-native",
+    "@deepseek-ai/dsh-client-ui-plugin-market"
+  ],
+  "preloadMembers": [
+    "clipboard",
+    "deviceInfo",
+    "fileActions",
+    "keyboard",
+    "openExternal",
+    "protocolVersion",
+    "shortcuts",
+    "window"
+  ],
+  "endpoints": [
+    {
+      "endpoint": "account/cancelSignIn",
+      "served": true
+    },
+    {
+      "endpoint": "account/getBalance",
+      "served": true
+    },
+    {
+      "endpoint": "account/getNotificationContent",
+      "served": true
+    },
+    {
+      "endpoint": "account/getNotifications",
+      "served": true
+    },
+    {
+      "endpoint": "account/getProfile",
+      "served": true
+    },
+    {
+      "endpoint": "account/getState",
+      "served": true
+    },
+    {
+      "endpoint": "account/hasRunningAccountTasks",
+      "served": true
+    },
+    {
+      "endpoint": "account/reportNotificationEvent",
+      "served": true
+    },
+    {
+      "endpoint": "account/signOut",
+      "served": true
+    },
+    {
+      "endpoint": "account/startSignIn",
+      "served": true
+    },
+    {
+      "endpoint": "account/watch",
+      "served": true
+    },
+    {
+      "endpoint": "account/watchExpiry",
+      "served": true
+    },
+    {
+      "endpoint": "actionCards/act",
+      "served": true
+    },
+    {
+      "endpoint": "agentPresets/list",
+      "served": true
+    },
+    {
+      "endpoint": "agentPresets/read",
+      "served": true
+    },
+    {
+      "endpoint": "agentPresets/select",
+      "served": true
+    },
+    {
+      "endpoint": "agentTeams/setEnabled",
+      "served": true
+    },
+    {
+      "endpoint": "commands/execute",
+      "served": true
+    },
+    {
+      "endpoint": "commands/list",
+      "served": true
+    },
+    {
+      "endpoint": "connectorAccounts/cancel",
+      "served": true
+    },
+    {
+      "endpoint": "connectorAccounts/start",
+      "served": true
+    },
+    {
+      "endpoint": "connectorAccounts/watch",
+      "served": true
+    },
+    {
+      "endpoint": "credentials/describe",
+      "served": true
+    },
+    {
+      "endpoint": "credentials/set",
+      "served": true
+    },
+    {
+      "endpoint": "credentials/unset",
+      "served": true
+    },
+    {
+      "endpoint": "directoryPicker/createDirectory",
+      "served": true
+    },
+    {
+      "endpoint": "directoryPicker/list",
+      "served": true
+    },
+    {
+      "endpoint": "directoryPicker/pick",
+      "served": true
+    },
+    {
+      "endpoint": "dynamicCordisRunner/getClientCode",
+      "served": true
+    },
+    {
+      "endpoint": "dynamicCordisRunner/inventory",
+      "served": true
+    },
+    {
+      "endpoint": "dynamicCordisRunner/invoke",
+      "served": true
+    },
+    {
+      "endpoint": "dynamicCordisRunner/reportClientGuardFailure",
+      "served": true
+    },
+    {
+      "endpoint": "dynamicCordisRunner/reportRenderFailure",
+      "served": true
+    },
+    {
+      "endpoint": "dynamicCordisRunner/resolveInspectQuery",
+      "served": true
+    },
+    {
+      "endpoint": "dynamicCordisRunner/resolveRequestRun",
+      "served": true
+    },
+    {
+      "endpoint": "dynamicCordisRunner/runHostHalf",
+      "served": true
+    },
+    {
+      "endpoint": "dynamicCordisRunner/settleUserRun",
+      "served": true
+    },
+    {
+      "endpoint": "dynamicCordisRunner/stopFromPanel",
+      "served": true
+    },
+    {
+      "endpoint": "dynamicCordisRunner/syncInspectManifest",
+      "served": true
+    },
+    {
+      "endpoint": "dynamicCordisRunner/undefineFromPanel",
+      "served": true
+    },
+    {
+      "endpoint": "fileReferences/list",
+      "served": true
+    },
+    {
+      "endpoint": "fileUploads/upload",
+      "served": true
+    },
+    {
+      "endpoint": "goals/clear",
+      "served": true
+    },
+    {
+      "endpoint": "goals/complete",
+      "served": true
+    },
+    {
+      "endpoint": "goals/create",
+      "served": true
+    },
+    {
+      "endpoint": "goals/edit",
+      "served": true
+    },
+    {
+      "endpoint": "goals/get",
+      "served": true
+    },
+    {
+      "endpoint": "goals/pause",
+      "served": true
+    },
+    {
+      "endpoint": "goals/resume",
+      "served": true
+    },
+    {
+      "endpoint": "job/follow",
+      "served": true
+    },
+    {
+      "endpoint": "job/kill",
+      "served": true
+    },
+    {
+      "endpoint": "job/list",
+      "served": true
+    },
+    {
+      "endpoint": "llm/discoverModels",
+      "served": true
+    },
+    {
+      "endpoint": "llm/listConfigurableProviders",
+      "served": true
+    },
+    {
+      "endpoint": "llm/listProviders",
+      "served": true
+    },
+    {
+      "endpoint": "mcpManager/probe",
+      "served": true
+    },
+    {
+      "endpoint": "mcpManager/restart",
+      "served": true
+    },
+    {
+      "endpoint": "mcpManager/watch",
+      "served": true
+    },
+    {
+      "endpoint": "messageFeedback/delete",
+      "served": true
+    },
+    {
+      "endpoint": "messageFeedback/list",
+      "served": true
+    },
+    {
+      "endpoint": "messageFeedback/put",
+      "served": true
+    },
+    {
+      "endpoint": "officeKit/generation",
+      "served": true
+    },
+    {
+      "endpoint": "officeKit/render",
+      "served": true
+    },
+    {
+      "endpoint": "permissionPresets/catalog",
+      "served": true
+    },
+    {
+      "endpoint": "permissionPresets/set",
+      "served": true
+    },
+    {
+      "endpoint": "pluginInventory/list",
+      "served": true
+    },
+    {
+      "endpoint": "pluginManager/cancelInstall",
+      "served": true
+    },
+    {
+      "endpoint": "pluginManager/inspect",
+      "served": true
+    },
+    {
+      "endpoint": "pluginManager/installBundle",
+      "served": true
+    },
+    {
+      "endpoint": "pluginManager/listBundles",
+      "served": true
+    },
+    {
+      "endpoint": "pluginManager/listPlugins",
+      "served": true
+    },
+    {
+      "endpoint": "pluginManager/listVersionExemptions",
+      "served": true
+    },
+    {
+      "endpoint": "pluginManager/listVersions",
+      "served": true
+    },
+    {
+      "endpoint": "pluginManager/readBundleDetail",
+      "served": true
+    },
+    {
+      "endpoint": "pluginManager/registries",
+      "served": true
+    },
+    {
+      "endpoint": "pluginManager/removeBundle",
+      "served": true
+    },
+    {
+      "endpoint": "pluginManager/setBundleEnabled",
+      "served": true
+    },
+    {
+      "endpoint": "pluginManager/setPluginEnabled",
+      "served": true
+    },
+    {
+      "endpoint": "pluginManager/setVersionExemption",
+      "served": true
+    },
+    {
+      "endpoint": "pluginManager/updateBundle",
+      "served": true
+    },
+    {
+      "endpoint": "pluginManager/waitForInstall",
+      "served": true
+    },
+    {
+      "endpoint": "pluginMarket/listIndexes",
+      "served": true
+    },
+    {
+      "endpoint": "pluginMarket/readEntryDetail",
+      "served": true
+    },
+    {
+      "endpoint": "pluginMarket/search",
+      "served": true
+    },
+    {
+      "endpoint": "pluginMarket/setIndexes",
+      "served": true
+    },
+    {
+      "endpoint": "pluginRecommendations/describe",
+      "served": true
+    },
+    {
+      "endpoint": "pluginRegistryProbe/fastest",
+      "served": true
+    },
+    {
+      "endpoint": "productAnalytics/enabled",
+      "served": true
+    },
+    {
+      "endpoint": "productAnalytics/report",
+      "served": true
+    },
+    {
+      "endpoint": "productAnalytics/watchPolicy",
+      "served": true
+    },
+    {
+      "endpoint": "remoteAccess/follow",
+      "served": true
+    },
+    {
+      "endpoint": "schedule/catalog",
+      "served": true
+    },
+    {
+      "endpoint": "schedule/create",
+      "served": true
+    },
+    {
+      "endpoint": "schedule/deleteInactive",
+      "served": true
+    },
+    {
+      "endpoint": "schedule/deliveryLimits",
+      "served": true
+    },
+    {
+      "endpoint": "schedule/edit",
+      "served": true
+    },
+    {
+      "endpoint": "schedule/history",
+      "served": true
+    },
+    {
+      "endpoint": "schedule/list",
+      "served": true
+    },
+    {
+      "endpoint": "schedule/run",
+      "served": true
+    },
+    {
+      "endpoint": "schedule/view",
+      "served": true
+    },
+    {
+      "endpoint": "session/attachment",
+      "served": true
+    },
+    {
+      "endpoint": "session/canOpenWorkspacePath",
+      "served": true
+    },
+    {
+      "endpoint": "session/cancel",
+      "served": true
+    },
+    {
+      "endpoint": "session/control",
+      "served": true
+    },
+    {
+      "endpoint": "session/create",
+      "served": true
+    },
+    {
+      "endpoint": "session/events",
+      "served": true
+    },
+    {
+      "endpoint": "session/follow",
+      "served": true
+    },
+    {
+      "endpoint": "session/fork",
+      "served": true
+    },
+    {
+      "endpoint": "session/initializeDefaultModel",
+      "served": true
+    },
+    {
+      "endpoint": "session/list",
+      "served": true
+    },
+    {
+      "endpoint": "session/modelCatalog",
+      "served": true
+    },
+    {
+      "endpoint": "session/observeEvent",
+      "served": true
+    },
+    {
+      "endpoint": "session/observeProjections",
+      "served": true
+    },
+    {
+      "endpoint": "session/observeState",
+      "served": true
+    },
+    {
+      "endpoint": "session/openWorkspacePath",
+      "served": true
+    },
+    {
+      "endpoint": "session/page",
+      "served": true
+    },
+    {
+      "endpoint": "session/projections",
+      "served": true
+    },
+    {
+      "endpoint": "session/prompt",
+      "served": true
+    },
+    {
+      "endpoint": "session/rename",
+      "served": true
+    },
+    {
+      "endpoint": "session/search",
+      "served": true
+    },
+    {
+      "endpoint": "session/selectModel",
+      "served": true
+    },
+    {
+      "endpoint": "session/state",
+      "served": true
+    },
+    {
+      "endpoint": "session/updateQueue",
+      "served": true
+    },
+    {
+      "endpoint": "session/wait",
+      "served": true
+    },
+    {
+      "endpoint": "session/workspacePathApplications",
+      "served": true
+    },
+    {
+      "endpoint": "sessionFeedback/record",
+      "served": true
+    },
+    {
+      "endpoint": "sessionReferenceResolver/candidates",
+      "served": true
+    },
+    {
+      "endpoint": "sessionStatus/follow",
+      "served": true
+    },
+    {
+      "endpoint": "sessionStatus/mark",
+      "served": true
+    },
+    {
+      "endpoint": "settings/describe",
+      "served": true
+    },
+    {
+      "endpoint": "settings/mutate",
+      "served": true
+    },
+    {
+      "endpoint": "settings/openSettingsDocument",
+      "served": true
+    },
+    {
+      "endpoint": "settings/replace",
+      "served": true
+    },
+    {
+      "endpoint": "settings/update",
+      "served": true
+    },
+    {
+      "endpoint": "skills/list",
+      "served": true
+    },
+    {
+      "endpoint": "subagents/interruptByUser",
+      "served": true
+    },
+    {
+      "endpoint": "subagents/prompt",
+      "served": true
+    },
+    {
+      "endpoint": "subagents/selectModelByUser",
+      "served": true
+    },
+    {
+      "endpoint": "terminal/attach",
+      "served": true
+    },
+    {
+      "endpoint": "terminal/close",
+      "served": true
+    },
+    {
+      "endpoint": "terminal/create",
+      "served": true
+    },
+    {
+      "endpoint": "terminal/environment",
+      "served": true
+    },
+    {
+      "endpoint": "terminal/list",
+      "served": true
+    },
+    {
+      "endpoint": "terminal/rename",
+      "served": true
+    },
+    {
+      "endpoint": "terminal/retain",
+      "served": true
+    },
+    {
+      "endpoint": "terminal/shells",
+      "served": true
+    },
+    {
+      "endpoint": "terminal/watch",
+      "served": true
+    },
+    {
+      "endpoint": "toolResults/watch",
+      "served": true
+    },
+    {
+      "endpoint": "userQuestions/answer",
+      "served": true
+    },
+    {
+      "endpoint": "userQuestions/attachWait",
+      "served": true
+    },
+    {
+      "endpoint": "web/listProviders",
+      "served": true
+    },
+    {
+      "endpoint": "workspace/archiveSession",
+      "served": true
+    },
+    {
+      "endpoint": "workspace/create",
+      "served": true
+    },
+    {
+      "endpoint": "workspace/delete",
+      "served": true
+    },
+    {
+      "endpoint": "workspace/follow",
+      "served": true
+    },
+    {
+      "endpoint": "workspace/initializeDefault",
+      "served": true
+    },
+    {
+      "endpoint": "workspace/insertBefore",
+      "served": true
+    },
+    {
+      "endpoint": "workspace/insertSessionBefore",
+      "served": true
+    },
+    {
+      "endpoint": "workspace/pinSession",
+      "served": true
+    },
+    {
+      "endpoint": "workspace/rename",
+      "served": true
+    },
+    {
+      "endpoint": "workspace/unarchiveSession",
+      "served": true
+    },
+    {
+      "endpoint": "workspace/unpinSession",
+      "served": true
+    },
+    {
+      "endpoint": "workspaceFiles/changes",
+      "served": true
+    },
+    {
+      "endpoint": "workspaceFiles/list",
+      "served": true
+    },
+    {
+      "endpoint": "workspaceFiles/read",
+      "served": true
+    },
+    {
+      "endpoint": "workspaceFiles/readBytes",
+      "served": true
+    },
+    {
+      "endpoint": "workspaceFiles/search",
+      "served": true
+    },
+    {
+      "endpoint": "workspaceFiles/stat",
+      "served": true
+    }
+  ]
+}

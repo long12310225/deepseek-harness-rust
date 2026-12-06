@@ -11,13 +11,15 @@
  */
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { basename, join } from "node:path";
+import { basename, isAbsolute, join, resolve } from "node:path";
 import { applyEntryPatches, parseEntryYaml, stringifyEntryYaml, type PatchOptions } from "@deepseek-ai/cordis-plugin-include";
+import { isMap, isSeq, parseDocument } from "yaml";
 import type { EntryOptions } from "@deepseek-ai/cordis-plugin-loader";
 import { InvalidInstallSpecError, parseInstallSpec, type ParsedInstallSpec } from "./install-spec.js";
 import {
   declaresBundle,
   deleteDependency,
+  dependencyValue,
   directDependencyNames,
   initProfile,
   installedManifest,
@@ -46,7 +48,7 @@ export interface PackageManagerInvocation {
 }
 
 /** Management codes a package operation can fail with, as the oracle names them. */
-export type PackageFailureCode = "invalid-spec" | "ambiguous-install" | "operation-error";
+export type PackageFailureCode = "invalid-spec" | "ambiguous-install" | "operation-error" | "not-bundle";
 
 /** What one install did. */
 export interface InstallReport {
@@ -94,6 +96,37 @@ export interface UninstallReport {
   bundleDeselected: boolean;
   /** Direct dependency names after the removal. */
   dependencies: string[];
+}
+
+/** Whether a manifest dependency value is already a complete install spec. */
+function looksLikeFullSpec(value: string): boolean {
+  return value.startsWith("git+")
+    || value.startsWith("github:")
+    || value.startsWith("gitlab:")
+    || value.startsWith("bitbucket:")
+    || value.startsWith("http://")
+    || value.startsWith("https://")
+    || value.startsWith("file:")
+    || value.startsWith("link:")
+    || value.startsWith("workspace:")
+    || value.startsWith(".")
+    || value.startsWith("~")
+    || value.startsWith("/")
+    || value.includes("#");
+}
+
+/** What one update did. */
+export interface UpdateReport {
+  /** Package name. */
+  packageName: string;
+  /** Saved spec before the update. */
+  from: string;
+  /** Spec the update installed. */
+  to: string;
+  /** The installation. */
+  install: InstallReport;
+  /** The preceding removal. */
+  uninstall: UninstallReport;
 }
 
 /** What one repair did. */
@@ -565,6 +598,90 @@ export async function uninstallPlugin(profileDir: string, params: unknown): Prom
 }
 
 /**
+ * Replace one installed package with a new spec, restoring the saved spec when
+ * the installation fails.
+ *
+ * The caller is expected to have validated update eligibility and the target
+ * version; this is the execution half. Removal and installation run without an
+ * intermediate reload; the host reloads once after the update returns.
+ *
+ * @param profileDir Absolute profile directory.
+ * @param params `plugins/update` params.
+ * @returns The removal and installation reports.
+ * @throws {InstallError} For a bad request, a failed removal/install, or a
+ * failed restore (with both failures in the message).
+ */
+export async function updatePlugin(profileDir: string, params: unknown): Promise<UpdateReport> {
+  if (!isRecord(params)) throw new InstallError("plugins/update params must be an object", null, "", { code: "invalid-spec" });
+  const name = params["name"];
+  if (typeof name !== "string" || name.trim() === "") {
+    throw new InstallError("plugins/update name must be a non-empty string", null, "", { code: "invalid-spec" });
+  }
+  const packageName = name.trim();
+  const spec = params["spec"];
+  if (typeof spec !== "string" || spec.trim() === "") {
+    throw new InstallError("plugins/update spec must be a non-empty string", null, "", { code: "invalid-spec" });
+  }
+  let parsed: ParsedInstallSpec;
+  try {
+    parsed = parseInstallSpec(spec);
+  } catch (error) {
+    if (error instanceof InvalidInstallSpecError) {
+      throw new InstallError(error.message, null, "", { code: "invalid-spec" });
+    }
+    throw new InstallError(error instanceof Error ? error.message : String(error), null, "", { code: "invalid-spec" });
+  }
+  if (parsed.kind === "registry" && parsed.name !== packageName) {
+    throw new InstallError(
+      `plugin-manager: update spec ${spec} names ${parsed.name}, not ${packageName}`,
+      null,
+      "",
+      { code: "invalid-spec" },
+    );
+  }
+  const from = dependencyValue(readProfileManifest(profileDir), packageName);
+  if (from === undefined) {
+    throw new InstallError(
+      `plugin-manager: ${packageName} is not installed in this profile`,
+      null,
+      "",
+      { code: "invalid-spec" },
+    );
+  }
+  const common = {
+    packageManager: params["packageManager"],
+    registry: params["registry"],
+  };
+  const restoreSpec = looksLikeFullSpec(from) ? from : `${packageName}@${from}`;
+  const uninstall = await uninstallPlugin(profileDir, { name: packageName, ...common });
+  try {
+    const install = await installPlugin(profileDir, {
+      spec,
+      saveExact: params["saveExact"],
+      ...common,
+    });
+    return { packageName, from, to: spec, install, uninstall };
+  } catch (error) {
+    try {
+      await installPlugin(profileDir, { spec: restoreSpec, ...common });
+    } catch (restoreError) {
+      const first = error instanceof Error ? error.message : String(error);
+      const second = restoreError instanceof Error ? restoreError.message : String(restoreError);
+      throw new InstallError(
+        `plugin-manager: update of ${packageName} failed and the previous spec could not be restored: ${first}; restore: ${second}`,
+        error instanceof InstallError ? error.exitCode : null,
+        error instanceof InstallError ? error.output : "",
+        {
+          code: error instanceof InstallError ? error.code : "operation-error",
+          truncated: error instanceof InstallError ? error.truncated : false,
+        },
+      );
+    }
+    throw error;
+  }
+}
+
+/**
  * Reinstall the profile's dependencies from its manifest and lockfile.
  *
  * The arguments are the oracle's post-rejection repair form: `install` with
@@ -602,5 +719,474 @@ export async function repairProfile(profileDir: string, params: unknown): Promis
     hadLockfile,
     dependencies: directDependencyNames(manifest),
     bundles: profileBundles(manifest),
+  };
+}
+
+/** Published versions one package's registry answered. */
+export interface VersionList {
+  /** Package name. */
+  packageName: string;
+  /** Published version strings, in the registry's order. */
+  versions: string[];
+  /** Registry publication times, `version` to ISO 8601, when the registry printed them. */
+  publishedAt: Record<string, string>;
+  /** Registry dist-tags in registry order, when the registry printed them. */
+  distTags: { tag: string; version: string }[];
+}
+
+/**
+ * Read the version strings, publication times, and dist-tags from a `pnpm view`
+ * answer. A package with one version prints a string, and a query for only
+ * `versions` prints an array; the multi-field query prints one object.
+ * @param parsed - the parsed stdout.
+ * @returns the listing, or undefined when no version list is present.
+ */
+function versionListing(parsed: unknown): Omit<VersionList, "packageName"> | undefined {
+  if (typeof parsed === "string") return { versions: [parsed], publishedAt: {}, distTags: [] };
+  if (Array.isArray(parsed)) {
+    return parsed.every(version => typeof version === "string" && version.trim() !== "")
+      ? { versions: parsed as string[], publishedAt: {}, distTags: [] }
+      : undefined;
+  }
+  if (typeof parsed !== "object" || parsed === null) return undefined;
+  const fields = parsed as Record<string, unknown>;
+  const raw = fields["versions"];
+  const versions = typeof raw === "string" ? [raw] : raw;
+  if (!Array.isArray(versions) || !versions.every(version => typeof version === "string" && version.trim() !== "")) {
+    return undefined;
+  }
+  const strings = (value: unknown): Record<string, string> => {
+    if (typeof value !== "object" || value === null || Array.isArray(value)) return {};
+    const answer: Record<string, string> = {};
+    for (const [key, entry] of Object.entries(value)) {
+      if (typeof entry === "string") answer[key] = entry;
+    }
+    return answer;
+  };
+  const distTags: { tag: string; version: string }[] = [];
+  const tagged = fields["dist-tags"];
+  if (typeof tagged === "object" && tagged !== null && !Array.isArray(tagged)) {
+    for (const [tag, version] of Object.entries(tagged)) {
+      if (typeof version === "string") distTags.push({ tag, version });
+    }
+  }
+  return {
+    versions: versions as string[],
+    publishedAt: strings(fields["time"]),
+    distTags,
+  };
+}
+
+/** What one exact version's manifest says about replacing an installed bundle. */
+export interface VersionFacts {
+  /** Package name. */
+  name: string;
+  /** Exact published version. */
+  version: string;
+  /** The registry's `engines` object, when present. */
+  engines?: unknown;
+  /** The registry's `peerDependencies` object, when present. */
+  peerDependencies?: unknown;
+  /** The registry's deprecation message, when present and non-empty. */
+  deprecated?: string;
+  /** Whether the version declares a `dsh.bundle`. */
+  bundle: boolean;
+}
+
+/**
+ * Read one exact version's manifest fields.
+ *
+ * @param profileDir Absolute profile directory.
+ * @param params `plugins/version-facts` params (`name`, `version`, optional
+ * `registry` and `packageManager`).
+ * @returns The manifest fields compatibility reads, the bundle declaration, and
+ * the deprecation message.
+ * @throws {InstallError} For a bad request, a failed query, or non-JSON output.
+ */
+export async function readPackageVersionFacts(
+  profileDir: string,
+  params: unknown,
+): Promise<VersionFacts> {
+  if (!isRecord(params)) throw new InstallError("plugins/version-facts params must be an object", null, "", { code: "invalid-spec" });
+  const nameValue = params["name"];
+  const versionValue = params["version"];
+  if (typeof nameValue !== "string" || nameValue.trim() === "") {
+    throw new InstallError("plugins/version-facts name must be a non-empty string", null, "", { code: "invalid-spec" });
+  }
+  if (typeof versionValue !== "string" || versionValue.trim() === "") {
+    throw new InstallError("plugins/version-facts version must be a non-empty string", null, "", { code: "invalid-spec" });
+  }
+  const name = nameValue.trim();
+  const version = versionValue.trim();
+  const manager = readManager(params["packageManager"]);
+  const registry = readRegistry(params["registry"]);
+  const args = [
+    "view", `${name}@${version}`, "name", "version", "engines", "peerDependencies", "deprecated", "dsh", "--json",
+    ...(registry === undefined ? [] : ["--registry", registry]),
+  ];
+  const result = await runPackageManagerQuery(profileDir, manager, args);
+  if (result.exitCode !== 0) {
+    throw new InstallError(
+      `plugin-manager: ${name}@${version} facts failed`,
+      result.exitCode,
+      result.stderr || result.stdout,
+      { kind: classifyInstallFailure(result.stderr || result.stdout) },
+    );
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(result.stdout);
+  } catch {
+    throw new InstallError(`plugin-manager: ${name}@${version} facts did not print JSON`, null, result.stdout, { code: "operation-error" });
+  }
+  const fields = Array.isArray(parsed) ? parsed.at(-1) : parsed;
+  if (!isRecord(fields)) {
+    throw new InstallError(`plugin-manager: ${name}@${version} facts are not an object`, null, result.stdout, { code: "operation-error" });
+  }
+  const dsh = isRecord(fields["dsh"]) ? fields["dsh"] : undefined;
+  const deprecated = fields["deprecated"];
+  const answer: VersionFacts = {
+    name: typeof fields["name"] === "string" ? fields["name"] : name,
+    version: typeof fields["version"] === "string" ? fields["version"] : version,
+    bundle: isRecord(dsh?.["bundle"]),
+  };
+  if (Object.hasOwn(fields, "engines")) answer.engines = fields["engines"];
+  if (Object.hasOwn(fields, "peerDependencies")) answer.peerDependencies = fields["peerDependencies"];
+  if (typeof deprecated === "string" && deprecated !== "") answer.deprecated = deprecated;
+  return answer;
+}
+
+/** Capture stdout and stderr separately for a structured query. */
+async function runPackageManagerQuery(
+  profileDir: string,
+  manager: PackageManagerInvocation,
+  tail: readonly string[],
+): Promise<{ exitCode: number | null; stdout: string; stderr: string }> {
+  const command = manager.command ?? process.env["DSH_PNPM"] ?? "pnpm";
+  const args = [...(manager.args ?? []), ...tail];
+  const rendered = `${command} ${args.join(" ")}`;
+  return new Promise((resolve, reject) => {
+    const child = spawn(command, args, {
+      cwd: profileDir,
+      env: { ...process.env, ...manager.env },
+      windowsHide: true,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    let stdout = "";
+    let stderr = "";
+    const collect = (stream: "stdout" | "stderr", chunk: Buffer): void => {
+      if (stream === "stdout") stdout += chunk.toString("utf8");
+      else stderr += chunk.toString("utf8");
+      if (stdout.length > OUTPUT_CAP) stdout = stdout.slice(stdout.length - OUTPUT_CAP);
+      if (stderr.length > OUTPUT_CAP) stderr = stderr.slice(stderr.length - OUTPUT_CAP);
+    };
+    child.stdout?.on("data", (chunk: Buffer) => collect("stdout", chunk));
+    child.stderr?.on("data", (chunk: Buffer) => collect("stderr", chunk));
+    const timer = setTimeout(() => {
+      child.kill();
+      reject(new InstallError(`${rendered} timed out after ${String(OPERATION_TIMEOUT_MS)}ms`, null, stderr, { kind: "timeout" }));
+    }, OPERATION_TIMEOUT_MS);
+    timer.unref();
+    child.on("error", (error) => {
+      clearTimeout(timer);
+      reject(new InstallError(`cannot run ${command}: ${String(error)}`, null, stderr, {
+        kind: classifyInstallFailure(stderr, false, error as NodeJS.ErrnoException),
+      }));
+    });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      resolve({ exitCode: code, stdout, stderr });
+    });
+  });
+}
+
+/**
+ * List a package's published versions from the registry.
+ *
+ * Callers compare and filter with their own semver implementation; this is the
+ * package-manager query half.
+ *
+ * @param profileDir Absolute profile directory.
+ * @param params `plugins/versions` params (`name`, optional `registry` and
+ * `packageManager`).
+ * @returns The package name and the version strings the registry printed.
+ * @throws {InstallError} For a bad request, a failed query, or non-JSON output.
+ */
+export async function listPackageVersions(
+  profileDir: string,
+  params: unknown,
+): Promise<VersionList> {
+  if (!isRecord(params)) throw new InstallError("plugins/versions params must be an object", null, "", { code: "invalid-spec" });
+  const value = params["name"];
+  if (typeof value !== "string" || value.trim() === "") {
+    throw new InstallError("plugins/versions name must be a non-empty string", null, "", { code: "invalid-spec" });
+  }
+  const name = value.trim();
+  const manager = readManager(params["packageManager"]);
+  const registry = readRegistry(params["registry"]);
+  const args = [
+    "view", name, "versions", "time", "dist-tags", "--json",
+    ...(registry === undefined ? [] : ["--registry", registry]),
+  ];
+  const result = await runPackageManagerQuery(profileDir, manager, args);
+  if (result.exitCode !== 0) {
+    throw new InstallError(
+      `plugin-manager: ${name} version listing failed`,
+      result.exitCode,
+      result.stderr || result.stdout,
+      { kind: classifyInstallFailure(result.stderr || result.stdout) },
+    );
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(result.stdout);
+  } catch {
+    throw new InstallError(`plugin-manager: ${name} version listing did not print JSON`, null, result.stdout, { code: "operation-error" });
+  }
+  const listing = versionListing(parsed);
+  if (listing === undefined) {
+    throw new InstallError(`plugin-manager: ${name} version listing is not a version list`, null, result.stdout, { code: "operation-error" });
+  }
+  return { packageName: name, ...listing };
+}
+
+/** What toggling one bundle selection did. */
+export interface BundleChange {
+  /** Bundle package name. */
+  name: string;
+  /** Requested selection. */
+  enabled: boolean;
+  /** Whether the manifest selection changed. */
+  changed: boolean;
+  /** Selected bundles after the change. */
+  bundles: string[];
+}
+
+/**
+ * Select or deselect one installed bundle layer in the profile manifest.
+ *
+ * @param profileDir Absolute profile directory.
+ * @param params `plugins/set-bundle-enabled` params (`name`, `enabled`).
+ * @returns The selection result.
+ * @throws {InstallError} For a bad request, a missing package, or a package that
+ * declares no bundle layer.
+ */
+export function setBundleSelection(profileDir: string, params: unknown): BundleChange {
+  if (!isRecord(params)) throw new InstallError("plugins/set-bundle-enabled params must be an object", null, "", { code: "invalid-spec" });
+  const value = params["name"];
+  if (typeof value !== "string" || value.trim() === "") {
+    throw new InstallError("plugins/set-bundle-enabled name must be a non-empty string", null, "", { code: "invalid-spec" });
+  }
+  const name = value.trim();
+  const enabled = params["enabled"];
+  if (typeof enabled !== "boolean") {
+    throw new InstallError("plugins/set-bundle-enabled enabled must be a boolean", null, "", { code: "invalid-spec" });
+  }
+  const manifest = readProfileManifest(profileDir);
+  const bundles = profileBundles(manifest);
+  if (enabled) {
+    if (bundles.includes(name)) return { name, enabled, changed: false, bundles };
+    const installed = installedManifest(profileDir, name);
+    if (installed === undefined) {
+      throw new InstallError(`plugin-manager: ${name} is not installed`, null, "", { code: "invalid-spec" });
+    }
+    if (!declaresBundle(installed)) {
+      throw new InstallError(`plugin-manager: ${name} declares no dsh.bundle`, null, "", { code: "not-bundle" });
+    }
+    const selected = [...bundles, name];
+    setProfileBundles(manifest, selected);
+    writeProfileManifest(profileDir, manifest);
+    return { name, enabled, changed: true, bundles: selected };
+  }
+  if (!bundles.includes(name)) return { name, enabled, changed: false, bundles };
+  const selected = bundles.filter(bundle => bundle !== name);
+  setProfileBundles(manifest, selected);
+  writeProfileManifest(profileDir, manifest);
+  return { name, enabled, changed: true, bundles: selected };
+}
+
+/** One bundle's detail document. */
+export type BundleDocument =
+  | { status: "found"; origin: "readme"; path: string; markdown: string }
+  | { status: "none" };
+
+/**
+ * Read one installed bundle's README as its detail document.
+ *
+ * The oracle also reads `meta.detail` translations and npm files; this local
+ * half returns the package's README (Markdown or plain text) and is bounded to
+ * 1 MiB.
+ *
+ * @param profileDir Absolute profile directory.
+ * @param params `plugins/bundle-detail` params (`name`).
+ * @returns The document, or `none` when the package has no README.
+ * @throws {InstallError} For a bad request or an uninstalled package.
+ */
+export function readBundleDocument(profileDir: string, params: unknown): BundleDocument {
+  if (!isRecord(params)) throw new InstallError("plugins/bundle-detail params must be an object", null, "", { code: "invalid-spec" });
+  const value = params["name"];
+  if (typeof value !== "string" || value.trim() === "") {
+    throw new InstallError("plugins/bundle-detail name must be a non-empty string", null, "", { code: "invalid-spec" });
+  }
+  const name = value.trim();
+  if (installedManifest(profileDir, name) === undefined) {
+    throw new InstallError(`plugin-manager: ${name} is not installed`, null, "", { code: "invalid-spec" });
+  }
+  const directory = join(profileDir, "node_modules", ...name.split("/"));
+  for (const file of ["README.md", "readme.md", "README"]) {
+    try {
+      const markdown = readFileSync(join(directory, file), "utf8").slice(0, 1_000_000);
+      return { status: "found", origin: "readme", path: file, markdown };
+    } catch {
+      // Try the next conventional README name.
+    }
+  }
+  return { status: "none" };
+}
+
+/** What toggling one plugin row did. */
+export interface PluginChange {
+  /** Loader entry id. */
+  entryId: string;
+  /** Requested enablement. */
+  enabled: boolean;
+  /** Whether the patch changed. */
+  changed: boolean;
+}
+
+/**
+ * Write one row's enablement override into the profile's user patch.
+ *
+ * A map with only `id`/`disabled` is updated in place; otherwise a new override
+ * is appended. The Loader applies later patches, so the override wins without
+ * touching the bundle or home layers.
+ *
+ * @param profileDir Absolute profile directory.
+ * @param params `plugins/set-plugin-enabled` params (`entryId`, `enabled`).
+ * @returns The change.
+ * @throws {InstallError} For a bad request or a patch that is not a YAML sequence.
+ */
+export function setPluginSelection(profileDir: string, params: unknown): PluginChange {
+  if (!isRecord(params)) throw new InstallError("plugins/set-plugin-enabled params must be an object", null, "", { code: "invalid-spec" });
+  const value = params["entryId"];
+  if (typeof value !== "string" || value.trim() === "") {
+    throw new InstallError("plugins/set-plugin-enabled entryId must be a non-empty string", null, "", { code: "invalid-spec" });
+  }
+  const entryId = value.trim();
+  const enabled = params["enabled"];
+  if (typeof enabled !== "boolean") {
+    throw new InstallError("plugins/set-plugin-enabled enabled must be a boolean", null, "", { code: "invalid-spec" });
+  }
+  const filename = join(profileDir, "cordis.patch.yml");
+  let text = "[]\n";
+  try {
+    text = readFileSync(filename, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+  }
+  const document = parseDocument(text, {
+    customTags: [{ tag: "tag:yaml.org,2002:js", resolve: (source: string) => source }],
+  });
+  const parseError = document.errors[0];
+  if (parseError !== undefined) throw new InstallError(`plugin-manager: ${parseError.message}`, null, "", { code: "invalid-spec" });
+  if (!isSeq(document.contents)) {
+    throw new InstallError("plugin-manager: the profile patch must be a YAML sequence", null, "", { code: "invalid-spec" });
+  }
+  const items = document.contents.items;
+  let target = -1;
+  for (let index = items.length - 1; index >= 0; index -= 1) {
+    const item = items[index];
+    if (!isMap(item) || document.getIn([index, "id"]) !== entryId || item.has("insert")) continue;
+    const keys = item.items.map(pair => (pair.key as { value?: unknown }).value);
+    if (keys.every(key => key === "id" || key === "disabled")) {
+      target = index;
+      break;
+    }
+  }
+  const desired = !enabled;
+  if (target >= 0) {
+    if (document.getIn([target, "disabled"]) === desired) {
+      return { entryId, enabled, changed: false };
+    }
+    document.setIn([target, "disabled"], desired);
+  } else {
+    items.push(document.createNode({ id: entryId, disabled: desired }) as unknown as (typeof items)[number]);
+  }
+  writeFileSync(filename, document.toString());
+  return { entryId, enabled, changed: true };
+}
+
+/**
+ * Inspect one install spec before installing it.
+ *
+ * Path specs read the local package manifest and check the bundle declaration.
+ * Registry/git/tarball specs are accepted without a registry lookup (`bundle`
+ * is null), so the install's own validation remains authoritative.
+ *
+ * @param profileDir Absolute profile directory.
+ * @param params `plugins/inspect` params (`spec`).
+ * @returns The oracle's inspection union.
+ * @throws {InstallError} Only for malformed params.
+ */
+export function inspectInstallSpec(profileDir: string, params: unknown): unknown {
+  if (!isRecord(params)) throw new InstallError("plugins/inspect params must be an object", null, "", { code: "invalid-spec" });
+  const value = params["spec"];
+  if (typeof value !== "string" || value.trim() === "") {
+    throw new InstallError("plugins/inspect spec must be a non-empty string", null, "", { code: "invalid-spec" });
+  }
+  const spec = value.trim();
+  let parsed: ParsedInstallSpec;
+  try {
+    parsed = parseInstallSpec(spec);
+  } catch (error) {
+    if (error instanceof InvalidInstallSpecError) {
+      return { status: "refused", problem: "invalid-spec", reason: error.message };
+    }
+    throw error;
+  }
+  const manifest = readProfileManifest(profileDir);
+  const known = new Set([...profileBundles(manifest), ...directDependencyNames(manifest)]);
+  if (parsed.kind === "registry") {
+    if (known.has(parsed.name)) {
+      return { status: "refused", problem: "already-installed", reason: `${parsed.name} is already installed` };
+    }
+    return { status: "accepted", kind: "registry", name: parsed.name, bundle: null, registry: null };
+  }
+  if (parsed.kind === "path") {
+    const directory = isAbsolute(parsed.path) ? parsed.path : resolve(profileDir, parsed.path);
+    let packageManifest: Record<string, unknown>;
+    try {
+      packageManifest = JSON.parse(readFileSync(join(directory, "package.json"), "utf8")) as Record<string, unknown>;
+    } catch (error) {
+      return { status: "refused", problem: "not-a-package", reason: `no readable package.json at the path: ${String(error)}` };
+    }
+    const name = typeof packageManifest["name"] === "string" ? packageManifest["name"] : undefined;
+    if (name === undefined) return { status: "refused", problem: "not-a-package", reason: "the package.json names no package" };
+    if (known.has(name)) return { status: "refused", problem: "already-installed", reason: `${name} is already installed` };
+    if (!declaresBundle(packageManifest)) {
+      return { status: "refused", problem: "not-a-bundle", reason: `${name} declares no dsh.bundle` };
+    }
+    return {
+      status: "accepted",
+      kind: "path",
+      name,
+      ...(typeof packageManifest["version"] === "string" ? { version: packageManifest["version"] } : {}),
+      ...(typeof packageManifest["description"] === "string" ? { description: packageManifest["description"] } : {}),
+      bundle: true,
+      registry: null,
+    };
+  }
+  if (parsed.kind === "git") {
+    return { status: "accepted", kind: "git", bundle: null, registry: null, host: parsed.host };
+  }
+  if (parsed.path !== undefined && !existsSync(parsed.path)) {
+    return { status: "refused", problem: "not-a-package", reason: "the tarball does not exist" };
+  }
+  return {
+    status: "accepted",
+    kind: "tarball",
+    bundle: null,
+    registry: null,
+    ...(parsed.host === undefined ? {} : { host: parsed.host }),
   };
 }

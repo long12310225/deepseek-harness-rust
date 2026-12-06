@@ -437,6 +437,108 @@ impl ScheduleRecord {
         }
     }
 
+    /// A copy whose committed occurrence is `at`, preserving every other
+    /// field. Used to frame a manual delivery at the delivery time.
+    #[must_use]
+    pub fn with_scheduled_at(&self, at: &str) -> Self {
+        match self {
+            Self::After {
+                id,
+                title,
+                prompt,
+                after_seconds,
+                ..
+            } => Self::After {
+                id: id.clone(),
+                title: title.clone(),
+                prompt: prompt.clone(),
+                after_seconds: *after_seconds,
+                scheduled_at: at.to_owned(),
+            },
+            Self::At {
+                id, title, prompt, ..
+            } => Self::At {
+                id: id.clone(),
+                title: title.clone(),
+                prompt: prompt.clone(),
+                scheduled_at: at.to_owned(),
+            },
+            Self::Every {
+                id,
+                title,
+                prompt,
+                every_seconds,
+                ..
+            } => Self::Every {
+                id: id.clone(),
+                title: title.clone(),
+                prompt: prompt.clone(),
+                every_seconds: *every_seconds,
+                scheduled_at: at.to_owned(),
+            },
+            Self::Daily {
+                id,
+                title,
+                prompt,
+                time,
+                time_zone,
+                ..
+            } => Self::Daily {
+                id: id.clone(),
+                title: title.clone(),
+                prompt: prompt.clone(),
+                time: time.clone(),
+                time_zone: time_zone.clone(),
+                scheduled_at: at.to_owned(),
+            },
+            Self::Weekly {
+                id,
+                title,
+                prompt,
+                time,
+                time_zone,
+                weekdays,
+                ..
+            } => Self::Weekly {
+                id: id.clone(),
+                title: title.clone(),
+                prompt: prompt.clone(),
+                time: time.clone(),
+                time_zone: time_zone.clone(),
+                weekdays: weekdays.clone(),
+                scheduled_at: at.to_owned(),
+            },
+            Self::Cron {
+                id,
+                title,
+                prompt,
+                expression,
+                time_zone,
+                ..
+            } => Self::Cron {
+                id: id.clone(),
+                title: title.clone(),
+                prompt: prompt.clone(),
+                expression: expression.clone(),
+                time_zone: time_zone.clone(),
+                scheduled_at: at.to_owned(),
+            },
+            Self::RRule {
+                id,
+                title,
+                prompt,
+                rrule,
+                ..
+            } => Self::RRule {
+                id: id.clone(),
+                title: title.clone(),
+                prompt: prompt.clone(),
+                rrule: rrule.clone(),
+                scheduled_at: at.to_owned(),
+            },
+        }
+    }
+
     /// The timing kind wire name.
     #[must_use]
     pub fn kind(&self) -> &'static str {

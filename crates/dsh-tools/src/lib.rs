@@ -323,6 +323,18 @@ pub trait PostToolPolicy: Send + Sync {
     fn decide(&self, call: &ToolCall, output: &ToolOutput) -> PostDecision;
 }
 
+/// Async post-execute policy for results that need I/O, such as spilling.
+#[async_trait::async_trait]
+pub trait AsyncPostToolPolicy: Send + Sync {
+    /// Decide one successful result with its execution context.
+    async fn decide(
+        &self,
+        call: &ToolCall,
+        output: &ToolOutput,
+        context: &ToolContext,
+    ) -> PostDecision;
+}
+
 /// Policy set for one execution.
 #[derive(Default, Clone)]
 pub struct ToolPipeline {
@@ -332,6 +344,8 @@ pub struct ToolPipeline {
     pub guards: Vec<Arc<dyn ToolGuard>>,
     /// Post-execute policies, in order.
     pub post: Vec<Arc<dyn PostToolPolicy>>,
+    /// Async post-execute policies, after the synchronous ones.
+    pub async_post: Vec<Arc<dyn AsyncPostToolPolicy>>,
     /// Approval resolver for `Ask` pre-dispatch decisions, when the host mounts
     /// an approval seam.
     pub approval: Option<Arc<dyn ApprovalGate>>,
@@ -344,6 +358,7 @@ impl std::fmt::Debug for ToolPipeline {
             .field("pre", &self.pre.len())
             .field("guards", &self.guards.len())
             .field("post", &self.post.len())
+            .field("async_post", &self.async_post.len())
             .field("approval", &self.approval.is_some())
             .finish()
     }
@@ -387,16 +402,38 @@ impl ToolExecutionResult {
 }
 
 /// Registered tools by name.
-#[derive(Default, Clone)]
+#[derive(Default)]
 pub struct ToolRegistry {
-    tools: BTreeMap<String, Arc<dyn Tool>>,
+    tools: std::sync::RwLock<BTreeMap<String, Arc<dyn Tool>>>,
+}
+
+impl Clone for ToolRegistry {
+    fn clone(&self) -> Self {
+        Self {
+            tools: std::sync::RwLock::new(self.read().clone()),
+        }
+    }
+}
+
+impl ToolRegistry {
+    fn read(&self) -> std::sync::RwLockReadGuard<'_, BTreeMap<String, Arc<dyn Tool>>> {
+        self.tools
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn write(&self) -> std::sync::RwLockWriteGuard<'_, BTreeMap<String, Arc<dyn Tool>>> {
+        self.tools
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
 }
 
 impl std::fmt::Debug for ToolRegistry {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter
             .debug_struct("ToolRegistry")
-            .field("tools", &self.tools.keys().collect::<Vec<_>>())
+            .field("tools", &self.read().keys().collect::<Vec<_>>())
             .finish()
     }
 }
@@ -409,40 +446,41 @@ impl ToolRegistry {
     }
 
     /// Register a tool, rejecting duplicates and unsupported schemas.
-    pub fn register(&mut self, tool: Arc<dyn Tool>) -> Result<(), String> {
+    pub fn register(&self, tool: Arc<dyn Tool>) -> Result<(), String> {
         let name = tool.name().to_owned();
-        if self.tools.contains_key(&name) {
-            return Err(format!("duplicate tool {name}"));
-        }
         assert_supported_json_schema(&tool.parameters())
             .map_err(|violations| format!("tool {name} parameters: {}", violations.join("; ")))?;
         assert_supported_json_schema(&tool.output_schema())
             .map_err(|violations| format!("tool {name} output: {}", violations.join("; ")))?;
-        self.tools.insert(name, tool);
+        let mut tools = self.write();
+        if tools.contains_key(&name) {
+            return Err(format!("duplicate tool {name}"));
+        }
+        tools.insert(name, tool);
         Ok(())
     }
 
     /// Remove a tool.
-    pub fn remove(&mut self, name: &str) -> Option<Arc<dyn Tool>> {
-        self.tools.remove(name)
+    pub fn remove(&self, name: &str) -> Option<Arc<dyn Tool>> {
+        self.write().remove(name)
     }
 
     /// Resolve a tool by name.
     #[must_use]
     pub fn get(&self, name: &str) -> Option<Arc<dyn Tool>> {
-        self.tools.get(name).cloned()
+        self.read().get(name).cloned()
     }
 
     /// Names in stable order.
     #[must_use]
     pub fn names(&self) -> Vec<String> {
-        self.tools.keys().cloned().collect()
+        self.read().keys().cloned().collect()
     }
 
     /// Model-facing schemas in name order.
     #[must_use]
     pub fn schemas(&self) -> Vec<ToolSchema> {
-        self.tools
+        self.read()
             .values()
             .map(|tool| ToolSchema {
                 defer_loading: if tool.defer_loading() {
@@ -464,7 +502,8 @@ impl ToolRegistry {
         context: &ToolContext,
         pipeline: &ToolPipeline,
     ) -> ToolExecutionResult {
-        let Some(tool) = self.tools.get(&call.name).cloned() else {
+        let tool = self.read().get(&call.name).cloned();
+        let Some(tool) = tool else {
             return failure(
                 "UNKNOWN_TOOL",
                 format!("unknown tool \"{}\"", call.name),
@@ -526,24 +565,15 @@ impl ToolRegistry {
             }
         };
         for policy in &pipeline.post {
-            match policy.decide(&call, &output) {
-                PostDecision::Accept { content, value } => {
-                    if let Some(content) = content {
-                        output.content = content;
-                    }
-                    if let Some(value) = value {
-                        output.value = value;
-                    }
-                }
-                PostDecision::Block { feedback, code } => {
-                    return ToolExecutionResult::Failure(ToolFailure {
-                        error: ToolError::new(
-                            code.unwrap_or_else(|| "BLOCKED".to_owned()),
-                            "tool result blocked",
-                        ),
-                        content: feedback,
-                    });
-                }
+            if let Some(failure) = apply_post(policy.decide(&call, &output), &mut output) {
+                return ToolExecutionResult::Failure(failure);
+            }
+        }
+        for policy in &pipeline.async_post {
+            if let Some(failure) =
+                apply_post(policy.decide(&call, &output, context).await, &mut output)
+            {
+                return ToolExecutionResult::Failure(failure);
             }
         }
         if let Err(violations) = validate_json_schema_value(&tool.output_schema(), &output.value) {
@@ -563,6 +593,27 @@ impl ToolRegistry {
 
 fn text_content(text: &str) -> Value {
     serde_json::json!({"type": "text", "text": text})
+}
+
+fn apply_post(decision: PostDecision, output: &mut ToolOutput) -> Option<ToolFailure> {
+    match decision {
+        PostDecision::Accept { content, value } => {
+            if let Some(content) = content {
+                output.content = content;
+            }
+            if let Some(value) = value {
+                output.value = value;
+            }
+            None
+        }
+        PostDecision::Block { feedback, code } => Some(ToolFailure {
+            error: ToolError::new(
+                code.unwrap_or_else(|| "BLOCKED".to_owned()),
+                "tool result blocked",
+            ),
+            content: feedback,
+        }),
+    }
 }
 
 fn failure(code: &str, message: String, reason: Option<String>) -> ToolExecutionResult {
@@ -787,7 +838,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_ask_without_a_gate_denies_with_the_oracle_fallback() {
-        let mut registry = ToolRegistry::new();
+        let registry = ToolRegistry::new();
         registry.register(Arc::new(Echo)).expect("register");
         let guard = Arc::new(CountingGuard::default());
         let mut pipeline = ToolPipeline::default();
@@ -819,7 +870,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_ask_forwards_its_reason_as_the_denial() {
-        let mut registry = ToolRegistry::new();
+        let registry = ToolRegistry::new();
         registry.register(Arc::new(Echo)).expect("register");
         let mut pipeline = ToolPipeline::default();
         pipeline.pre.push(Arc::new(Ask {
@@ -841,7 +892,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_agent_less_ask_is_refused_before_the_gate_is_consulted() {
-        let mut registry = ToolRegistry::new();
+        let registry = ToolRegistry::new();
         registry.register(Arc::new(Echo)).expect("register");
         let gate = RecordingGate::answering(ApprovalAnswer::AllowedOnce);
         let mut pipeline = ToolPipeline::default();
@@ -866,7 +917,7 @@ mod tests {
 
     #[tokio::test]
     async fn allowed_once_runs_the_call_and_its_guards() {
-        let mut registry = ToolRegistry::new();
+        let registry = ToolRegistry::new();
         registry.register(Arc::new(Echo)).expect("register");
         let gate = RecordingGate::answering(ApprovalAnswer::AllowedOnce);
         let guard = Arc::new(CountingGuard::default());
@@ -918,7 +969,7 @@ mod tests {
                 "tool \"echo\" requires approval, but no approval channel is available",
             ),
         ] {
-            let mut registry = ToolRegistry::new();
+            let registry = ToolRegistry::new();
             registry.register(Arc::new(Echo)).expect("register");
             let mut pipeline = ToolPipeline::default();
             pipeline.pre.push(Arc::new(Ask::bare()));
@@ -939,7 +990,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_caller_cancellation_overtakes_a_cancelled_answer() {
-        let mut registry = ToolRegistry::new();
+        let registry = ToolRegistry::new();
         registry.register(Arc::new(Echo)).expect("register");
         let mut pipeline = ToolPipeline::default();
         pipeline.pre.push(Arc::new(Ask::bare()));
@@ -961,7 +1012,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_gate_failure_is_a_structured_failure() {
-        let mut registry = ToolRegistry::new();
+        let registry = ToolRegistry::new();
         registry.register(Arc::new(Echo)).expect("register");
         let mut pipeline = ToolPipeline::default();
         pipeline.pre.push(Arc::new(Ask::bare()));
@@ -984,7 +1035,7 @@ mod tests {
 
     #[tokio::test]
     async fn guards_do_not_run_after_a_pre_denial() {
-        let mut registry = ToolRegistry::new();
+        let registry = ToolRegistry::new();
         registry.register(Arc::new(Echo)).expect("register");
         let guard = Arc::new(CountingGuard::default());
         let mut pipeline = ToolPipeline::default();
@@ -1005,7 +1056,7 @@ mod tests {
 
     #[tokio::test]
     async fn registry_executes_and_validates() {
-        let mut registry = ToolRegistry::new();
+        let registry = ToolRegistry::new();
         registry.register(Arc::new(Echo)).expect("register");
         assert!(registry.register(Arc::new(Echo)).is_err());
         assert_eq!(registry.names(), vec!["echo"]);
@@ -1031,9 +1082,65 @@ mod tests {
         ));
     }
 
+    struct AsyncMark;
+
+    #[async_trait::async_trait]
+    impl AsyncPostToolPolicy for AsyncMark {
+        async fn decide(
+            &self,
+            _call: &ToolCall,
+            output: &ToolOutput,
+            context: &ToolContext,
+        ) -> PostDecision {
+            assert_eq!(context.working_dir, PathBuf::from("/tmp"));
+            let text = output.content[0]["text"].as_str().unwrap_or_default();
+            PostDecision::Accept {
+                content: Some(vec![json!({"type": "text", "text": format!("{text}!")})]),
+                value: None,
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_shared_registry_accepts_dynamic_registration() {
+        let registry = Arc::new(ToolRegistry::new());
+        let shared = Arc::clone(&registry);
+        shared.register(Arc::new(Echo)).expect("register");
+        assert_eq!(registry.names(), vec!["echo".to_owned()]);
+        let result = registry
+            .execute(
+                ToolCall::new("call_1", "echo", json!({"text": "hi"})),
+                &context(),
+                &ToolPipeline::default(),
+            )
+            .await;
+        assert!(matches!(result, ToolExecutionResult::Success(_)));
+        assert!(shared.remove("echo").is_some());
+        assert!(registry.names().is_empty());
+    }
+
+    #[tokio::test]
+    async fn async_post_policies_run_after_sync_policies() {
+        let registry = ToolRegistry::new();
+        registry.register(Arc::new(Echo)).expect("register");
+        let mut pipeline = ToolPipeline::default();
+        pipeline.async_post.push(Arc::new(AsyncMark));
+        let result = registry
+            .execute(
+                ToolCall::new("call_1", "echo", json!({"text": "hi"})),
+                &context(),
+                &pipeline,
+            )
+            .await;
+        let ToolExecutionResult::Success(success) = result else {
+            panic!("expected success");
+        };
+        assert_eq!(success.content[0]["text"], "hi!");
+    }
+
     #[tokio::test]
     async fn pre_and_post_policies_win() {
-        let mut registry = ToolRegistry::new();
+        let registry = ToolRegistry::new();
         registry.register(Arc::new(Echo)).expect("register");
         let mut pipeline = ToolPipeline::default();
         pipeline.pre.push(Arc::new(Deny));

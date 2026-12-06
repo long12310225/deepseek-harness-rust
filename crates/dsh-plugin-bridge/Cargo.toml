@@ -21,5 +21,10 @@ tokio-util.workspace = true
 
 [dev-dependencies]
 async-trait.workspace = true
+axum.workspace = true
+base64 = "0.22"
+flate2 = "1"
+sha2.workspace = true
+tar = "0.4"
 tempfile.workspace = true
 tokio.workspace = true

@@ -213,6 +213,28 @@ impl PlatformCaller {
         self.send(request).await
     }
 
+    /// `GET {origin}{path}` carrying the account token (profile and wallet reads).
+    ///
+    /// # Errors
+    ///
+    /// Propagates the classified protocol failure.
+    pub async fn get_account(
+        &self,
+        path: &str,
+        token: &str,
+        headers: &BTreeMap<String, String>,
+    ) -> Result<Value, AccountError> {
+        let mut headers = headers.clone();
+        headers.insert(ACCOUNT_TOKEN_HEADER.to_owned(), token.to_owned());
+        let request = PlatformRequest {
+            method: HttpMethod::Get,
+            url: format!("{}{path}", self.origin),
+            headers,
+            body: None,
+        };
+        self.send(request).await
+    }
+
     /// Send one request and classify its answer.
     ///
     /// # Errors

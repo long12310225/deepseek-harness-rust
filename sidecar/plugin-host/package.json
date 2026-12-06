@@ -20,7 +20,8 @@
   "dependencies": {
     "@deepseek-ai/cordis": "4.2.0-alpha.2",
     "@deepseek-ai/cordis-plugin-include": "1.2.0-alpha.2",
-    "@deepseek-ai/cordis-plugin-loader": "1.2.0-alpha.2"
+    "@deepseek-ai/cordis-plugin-loader": "1.2.0-alpha.2",
+    "yaml": "^2.9.1"
   },
   "devDependencies": {
     "@types/node": "^24.0.0",

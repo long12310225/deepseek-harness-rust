@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-notify-update-ready"
+description = "Enables the notify_update_ready command without any pre-configured scope."
+commands.allow = ["notify_update_ready"]
+
+[[permission]]
+identifier = "deny-notify-update-ready"
+description = "Denies the notify_update_ready command without any pre-configured scope."
+commands.deny = ["notify_update_ready"]

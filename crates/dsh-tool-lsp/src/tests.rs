@@ -400,7 +400,7 @@ mod tool_tests {
         let tool = LspTool::new(registry, LspToolConfig::default()).expect("tool");
         assert_eq!(tool.timeout_ms(), Some(60_000));
         assert!(!LSP_PROMPT_TEXT.is_empty());
-        let mut tools = ToolRegistry::new();
+        let tools = ToolRegistry::new();
         tools.register(Arc::new(tool)).expect("schema");
         assert_eq!(tools.names(), vec!["lsp".to_owned()]);
     }

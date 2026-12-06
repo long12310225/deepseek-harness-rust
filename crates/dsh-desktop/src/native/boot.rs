@@ -82,6 +82,105 @@ pub fn boot_failure(message: Option<&Value>, main_frame: bool) -> Result<String,
     }
 }
 
+/// The script that installs the restricted `dshDesktop` product API.
+///
+/// The Linux shell has no native shortcut collector, so its keyboard capability
+/// is a no-op subscription; the client's DOM adapter still dispatches Linux
+/// gestures. The presence of the capability is required for the desktop
+/// runtime to mount its shortcuts service.
+#[must_use]
+pub fn desktop_api_script() -> String {
+    "(() => { const api = globalThis.dshDesktop ?? (globalThis.dshDesktop = {}); \
+api.protocolVersion = 1; \
+if (!api.keyboard) api.keyboard = { subscribe: () => () => {}, closeWindow: () => Promise.resolve() }; \
+const tauri = globalThis.__TAURI__; \
+if (tauri && tauri.core && typeof tauri.core.invoke === 'function') { \
+  const invoke = tauri.core.invoke; \
+  if (!api.openExternal) api.openExternal = (url) => invoke('open_external', { url }); \
+  if (!api.deviceInfo) api.deviceInfo = () => invoke('device_info'); \
+  if (!api.clipboard) api.clipboard = { read: () => invoke('clipboard_read'), write: (text) => invoke('clipboard_write', { text }) }; \
+  if (!api.window) api.window = { state: () => invoke('window_state'), quit: () => invoke('app_quit'), minimize: () => invoke('window_minimize'), toggleMaximize: () => invoke('window_toggle_maximize'), setFullscreen: (fullscreen) => invoke('window_set_fullscreen', { fullscreen }), close: () => invoke('window_close') }; \
+  if (!api.fileActions) api.fileActions = { save: (request) => invoke('file_save', { request }), readClipboardImage: (url) => invoke('read_url_bytes', { url }).then((r) => ({ bytes: new Uint8Array(r.bytes), mediaType: r.mediaType })) }; \
+  if (!api.shortcuts) api.shortcuts = (() => { \
+    let state = null; let definitions = []; \
+    return { \
+      get: (catalog) => { definitions = Array.isArray(catalog) ? catalog : []; \
+        return invoke('shortcuts_get', { definitions }).then((snapshot) => { state = snapshot; return snapshot; }); }, \
+      edit: async (edit, expected) => { \
+        const result = await invoke('shortcuts_edit', { definitions, edit, revision: expected }); \
+        state = result.snapshot; \
+        return result; \
+      }, \
+      recording: () => Promise.resolve(), \
+      subscribe: () => () => {}, \
+    }; \
+  })(); \
+} })();"
+        .to_owned()
+}
+
+/// The script that installs the onboarding bridge (`dshOnboarding`).
+///
+/// `setActive` drives the window minimum while the introduction covers the
+/// workspace; `hasApiKey` lets the desktop introduction detect an API-key login
+/// through the native credential store.
+#[must_use]
+pub fn onboarding_script() -> String {
+    "(() => { const tauri = globalThis.__TAURI__; \
+if (!tauri || !tauri.core || typeof tauri.core.invoke !== 'function') return; \
+const onboarding = globalThis.dshOnboarding ?? (globalThis.dshOnboarding = {}); \
+if (!onboarding.setActive) onboarding.setActive = (active) => { void tauri.core.invoke('set_onboarding_active', { active }); }; \
+if (!onboarding.hasApiKey) onboarding.hasApiKey = () => tauri.core.invoke('onboarding_has_api_key'); \
+})();"
+        .to_owned()
+}
+
+/// The style element the Linux terminal appearance override installs.
+pub const TERMINAL_APPEARANCE_STYLE_ID: &str = "dsh-terminal-appearance";
+
+/// The script that fixes the Linux terminal font and draws its cursor as a line.
+///
+/// The sidebar terminal appends its built-in `ui-monospace` stack to the theme
+/// font, and Linux fontconfig resolves that name to a proportional CJK face, so
+/// xterm's canvas metrics produce letter-spaced output and an oversized cell.
+/// The boot body variable makes the theme's first paint use the generic
+/// `monospace` face, which is the system's real monospace family; a user font
+/// choice still arrives through the theme snapshot after mount. The CSS draws
+/// the shipped block cursor as a 1px bar and keeps the cell's own colors, so the
+/// character under the cursor stays readable. Both are scoped to
+/// `html[data-platform="linux"]`.
+#[must_use]
+pub fn terminal_appearance_script() -> String {
+    const CSS: &str = "html[data-platform=\"linux\"] .xterm .xterm-rows .xterm-cursor.xterm-cursor-block,html[data-platform=\"linux\"] .xterm .xterm-rows .xterm-cursor.xterm-cursor-outline{background-color:var(--terminal-cursor-cell-background,transparent) !important;color:var(--terminal-cursor-cell-foreground,currentColor) !important;outline:none !important;animation:none !important;box-shadow:inset 1px 0 0 var(--terminal-cursor,currentColor) !important}";
+    format!(
+        "(() => {{ \
+const setTerminalFont = () => {{ \
+if (!document.body) return false; \
+document.body.style.setProperty('--dsh-font-family-terminal', {}); \
+return true; \
+}}; \
+if (!setTerminalFont()) {{ \
+const observer = new MutationObserver(() => {{ if (setTerminalFont()) observer.disconnect(); }}); \
+observer.observe(document, {{ childList: true, subtree: true }}); \
+}} \
+const css = {}; \
+const install = () => {{ \
+if (document.getElementById({})) return; \
+const root = document.head || document.documentElement; \
+if (!root) return; \
+const style = document.createElement('style'); \
+style.id = {}; \
+style.textContent = css; \
+root.appendChild(style); \
+}}; \
+if (!install()) window.addEventListener('DOMContentLoaded', install, {{ once: true }}); }})();",
+        js_string("monospace"),
+        js_string(CSS),
+        js_string(TERMINAL_APPEARANCE_STYLE_ID),
+        js_string(TERMINAL_APPEARANCE_STYLE_ID)
+    )
+}
+
 /// The script that marks `<html data-platform>` the way `markDocumentPlatform`
 /// does.
 #[must_use]
@@ -204,11 +303,48 @@ mod tests {
     }
 
     #[test]
+    fn installs_the_desktop_keyboard_capability() {
+        let script = desktop_api_script();
+        assert!(script.contains("globalThis.dshDesktop"));
+        assert!(script.contains("keyboard"));
+        assert!(script.contains("closeWindow"));
+        assert!(script.contains("globalThis.__TAURI__"));
+        assert!(script.contains("open_external"));
+        assert!(script.contains("device_info"));
+        assert!(script.contains("clipboard_read"));
+        assert!(script.contains("window_state"));
+        assert!(script.contains("window_toggle_maximize"));
+        assert!(script.contains("window_set_fullscreen"));
+    }
+
+    #[test]
+    fn installs_the_onboarding_bridge() {
+        let script = onboarding_script();
+        assert!(script.contains("globalThis.dshOnboarding"));
+        assert!(script.contains("set_onboarding_active"));
+        assert!(script.contains("onboarding_has_api_key"));
+    }
+
+    #[test]
     fn marks_the_document_platform() {
         assert_eq!(
             platform_marker_script("win32"),
             "(() => { const mark = () => { const root = document.documentElement; if (root) root.dataset.platform = \"win32\"; }; if (document.documentElement) mark(); else window.addEventListener('DOMContentLoaded', mark, { once: true }); })();"
         );
+    }
+
+    #[test]
+    fn draws_the_linux_terminal_cursor_as_a_line() {
+        let script = terminal_appearance_script();
+        assert!(script.contains(TERMINAL_APPEARANCE_STYLE_ID));
+        assert!(script.contains("data-platform=\\\"linux\\\""));
+        assert!(script.contains("--dsh-font-family-terminal"));
+        assert!(script.contains("monospace"));
+        assert!(script.contains("xterm-cursor-block"));
+        assert!(script.contains("xterm-cursor-outline"));
+        assert!(script.contains("box-shadow:inset 1px 0 0"));
+        assert!(script.contains("!important"));
+        assert!(script.contains("DOMContentLoaded"));
     }
 
     #[test]

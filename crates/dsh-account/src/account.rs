@@ -64,12 +64,13 @@ use tokio::time::Instant;
 
 use crate::callback::CallbackReply;
 use crate::config::{AccountConfig, ResolvedAccountConfig};
+use crate::details::{failed, project_balance, project_profile};
 use crate::error::{AccountError, AccountErrorCode};
 use crate::logout::{LogoutRetryPolicy, revoke_account};
 use crate::pkce::{Pkce, constant_time_eq};
 use crate::protocol::{
-    ACCOUNT_TOKEN_HEADER, AUTHORIZE_PATH, AUTHORIZED_PATH, CALLBACK_PATH, PlatformCaller,
-    json_object, parse_exchange, parse_initialization,
+    ACCOUNT_TOKEN_HEADER, AUTHORIZE_PATH, AUTHORIZED_PATH, CALLBACK_PATH, CURRENT_USER_PATH,
+    PlatformCaller, USER_SUMMARY_PATH, json_object, parse_exchange, parse_initialization,
 };
 use crate::signal::RevocationSignal;
 use crate::store::GrantStore;
@@ -370,6 +371,82 @@ impl DeepSeekAccount {
         self.store()
             .describe_record(&grant_key())
             .map_err(AccountError::from)
+    }
+
+    /// Read the Platform profile for the signed-in account, or `None` while
+    /// signed out. An unauthorized token expires the stored grant first.
+    ///
+    /// # Errors
+    ///
+    /// Fails with `storage` for an unreadable record and `protocol` for a grant
+    /// issued by another origin; a malformed Platform payload is `failed`.
+    pub async fn get_profile(
+        &self,
+        client: &AccountClientMetadata,
+    ) -> Result<Option<Value>, AccountError> {
+        Ok(match self.read_detail(CURRENT_USER_PATH, client).await? {
+            Some(value) if !value.is_null() => Some(project_profile(&value)),
+            Some(_) => Some(failed()),
+            None => None,
+        })
+    }
+
+    /// Read recharge and bonus wallets for the signed-in account, or `None`.
+    ///
+    /// # Errors
+    ///
+    /// See [`Self::get_profile`].
+    pub async fn get_balance(
+        &self,
+        client: &AccountClientMetadata,
+    ) -> Result<Option<Value>, AccountError> {
+        Ok(match self.read_detail(USER_SUMMARY_PATH, client).await? {
+            Some(value) if !value.is_null() => Some(project_balance(&value)),
+            Some(_) => Some(failed()),
+            None => None,
+        })
+    }
+
+    fn read_current_grant(&self) -> Result<Option<StoredGrant>, AccountError> {
+        let Some(grant) = self.describe_grant()? else {
+            return Ok(None);
+        };
+        if grant.issuer != self.config().platform_origin {
+            return Err(AccountError::protocol());
+        }
+        Ok(Some(grant))
+    }
+
+    fn detail_headers(&self, client: &AccountClientMetadata) -> BTreeMap<String, String> {
+        let mut headers = self.config().account_request_headers.clone();
+        headers.extend(platform_client_headers(
+            self.config().desktop_platform,
+            client,
+        ));
+        headers
+    }
+
+    async fn read_detail(
+        &self,
+        path: &str,
+        client: &AccountClientMetadata,
+    ) -> Result<Option<Value>, AccountError> {
+        let Some(grant) = self.read_current_grant()? else {
+            return Ok(None);
+        };
+        match self
+            .caller()
+            .get_account(path, &grant.token, &self.detail_headers(client))
+            .await
+        {
+            Ok(value) => Ok(Some(value)),
+            Err(error) if error.code == AccountErrorCode::Expired => {
+                self.reject_token(&grant.token).await?;
+                Ok(None)
+            }
+            Err(error) if error.code == AccountErrorCode::Storage => Err(error),
+            Err(_) => Ok(Some(Value::Null)),
+        }
     }
 
     fn view(&self) -> Result<AccountView, AccountError> {

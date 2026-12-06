@@ -7,8 +7,10 @@
 //! over a session-log directory plus the SQLite index, and [`MemorySessions`] is
 //! the in-process implementation the protocol tests drive.
 
-use dsh_session::{SessionArtifact, SessionEvent, SessionStore, SurfaceOp};
+use dsh_session::{SessionArtifact, SessionEvent, SessionHeader, SessionStore, SurfaceOp};
 use dsh_session_query::{SessionIndex, SessionPointer};
+use dsh_types::SessionId;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -87,6 +89,166 @@ pub struct PromptRequest {
     pub client_time_zone: Option<String>,
 }
 
+/// The configured maximum title size in UTF-8 bytes (`maxTitleBytes: 80`).
+pub const SESSION_TITLE_MAX_BYTES: usize = 80;
+
+fn is_control(character: char) -> bool {
+    matches!(character, '\u{00}'..='\u{08}' | '\u{0B}'..='\u{0C}' | '\u{0E}'..='\u{1F}' | '\u{7F}'..='\u{9F}')
+}
+
+fn is_directional(character: char) -> bool {
+    matches!(
+        character,
+        '\u{200B}'
+            | '\u{200E}'..='\u{200F}'
+            | '\u{202A}'..='\u{202E}'
+            | '\u{2060}'..='\u{2064}'
+            | '\u{2066}'..='\u{206F}'
+            | '\u{FEFF}'
+    )
+}
+
+fn clean_title(input: &str) -> String {
+    let mut cleaned = String::new();
+    let mut chars = input.chars().peekable();
+    while let Some(character) = chars.next() {
+        match character {
+            '\u{1B}' => match chars.peek().copied() {
+                Some(']') => {
+                    // OSC: skip through BEL or ST.
+                    chars.next();
+                    while let Some(next) = chars.next() {
+                        if next == '\u{07}' {
+                            break;
+                        }
+                        if next == '\u{1B}' && chars.peek() == Some(&'\\') {
+                            chars.next();
+                            break;
+                        }
+                    }
+                }
+                Some('[') => {
+                    // CSI: skip parameters/intermediates and the final byte.
+                    chars.next();
+                    for next in chars.by_ref() {
+                        if ('@'..='~').contains(&next) {
+                            break;
+                        }
+                    }
+                }
+                _ => {
+                    chars.next();
+                }
+            },
+            '\u{9D}' => {
+                for next in chars.by_ref() {
+                    if next == '\u{07}' || next == '\u{9C}' {
+                        break;
+                    }
+                }
+            }
+            '\u{9B}' => {
+                for next in chars.by_ref() {
+                    if ('@'..='~').contains(&next) {
+                        break;
+                    }
+                }
+            }
+            other if is_control(other) || is_directional(other) => {}
+            other => cleaned.push(other),
+        }
+    }
+    let mut collapsed = String::with_capacity(cleaned.len());
+    for character in cleaned.chars() {
+        if character.is_whitespace() {
+            if !collapsed.is_empty() && !collapsed.ends_with(' ') {
+                collapsed.push(' ');
+            }
+        } else {
+            collapsed.push(character);
+        }
+    }
+    collapsed.trim().to_owned()
+}
+
+fn truncate_title_bytes(input: &str, max_bytes: usize) -> String {
+    if input.len() <= max_bytes {
+        return input.to_owned();
+    }
+    let mut used = 0;
+    let mut output = String::new();
+    for character in input.chars() {
+        let bytes = character.len_utf8();
+        if used + bytes > max_bytes {
+            break;
+        }
+        output.push(character);
+        used += bytes;
+    }
+    output.trim_end().to_owned()
+}
+
+/// Normalize one accepted Session title (`normalizeSessionTitle`).
+#[must_use]
+pub fn normalize_session_title(input: &str, max_bytes: usize) -> String {
+    let cleaned = clean_title(input);
+    truncate_title_bytes(&cleaned, max_bytes)
+}
+
+/// One `session/create` request after the dispatcher resolved the location.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CreateSessionRequest {
+    /// Requested blank Session to reuse, or the identity of a new Session.
+    pub session_id: Option<String>,
+    /// Directory the Session owns.
+    pub cwd: String,
+    /// Agent preset the caller requested.
+    pub agent_preset: Option<String>,
+}
+
+/// One accepted `session/create` answer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CreatedSession {
+    /// The created or reused Session identity.
+    pub session_id: String,
+    /// Preset the Session runs, when one was recorded.
+    pub agent_preset: Option<String>,
+}
+
+/// One accepted `session/rename` answer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RenamedSession {
+    /// Normalized accepted title.
+    pub title: String,
+    /// Durable event sequence of the title event.
+    pub seq: u64,
+}
+
+/// One Session search hit.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionSearchItem {
+    /// Session that owns the matched message.
+    pub session_id: String,
+    /// Bounded snippet, with `[` `]` around matched terms when the index provides them.
+    pub snippet: String,
+}
+
+/// One Session search result page.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionSearchValue {
+    /// Matched messages, best first.
+    pub items: Vec<SessionSearchItem>,
+    /// Whether more matches exist beyond this page.
+    pub has_more: bool,
+}
+
+/// The configured maximum Session search query length.
+pub const SESSION_SEARCH_QUERY_MAX_UTF16: usize = 500;
+/// The maximum number of Session search results.
+pub const SESSION_SEARCH_RESULT_LIMIT: usize = 20;
+
 /// Why a [`SessionSource`] call failed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SessionFailure {
@@ -138,6 +300,121 @@ pub trait SessionSource: Send + Sync {
     /// Returns [`SessionFailure`] when the Session is unknown, the request is
     /// not acceptable, or the log cannot be written.
     fn prompt(&self, request: &PromptRequest) -> Result<Option<SessionEvent>, SessionFailure>;
+
+    /// Cancel the running Agent turn for one Session.
+    ///
+    /// # Errors
+    ///
+    /// The source cannot cancel turns or the Session is unknown.
+    fn cancel(&self, _session_id: &str) -> Result<(), SessionFailure> {
+        Err(SessionFailure::new(
+            "gateway/invocation-unavailable",
+            "this host cannot cancel turns: no live turn runner is composed",
+            json!({}),
+        ))
+    }
+
+    /// Append the permission preset and its two canonical knob events.
+    ///
+    /// # Errors
+    ///
+    /// The source cannot write Session knobs or the Session is unknown.
+    fn select_permission(&self, _session_id: &str, _preset: &str) -> Result<(), SessionFailure> {
+        Err(SessionFailure::new(
+            "gateway/invocation-unavailable",
+            "this host cannot switch permissions: no appendable Session source is composed",
+            json!({}),
+        ))
+    }
+
+    /// Append one durable `model/selection` event to a live Session.
+    ///
+    /// # Errors
+    ///
+    /// The source cannot append model selections or the Session is unknown.
+    fn select_model(&self, _session_id: &str, _selection: &Value) -> Result<(), SessionFailure> {
+        Err(SessionFailure::new(
+            "gateway/invocation-unavailable",
+            "this host cannot select a model: no appendable Session source is composed",
+            json!({}),
+        ))
+    }
+
+    /// Create or reuse one Session.
+    ///
+    /// # Errors
+    ///
+    /// The source does not compose a Session service, or the log cannot be written.
+    fn create(&self, _request: &CreateSessionRequest) -> Result<CreatedSession, SessionFailure> {
+        Err(SessionFailure::new(
+            "gateway/invocation-unavailable",
+            "this host cannot create a Session: no agent session service is composed",
+            json!({}),
+        ))
+    }
+
+    /// Normalize and append one user-owned title.
+    ///
+    /// # Errors
+    ///
+    /// Unknown Session, empty title, or a log write failure.
+    fn rename(&self, _session_id: &str, _title: &str) -> Result<RenamedSession, SessionFailure> {
+        Err(SessionFailure::new(
+            "gateway/invocation-unavailable",
+            "this host cannot rename a Session: no session service is composed",
+            json!({}),
+        ))
+    }
+
+    /// Search visible message content.
+    ///
+    /// # Errors
+    ///
+    /// The source cannot search or the query cannot be indexed.
+    fn search(&self, _query: &str, _limit: usize) -> Result<SessionSearchValue, SessionFailure> {
+        Err(SessionFailure::new(
+            "gateway/internal",
+            "session search is unavailable: no session index is composed",
+            json!({}),
+        ))
+    }
+
+    /// Fork one Session prefix into a new Session.
+    ///
+    /// # Errors
+    ///
+    /// The source is unknown, the cut exceeds the log, or the child cannot be
+    /// written.
+    fn fork(
+        &self,
+        _session_id: &str,
+        _at_seq: Option<u64>,
+        _origin: Option<&str>,
+    ) -> Result<String, SessionFailure> {
+        Err(SessionFailure::new(
+            "gateway/invocation-unavailable",
+            "this host cannot fork a Session: no session service is composed",
+            json!({}),
+        ))
+    }
+
+    /// Append one log-only event to a Session.
+    ///
+    /// # Errors
+    ///
+    /// The Session is unknown or the log cannot be written.
+    fn append_event(
+        &self,
+        _session_id: &str,
+        _event_type: &str,
+        _data: Value,
+    ) -> Result<SessionEvent, SessionFailure> {
+        Err(SessionFailure::new(
+            "gateway/invocation-unavailable",
+            "this host cannot append Session events: no session service is composed",
+            json!({}),
+        ))
+    }
 }
 
 /// `SessionWireHeader` projection of one log header.
@@ -237,6 +514,18 @@ pub fn artifact_cursor(artifact: &SessionArtifact) -> u64 {
         .map_or(0, |event| event.seq.get().saturating_add(1))
 }
 
+/// Inclusive log cursor of one artifact: its last event seq, or `-1` when empty.
+///
+/// The Client journal treats a cursor as the inclusive last durable sequence, so
+/// an opening page's tail must equal this value and `throughSeq` selects events
+/// up to and including it.
+#[must_use]
+pub fn artifact_seq(artifact: &SessionArtifact) -> i64 {
+    artifact.events.last().map_or(-1, |event| {
+        i64::try_from(event.seq.get()).unwrap_or(i64::MAX)
+    })
+}
+
 /// Whether one artifact still holds no durable user message.
 #[must_use]
 pub fn artifact_is_blank(artifact: &SessionArtifact) -> bool {
@@ -273,6 +562,103 @@ pub fn summary_of(artifact: &SessionArtifact) -> SessionSummary {
         cwd: artifact.header.cwd.clone(),
         format_status: Some("current"),
     }
+}
+
+fn title_append_failure(error: dsh_session::SessionFormatError) -> SessionFailure {
+    SessionFailure::new(
+        "gateway/internal",
+        format!("cannot append the session title: {error}"),
+        json!({}),
+    )
+}
+
+/// Build the child artifact for a fork.
+///
+/// # Errors
+///
+/// The requested cut is beyond the source log.
+pub fn fork_artifact(
+    source: &SessionArtifact,
+    new_id: &str,
+    at_seq: Option<u64>,
+    origin: Option<&str>,
+    created_at: u64,
+) -> Result<SessionArtifact, SessionFailure> {
+    let limit = at_seq.map_or(source.events.len(), |seq| {
+        usize::try_from(seq).unwrap_or(usize::MAX).saturating_add(1)
+    });
+    if limit > source.events.len() {
+        return Err(SessionFailure::new(
+            "gateway/bad-request",
+            format!(
+                "fork sequence {at_seq:?} exceeds the log end {}",
+                source.events.len()
+            ),
+            json!({ "atSeq": at_seq }),
+        ));
+    }
+    let mut header = source.header.clone();
+    header.id = SessionId::new(new_id.to_owned());
+    header.created_at = created_at;
+    header.parent_session = Some(source.header.id.clone());
+    header.is_seeded = true;
+    header.seed_length = Some(limit as u64);
+    if let Some(origin) = origin {
+        header.origin = Some(origin.to_owned());
+    }
+    Ok(SessionArtifact {
+        header,
+        inherited_event_count: Some(limit as u64),
+        events: source.events[..limit].to_vec(),
+    })
+}
+
+/// Build one bounded search snippet from a message event body.
+#[must_use]
+pub fn session_snippet(data: &Value, _query: &str) -> String {
+    let text = if let Some(content) = data.get("content").and_then(Value::as_array) {
+        content
+            .iter()
+            .filter_map(|part| part.get("text").and_then(Value::as_str))
+            .collect::<Vec<_>>()
+            .join(" ")
+    } else {
+        data.to_string()
+    };
+    let trimmed = text.trim();
+    let mut snippet: String = trimmed.chars().take(240).collect();
+    if trimmed.chars().count() > 240 {
+        snippet.push('…');
+    }
+    snippet
+}
+
+/// Accumulate matching message hits from one in-memory event list.
+#[must_use]
+pub fn session_search_memory(
+    events: &[SessionEvent],
+    session_id: &str,
+    query: &str,
+    limit: usize,
+    items: &mut Vec<SessionSearchItem>,
+) -> bool {
+    let needle = query.to_lowercase();
+    for event in events {
+        if event.event_type != "user/message" && event.event_type != "assistant/message" {
+            continue;
+        }
+        if !event.data.to_string().to_lowercase().contains(&needle) {
+            continue;
+        }
+        items.push(SessionSearchItem {
+            session_id: session_id.to_owned(),
+            snippet: session_snippet(&event.data, query),
+        });
+        if items.len() > limit {
+            return true;
+        }
+    }
+    false
 }
 
 /// Append one `user/message` surface event for an accepted prompt.
@@ -319,6 +705,17 @@ pub fn append_prompt(
                 }
                 blocks.push(Value::Object(block));
             }
+            "file" => {
+                let Some(attachment) = object.get("attachment").filter(|value| value.is_object())
+                else {
+                    return Err(SessionFailure::new(
+                        "session/attachment-invalid",
+                        "file content parts must carry a resolved attachment",
+                        json!({ "reason": "file attachment is not resolved" }),
+                    ));
+                };
+                blocks.push(json!({ "type": "file", "attachment": attachment }));
+            }
             other => {
                 return Err(SessionFailure::new(
                     "session/attachment-invalid",
@@ -329,6 +726,7 @@ pub fn append_prompt(
         }
     }
     let mut data = Map::new();
+    data.insert("role".to_owned(), Value::String("user".to_owned()));
     data.insert("id".to_owned(), Value::String(request.request_id.clone()));
     data.insert("content".to_owned(), Value::Array(blocks));
     data.insert(
@@ -572,6 +970,171 @@ impl SessionSource for SessionDirectory {
         self.refresh()?;
         Ok(Some(event))
     }
+
+    fn create(&self, request: &CreateSessionRequest) -> Result<CreatedSession, SessionFailure> {
+        let session_id = request
+            .session_id
+            .clone()
+            .filter(|requested| !self.log_path(requested).exists())
+            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+        let mut header = SessionHeader::new(
+            SessionId::new(session_id.clone()),
+            dsh_session::now_millis(),
+        );
+        header.cwd = Some(request.cwd.clone());
+        let artifact = SessionArtifact {
+            header,
+            inherited_event_count: None,
+            events: Vec::new(),
+        };
+        let text = artifact.write_jsonl_v4().map_err(|error| {
+            SessionFailure::new(
+                "gateway/internal",
+                format!("cannot encode the new session log: {error}"),
+                json!({}),
+            )
+        })?;
+        std::fs::write(self.log_path(&session_id), text).map_err(|error| {
+            SessionFailure::new(
+                "gateway/internal",
+                format!("cannot write the new session log: {error}"),
+                json!({}),
+            )
+        })?;
+        self.refresh()?;
+        Ok(CreatedSession {
+            session_id,
+            agent_preset: request.agent_preset.clone(),
+        })
+    }
+
+    fn rename(&self, session_id: &str, title: &str) -> Result<RenamedSession, SessionFailure> {
+        let normalized = normalize_session_title(title, SESSION_TITLE_MAX_BYTES);
+        if normalized.is_empty() {
+            return Err(SessionFailure::new(
+                "session/title-invalid",
+                "session title must contain visible characters",
+                json!({ "sessionId": session_id }),
+            ));
+        }
+        let artifact = self.read_artifact(session_id)?;
+        let mut store = SessionStore::from_artifact(artifact);
+        let event = store
+            .append(
+                "session/title",
+                json!({ "title": normalized, "messageSeqs": [], "source": { "kind": "user" } }),
+                None,
+                Vec::new(),
+            )
+            .map_err(title_append_failure)?;
+        let text = store.artifact().write_jsonl_v4().map_err(|error| {
+            SessionFailure::new(
+                "gateway/internal",
+                format!("cannot write session log: {error}"),
+                json!({}),
+            )
+        })?;
+        std::fs::write(self.log_path(session_id), text).map_err(|error| {
+            SessionFailure::new(
+                "gateway/internal",
+                format!("cannot write session log: {error}"),
+                json!({}),
+            )
+        })?;
+        self.refresh()?;
+        Ok(RenamedSession {
+            title: normalized,
+            seq: event.seq.get(),
+        })
+    }
+
+    fn search(&self, query: &str, limit: usize) -> Result<SessionSearchValue, SessionFailure> {
+        let catalog = self
+            .catalog
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let page = ((limit.max(1) + 1) * 4) as u32;
+        let hits = catalog.index.search(query, page).map_err(|error| {
+            SessionFailure::new(
+                "gateway/bad-request",
+                format!("session search failed: {error}"),
+                json!({}),
+            )
+        })?;
+        let mut items: Vec<SessionSearchItem> = hits
+            .into_iter()
+            .filter(|hit| {
+                hit.surface == 1
+                    && matches!(
+                        hit.event_type.as_str(),
+                        "user" | "assistant" | "user/message" | "assistant/message"
+                    )
+            })
+            .map(|hit| SessionSearchItem {
+                session_id: hit.session_id,
+                snippet: hit.snippet,
+            })
+            .collect();
+        let has_more = items.len() > limit;
+        items.truncate(limit);
+        Ok(SessionSearchValue { items, has_more })
+    }
+
+    fn fork(
+        &self,
+        session_id: &str,
+        at_seq: Option<u64>,
+        origin: Option<&str>,
+    ) -> Result<String, SessionFailure> {
+        let source = self.read_artifact(session_id)?;
+        let new_id = uuid::Uuid::new_v4().to_string();
+        let child = fork_artifact(&source, &new_id, at_seq, origin, dsh_session::now_millis())?;
+        let text = child.write_jsonl_v4().map_err(|error| {
+            SessionFailure::new(
+                "gateway/internal",
+                format!("cannot encode the forked session: {error}"),
+                json!({}),
+            )
+        })?;
+        std::fs::write(self.log_path(&new_id), text).map_err(|error| {
+            SessionFailure::new(
+                "gateway/internal",
+                format!("cannot write the forked session: {error}"),
+                json!({}),
+            )
+        })?;
+        self.refresh()?;
+        Ok(new_id)
+    }
+
+    fn append_event(
+        &self,
+        session_id: &str,
+        event_type: &str,
+        data: Value,
+    ) -> Result<SessionEvent, SessionFailure> {
+        let artifact = self.read_artifact(session_id)?;
+        let mut store = SessionStore::from_artifact(artifact);
+        let event = store
+            .append(event_type, data, None, Vec::new())
+            .map_err(title_append_failure)?;
+        let text = store.artifact().write_jsonl_v4().map_err(|error| {
+            SessionFailure::new(
+                "gateway/internal",
+                format!("cannot encode the session log: {error}"),
+                json!({}),
+            )
+        })?;
+        std::fs::write(self.log_path(session_id), text).map_err(|error| {
+            SessionFailure::new(
+                "gateway/internal",
+                format!("cannot write the session log: {error}"),
+                json!({}),
+            )
+        })?;
+        self.refresh()?;
+        Ok(event)
+    }
 }
 
 fn index_failure(error: dsh_session_query::SessionQueryError) -> SessionFailure {
@@ -667,6 +1230,187 @@ impl SessionSource for MemorySessions {
             )
         })?;
         Ok(Some(append_prompt(store, request)?))
+    }
+
+    fn select_model(&self, session_id: &str, selection: &Value) -> Result<(), SessionFailure> {
+        let mut sessions = self
+            .sessions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let store = sessions.get_mut(session_id).ok_or_else(|| {
+            SessionFailure::new(
+                "session/conflict",
+                format!("session {session_id:?} is not known to this host"),
+                json!({ "sessionId": session_id }),
+            )
+        })?;
+        store
+            .append("model/selection", selection.clone(), None, Vec::new())
+            .map(|_| ())
+            .map_err(|error| {
+                SessionFailure::new(
+                    "gateway/internal",
+                    format!("cannot append model/selection: {error}"),
+                    json!({}),
+                )
+            })
+    }
+
+    fn select_permission(&self, session_id: &str, preset: &str) -> Result<(), SessionFailure> {
+        let Some(preset) = dsh_permissions::PermissionPreset::parse(preset) else {
+            return Err(SessionFailure::new(
+                "gateway/bad-request",
+                format!("unknown permission preset {preset:?}"),
+                json!({ "preset": preset }),
+            ));
+        };
+        for (event_type, data) in [
+            ("permission/preset", json!({ "preset": preset.name })),
+            ("sandbox/mode", json!({ "mode": preset.mode.as_str() })),
+            (
+                "approval/policy",
+                json!({ "policy": preset.approval_policy().as_str() }),
+            ),
+        ] {
+            self.append_event(session_id, event_type, data)?;
+        }
+        Ok(())
+    }
+
+    fn create(&self, request: &CreateSessionRequest) -> Result<CreatedSession, SessionFailure> {
+        let mut sessions = self
+            .sessions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(requested) = &request.session_id
+            && let Some(store) = sessions.get(requested)
+            && store.artifact().events.is_empty()
+        {
+            return Ok(CreatedSession {
+                session_id: requested.clone(),
+                agent_preset: request.agent_preset.clone(),
+            });
+        }
+        let session_id = request
+            .session_id
+            .clone()
+            .filter(|requested| !sessions.contains_key(requested))
+            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+        let mut header = SessionHeader::new(
+            SessionId::new(session_id.clone()),
+            dsh_session::now_millis(),
+        );
+        header.cwd = Some(request.cwd.clone());
+        sessions.insert(session_id.clone(), SessionStore::new(header));
+        Ok(CreatedSession {
+            session_id,
+            agent_preset: request.agent_preset.clone(),
+        })
+    }
+
+    fn rename(&self, session_id: &str, title: &str) -> Result<RenamedSession, SessionFailure> {
+        let normalized = normalize_session_title(title, SESSION_TITLE_MAX_BYTES);
+        if normalized.is_empty() {
+            return Err(SessionFailure::new(
+                "session/title-invalid",
+                "session title must contain visible characters",
+                json!({ "sessionId": session_id }),
+            ));
+        }
+        let mut sessions = self
+            .sessions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let store = sessions.get_mut(session_id).ok_or_else(|| {
+            SessionFailure::new(
+                "session/conflict",
+                format!("session {session_id:?} is not known to this host"),
+                json!({ "sessionId": session_id }),
+            )
+        })?;
+        let event = store
+            .append(
+                "session/title",
+                json!({ "title": normalized, "messageSeqs": [], "source": { "kind": "user" } }),
+                None,
+                Vec::new(),
+            )
+            .map_err(title_append_failure)?;
+        Ok(RenamedSession {
+            title: normalized,
+            seq: event.seq.get(),
+        })
+    }
+
+    fn search(&self, query: &str, limit: usize) -> Result<SessionSearchValue, SessionFailure> {
+        let sessions = self
+            .sessions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut items = Vec::new();
+        for (session_id, store) in sessions.iter() {
+            if session_search_memory(
+                &store.artifact().events,
+                session_id,
+                query,
+                limit,
+                &mut items,
+            ) {
+                break;
+            }
+        }
+        let has_more = items.len() > limit;
+        items.truncate(limit);
+        Ok(SessionSearchValue { items, has_more })
+    }
+
+    fn fork(
+        &self,
+        session_id: &str,
+        at_seq: Option<u64>,
+        origin: Option<&str>,
+    ) -> Result<String, SessionFailure> {
+        let mut sessions = self
+            .sessions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let source = sessions
+            .get(session_id)
+            .ok_or_else(|| {
+                SessionFailure::new(
+                    "session/conflict",
+                    format!("session {session_id:?} is not known to this host"),
+                    json!({ "sessionId": session_id }),
+                )
+            })?
+            .artifact()
+            .clone();
+        let new_id = uuid::Uuid::new_v4().to_string();
+        let child = fork_artifact(&source, &new_id, at_seq, origin, dsh_session::now_millis())?;
+        sessions.insert(new_id.clone(), SessionStore::from_artifact(child));
+        Ok(new_id)
+    }
+
+    fn append_event(
+        &self,
+        session_id: &str,
+        event_type: &str,
+        data: Value,
+    ) -> Result<SessionEvent, SessionFailure> {
+        let mut sessions = self
+            .sessions
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let store = sessions.get_mut(session_id).ok_or_else(|| {
+            SessionFailure::new(
+                "session/conflict",
+                format!("session {session_id:?} is not known to this host"),
+                json!({ "sessionId": session_id }),
+            )
+        })?;
+        store
+            .append(event_type, data, None, Vec::new())
+            .map_err(title_append_failure)
     }
 }
 
@@ -832,5 +1576,68 @@ mod tests {
         let rows = directory.list().expect("list");
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].session_id, "s-2");
+    }
+    fn text_prompt(session_id: &str, request_id: &str, text: &str) -> PromptRequest {
+        PromptRequest {
+            request_id: request_id.to_owned(),
+            session_id: session_id.to_owned(),
+            mode: "queue".to_owned(),
+            content: vec![json!({ "type": "text", "text": text })],
+            client_time_zone: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn memory_search_finds_messages_and_bounds_the_page() {
+        let sessions = MemorySessions::new();
+        let created = sessions
+            .create(&CreateSessionRequest {
+                session_id: None,
+                cwd: "/tmp".to_owned(),
+                agent_preset: None,
+            })
+            .expect("create");
+        sessions
+            .prompt(&text_prompt(&created.session_id, "r-1", "hello world"))
+            .expect("prompt");
+        sessions
+            .prompt(&text_prompt(&created.session_id, "r-2", "unrelated"))
+            .expect("prompt");
+        let found = sessions.search("hello", 20).expect("search");
+        assert_eq!(found.items.len(), 1);
+        assert_eq!(found.items[0].session_id, created.session_id);
+        assert!(found.items[0].snippet.contains("hello"));
+        assert!(!found.has_more);
+        assert!(
+            sessions
+                .search("nothing-matches", 20)
+                .expect("none")
+                .items
+                .is_empty()
+        );
+    }
+
+    #[tokio::test]
+    async fn directory_search_uses_the_fts_index() {
+        let directory = tempfile::tempdir().expect("dir");
+        let sessions = SessionDirectory::open(directory.path()).expect("open");
+        let created = sessions
+            .create(&CreateSessionRequest {
+                session_id: None,
+                cwd: "/tmp".to_owned(),
+                agent_preset: None,
+            })
+            .expect("create");
+        sessions
+            .prompt(&text_prompt(
+                &created.session_id,
+                "r-1",
+                "find the needle here",
+            ))
+            .expect("prompt");
+        let found = sessions.search("needle", 20).expect("search");
+        assert_eq!(found.items.len(), 1);
+        assert_eq!(found.items[0].session_id, created.session_id);
+        assert!(found.items[0].snippet.contains("needle"));
     }
 }

@@ -9,5 +9,6 @@
       name: ./plugins/failing/index.js
     - id: fixture-client
       name: ./plugins/client/index.js
+      __unstable_enable_client_isolation: style
     - id: fixture-hostcall
       name: ./plugins/hostcall/index.js

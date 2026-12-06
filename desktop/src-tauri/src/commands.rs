@@ -20,7 +20,7 @@ use dsh_desktop::native::directory_picker::{self, CommandOutput, CommandRunner};
 use dsh_desktop::native::notification;
 use dsh_desktop::native::open_external;
 use dsh_desktop::native::theme::ThemeSource;
-use tauri::{AppHandle, WebviewWindow};
+use tauri::{AppHandle, Manager, WebviewWindow};
 
 use crate::shell::shell as shell_state;
 
@@ -192,6 +192,32 @@ pub fn set_theme(window: WebviewWindow, source: String) -> bool {
 
 /// The persisted window state document.
 #[tauri::command]
+pub fn window_minimize(window: tauri::WebviewWindow) -> bool {
+    window.minimize().is_ok()
+}
+
+#[tauri::command]
+pub fn window_toggle_maximize(window: tauri::WebviewWindow) -> bool {
+    if window.is_maximized().unwrap_or(false) {
+        let _ = window.unmaximize();
+    } else {
+        let _ = window.maximize();
+    }
+    window.is_maximized().unwrap_or(false)
+}
+
+#[tauri::command]
+pub fn window_set_fullscreen(window: tauri::WebviewWindow, fullscreen: bool) -> bool {
+    let _ = window.set_fullscreen(fullscreen);
+    window.is_fullscreen().unwrap_or(false)
+}
+
+#[tauri::command]
+pub fn window_close(window: tauri::WebviewWindow) {
+    let _ = window.close();
+}
+
+#[tauri::command]
 pub fn window_state() -> serde_json::Value {
     shell_state().window_state().to_json()
 }
@@ -217,7 +243,25 @@ pub fn set_onboarding_active(app: AppHandle, active: bool) {
     crate::shell::apply_onboarding_active(&app, active);
 }
 
+/// `onboarding.hasApiKey`: whether the native credential store has a model key.
+#[tauri::command]
+pub fn onboarding_has_api_key() -> bool {
+    dsh_desktop::supervisor::onboarding_has_api_key()
+}
+
 /// Quit through the same path every quit entry uses.
+#[tauri::command]
+pub fn device_info() -> String {
+    let host = std::env::var("HOSTNAME")
+        .or_else(|_| std::env::var("COMPUTERNAME"))
+        .unwrap_or_else(|_| "localhost".to_owned());
+    format!(
+        "{host} · {} {}",
+        std::env::consts::OS,
+        std::env::consts::ARCH
+    )
+}
+
 #[tauri::command]
 pub fn app_quit(app: AppHandle) {
     crate::shell::save_window_state(&app);
@@ -309,5 +353,265 @@ mod tests {
             DID_NOT_RETAIN,
             "desktop policy: clipboard did not retain download address"
         );
+    }
+}
+
+/// One native save request from `dshDesktop.fileActions.save`.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileSaveRequest {
+    url: String,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    media_type: Option<String>,
+    #[serde(default = "download_mode")]
+    mode: String,
+}
+
+fn download_mode() -> String {
+    "download".to_owned()
+}
+
+fn sanitize_leaf(name: Option<&str>) -> String {
+    let base = name
+        .unwrap_or_default()
+        .rsplit(['/', '\\'])
+        .next()
+        .unwrap_or_default();
+    let cleaned: String = base.chars().filter(|c| !c.is_control()).collect();
+    let trimmed = cleaned.trim();
+    if trimmed.is_empty() {
+        "download".to_owned()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+fn download_dir() -> std::path::PathBuf {
+    if let Some(dir) = std::env::var_os("DSH_DOWNLOAD_DIR") {
+        return std::path::PathBuf::from(dir);
+    }
+    let home = std::env::var_os("HOME")
+        .or_else(|| std::env::var_os("USERPROFILE"))
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(std::env::temp_dir);
+    home.join("Downloads")
+}
+
+fn unique_path(directory: &std::path::Path, name: &str) -> std::path::PathBuf {
+    let path = directory.join(name);
+    if !path.exists() {
+        return path;
+    }
+    let stem = std::path::Path::new(name)
+        .file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "download".to_owned());
+    let extension = std::path::Path::new(name)
+        .extension()
+        .map(|s| s.to_string_lossy().into_owned());
+    for index in 1..10_000 {
+        let candidate = match &extension {
+            Some(extension) => directory.join(format!("{stem}-{index}.{extension}")),
+            None => directory.join(format!("{stem}-{index}")),
+        };
+        if !candidate.exists() {
+            return candidate;
+        }
+    }
+    path
+}
+
+fn decode_data_url(url: &str) -> Result<(Vec<u8>, String), String> {
+    let Some(rest) = url.strip_prefix("data:") else {
+        return Err("not a data URL".to_owned());
+    };
+    let Some((meta, payload)) = rest.split_once(',') else {
+        return Err("malformed data URL".to_owned());
+    };
+    let mut media_type = "application/octet-stream".to_owned();
+    let mut base64 = false;
+    for part in meta.split(';') {
+        if part == "base64" {
+            base64 = true;
+        } else if !part.is_empty() {
+            media_type = part.to_owned();
+        }
+    }
+    if !base64 {
+        return Err("only base64 data URLs are supported".to_owned());
+    }
+    use base64::Engine;
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(payload)
+        .map_err(|error| format!("invalid data URL: {error}"))?;
+    Ok((bytes, media_type))
+}
+
+async fn fetch_bytes(url: &str) -> Result<(Vec<u8>, String), String> {
+    if url.starts_with("data:") {
+        return decode_data_url(url);
+    }
+    if !url.starts_with("http://") && !url.starts_with("https://") {
+        return Err(format!("unsupported file source {url:?}"));
+    }
+    let response = reqwest::Client::new()
+        .get(url)
+        .send()
+        .await
+        .map_err(|error| format!("cannot fetch the file source: {error}"))?;
+    if !response.status().is_success() {
+        return Err(format!("file source returned HTTP {}", response.status()));
+    }
+    let media_type = response
+        .headers()
+        .get(reqwest::header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .unwrap_or("application/octet-stream")
+        .to_owned();
+    let bytes = response
+        .bytes()
+        .await
+        .map_err(|error| format!("cannot read the file source: {error}"))?
+        .to_vec();
+    Ok((bytes, media_type))
+}
+
+fn save_dialog(default_path: &std::path::Path) -> Option<std::path::PathBuf> {
+    use std::process::Command;
+    let display = default_path.to_string_lossy().into_owned();
+    for (program, arguments) in [
+        (
+            "zenity",
+            vec![
+                "--file-selection".to_owned(),
+                "--save".to_owned(),
+                "--confirm-overwrite".to_owned(),
+                format!("--filename={display}"),
+            ],
+        ),
+        (
+            "kdialog",
+            vec![
+                "--getsavefilename".to_owned(),
+                display.clone(),
+                "text/plain".to_owned(),
+            ],
+        ),
+    ] {
+        match Command::new(program).args(&arguments).output() {
+            Ok(output) if output.status.success() => {
+                let path = String::from_utf8_lossy(&output.stdout)
+                    .trim_end_matches(['\r', '\n'])
+                    .to_owned();
+                if !path.is_empty() {
+                    return Some(std::path::PathBuf::from(path));
+                }
+                return None;
+            }
+            Ok(_) => return None,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(_) => return None,
+        }
+    }
+    None
+}
+
+/// Read the device-local shortcut snapshot, creating the initial revision.
+#[tauri::command]
+pub fn shortcuts_get(
+    app: AppHandle,
+    definitions: serde_json::Value,
+) -> Result<serde_json::Value, String> {
+    Ok(dsh_desktop::native::shortcuts::get(
+        &shortcuts_path(&app)?,
+        &definitions,
+    ))
+}
+
+/// Apply one revision-checked shortcut edit and persist the accepted document.
+#[tauri::command]
+pub fn shortcuts_edit(
+    app: AppHandle,
+    definitions: serde_json::Value,
+    edit: serde_json::Value,
+    revision: String,
+) -> Result<serde_json::Value, String> {
+    Ok(dsh_desktop::native::shortcuts::edit(
+        &shortcuts_path(&app)?,
+        &definitions,
+        &edit,
+        &revision,
+    ))
+}
+
+fn shortcuts_path(app: &AppHandle) -> Result<std::path::PathBuf, String> {
+    app.path()
+        .app_config_dir()
+        .map(|directory| directory.join("keybindings.json"))
+        .map_err(|error| error.to_string())
+}
+
+/// Save one URL to the desktop: a Downloads write or an explicit save picker.
+#[tauri::command]
+pub async fn file_save(request: FileSaveRequest) -> Result<serde_json::Value, String> {
+    let (bytes, _media_type) = fetch_bytes(&request.url).await?;
+    let name = sanitize_leaf(request.name.as_deref().or(request.media_type.as_deref()));
+    let directory = download_dir();
+    std::fs::create_dir_all(&directory).map_err(|error| error.to_string())?;
+    let destination = if request.mode == "saveAs" {
+        save_dialog(&directory.join(&name))
+    } else {
+        Some(unique_path(&directory, &name))
+    };
+    let Some(destination) = destination else {
+        return Ok(serde_json::json!({ "status": "cancelled" }));
+    };
+    if let Some(parent) = destination.parent() {
+        std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+    }
+    std::fs::write(&destination, bytes).map_err(|error| error.to_string())?;
+    Ok(serde_json::json!({
+        "status": "saved",
+        "path": destination.to_string_lossy(),
+    }))
+}
+
+/// Read one URL's bytes for the clipboard-image path.
+#[tauri::command]
+pub async fn read_url_bytes(url: String) -> Result<serde_json::Value, String> {
+    let (bytes, media_type) = fetch_bytes(&url).await?;
+    Ok(serde_json::json!({ "bytes": bytes, "mediaType": media_type }))
+}
+
+#[cfg(test)]
+mod file_save_tests {
+    use super::*;
+
+    #[test]
+    fn decodes_base64_data_urls() {
+        let (bytes, media) = decode_data_url("data:text/plain;base64,aGk=").expect("data");
+        assert_eq!(bytes, b"hi");
+        assert_eq!(media, "text/plain");
+        assert!(decode_data_url("data:text/plain,hi").is_err());
+        assert!(decode_data_url("https://example.com/x").is_err());
+        assert!(decode_data_url("data:text/plain;base64,!!").is_err());
+    }
+
+    #[test]
+    fn sanitizes_leaf_names_and_avoids_collisions() {
+        assert_eq!(sanitize_leaf(Some("../../etc/passwd")), "passwd");
+        assert_eq!(sanitize_leaf(Some("C:\\tmp\\x.rs")), "x.rs");
+        assert_eq!(sanitize_leaf(Some("a\u{0}b.txt")), "ab.txt");
+        assert_eq!(sanitize_leaf(None), "download");
+
+        let directory = tempfile::tempdir().expect("dir");
+        std::fs::write(directory.path().join("note.txt"), "one").expect("file");
+        let unique = unique_path(directory.path(), "note.txt");
+        assert_eq!(unique.file_name().unwrap(), "note-1.txt");
+        std::fs::write(&unique, "two").expect("second");
+        let next = unique_path(directory.path(), "note.txt");
+        assert_eq!(next.file_name().unwrap(), "note-2.txt");
     }
 }

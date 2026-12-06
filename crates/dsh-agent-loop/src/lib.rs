@@ -19,6 +19,7 @@ use dsh_types::{FinishReason, LlmFailure};
 use futures::StreamExt;
 use serde_json::{Value, json};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use tokio_util::sync::CancellationToken;
 
 /// One agent-loop failure.
@@ -82,7 +83,7 @@ impl LoopConfig {
             provider: provider.into(),
             model: model.into(),
             system: None,
-            max_steps: 32,
+            max_steps: 256,
             working_dir: std::env::current_dir().unwrap_or_else(|_| ".".into()),
             pre_step: None,
         }
@@ -106,6 +107,7 @@ pub struct AgentLoop<'a> {
     tools: &'a ToolRegistry,
     pipeline: &'a ToolPipeline,
     config: LoopConfig,
+    request_header_logged: AtomicBool,
 }
 
 impl<'a> AgentLoop<'a> {
@@ -122,6 +124,7 @@ impl<'a> AgentLoop<'a> {
             tools,
             pipeline,
             config,
+            request_header_logged: AtomicBool::new(false),
         }
     }
 
@@ -133,16 +136,53 @@ impl<'a> AgentLoop<'a> {
         source: Value,
         signal: CancellationToken,
     ) -> Result<TurnOutcome, LoopError> {
-        let user_id = uuid::Uuid::new_v4().to_string();
-        let user_event = agent
-            .session
-            .append_user_message(user_id.clone(), input, source)?;
-        let user_message_id = user_event
-            .data
-            .get("id")
-            .and_then(Value::as_str)
-            .unwrap_or(&user_id)
-            .to_owned();
+        self.run(agent, Some((input, source)), signal).await
+    }
+
+    /// Continue a root turn after a child settlement appended user input.
+    ///
+    /// Unlike [`run_turn`](Self::run_turn), this appends no new user message;
+    /// the next turn consumes the input already in the session.
+    pub async fn continue_turn(
+        &self,
+        agent: &mut Agent,
+        signal: CancellationToken,
+    ) -> Result<TurnOutcome, LoopError> {
+        self.run(agent, None, signal).await
+    }
+
+    async fn run(
+        &self,
+        agent: &mut Agent,
+        input: Option<(Vec<Value>, Value)>,
+        signal: CancellationToken,
+    ) -> Result<TurnOutcome, LoopError> {
+        let user_message_id = match input {
+            Some((input, source)) => {
+                let user_id = uuid::Uuid::new_v4().to_string();
+                let user_event =
+                    agent
+                        .session
+                        .append_user_message(user_id.clone(), input, source)?;
+                user_event
+                    .data
+                    .get("id")
+                    .and_then(Value::as_str)
+                    .unwrap_or(&user_id)
+                    .to_owned()
+            }
+            None => agent
+                .session
+                .snapshot()
+                .events
+                .iter()
+                .rev()
+                .find(|event| event.event_type == "user/message")
+                .and_then(|event| event.data.get("id"))
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+                .to_owned(),
+        };
         let turn = next_turn(agent);
         agent
             .session
@@ -192,6 +232,34 @@ impl<'a> AgentLoop<'a> {
             options.system = self.config.system.clone();
             options.signal = Some(signal.clone());
             options.session_id = Some(agent.session_id().clone());
+
+            let header = request_header(&options);
+            let baseline = agent
+                .session
+                .latest_event_data("request/header")
+                .and_then(|data| data.get("header").cloned());
+            let reason = if !self.request_header_logged.swap(true, Ordering::AcqRel) {
+                if baseline.is_none() {
+                    Some("initial")
+                } else {
+                    Some("resume")
+                }
+            } else if baseline.as_ref() != Some(&header) {
+                Some("change")
+            } else if step == 1 {
+                Some("series")
+            } else {
+                None
+            };
+            if let Some(reason) = reason {
+                let mut data = json!({"header": header, "reason": reason});
+                if step == 1 && reason != "series" {
+                    data["startsSeries"] = json!(true);
+                }
+                agent
+                    .session
+                    .append("request/header", data, None, Vec::new())?;
+            }
 
             let mut stream = match self.adapter.stream(options).await {
                 Ok(stream) => stream,
@@ -410,6 +478,31 @@ fn tool_calls(content: &[Value]) -> Vec<(String, String, String)> {
     calls
 }
 
+/// Canonical request envelope the session logs and pressure pricing folds.
+fn request_header(options: &GenerateOptions) -> Value {
+    let mut config = json!({
+        "provider": options.provider,
+        "model": options.model,
+    });
+    if let Some(max_tokens) = options.max_tokens {
+        config["maxTokens"] = json!(max_tokens);
+    }
+    if let Some(temperature) = options.temperature {
+        config["temperature"] = json!(temperature);
+    }
+    if let Some(effort) = &options.reasoning_effort {
+        config["reasoningEffort"] = json!(effort);
+    }
+    if !options.stop.is_empty() {
+        config["stop"] = json!(options.stop);
+    }
+    let mut header = json!({"config": config});
+    if !options.tools.is_empty() {
+        header["tools"] = serde_json::to_value(&options.tools).unwrap_or(Value::Null);
+    }
+    header
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -421,6 +514,11 @@ mod tests {
     use dsh_types::{SessionId, TokenUsage, ToolCallId};
     use serde_json::json;
     use std::sync::{Arc, Mutex};
+
+    #[test]
+    fn default_step_budget_allows_long_tool_turns() {
+        assert_eq!(LoopConfig::new("replay", "model").max_steps, 256);
+    }
 
     struct Echo;
 
@@ -560,6 +658,7 @@ mod tests {
                 "user/message",
                 "turn/start",
                 "step/start",
+                "request/header",
                 "assistant/message",
                 "step/end",
                 "turn/end",
@@ -569,9 +668,141 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn continue_turn_consumes_input_appended_after_the_last_turn() {
+        let adapter = ReplayAdapter::sequence("replay", vec![text_script(), text_script()]);
+        let registry = ToolRegistry::new();
+        let pipeline = ToolPipeline::default();
+        let agent_loop = AgentLoop::new(
+            &adapter,
+            &registry,
+            &pipeline,
+            LoopConfig::new("replay", "model"),
+        );
+        let mut agent = Agent::new(
+            AgentId::new("a1"),
+            SessionStore::new(SessionHeader::new(SessionId::new("s1"), 1)),
+        );
+        let first = agent_loop
+            .run_turn(
+                &mut agent,
+                vec![json!({"type": "text", "text": "hi"})],
+                json!({"kind": "user"}),
+                CancellationToken::new(),
+            )
+            .await
+            .expect("turn");
+        assert_eq!(first.turn, 1);
+        agent
+            .session
+            .append_user_message(
+                "settle-1",
+                vec![json!({"type": "text", "text": "child done"})],
+                json!({"kind": "subagent-settled"}),
+            )
+            .expect("settlement");
+        let second = agent_loop
+            .continue_turn(&mut agent, CancellationToken::new())
+            .await
+            .expect("continuation");
+        assert_eq!(second.turn, 2);
+        assert_eq!(second.user_message_id, "settle-1");
+        assert_eq!(agent.session.derive_messages().len(), 4);
+    }
+
+    #[tokio::test]
+    async fn logs_initial_and_series_request_headers() {
+        let adapter = ReplayAdapter::sequence("replay", vec![text_script(), text_script()]);
+        let registry = ToolRegistry::new();
+        registry.register(Arc::new(Echo)).expect("register");
+        let pipeline = ToolPipeline::default();
+        let agent_loop = AgentLoop::new(
+            &adapter,
+            &registry,
+            &pipeline,
+            LoopConfig::new("replay", "model"),
+        );
+        let mut agent = Agent::new(
+            AgentId::new("a1"),
+            SessionStore::new(SessionHeader::new(SessionId::new("s1"), 1)),
+        );
+        for _ in 0..2 {
+            agent_loop
+                .run_turn(
+                    &mut agent,
+                    vec![json!({"type": "text", "text": "hi"})],
+                    json!({"kind": "user"}),
+                    CancellationToken::new(),
+                )
+                .await
+                .expect("turn");
+        }
+        let artifact = agent.session.snapshot();
+        let headers: Vec<&serde_json::Value> = artifact
+            .events
+            .iter()
+            .filter(|event| event.event_type == "request/header")
+            .map(|event| &event.data)
+            .collect();
+        assert_eq!(headers.len(), 2);
+        let reasons: Vec<&str> = headers
+            .iter()
+            .filter_map(|data| data["reason"].as_str())
+            .collect();
+        assert_eq!(reasons, vec!["initial", "series"]);
+        assert_eq!(headers[0]["header"]["config"]["provider"], "replay");
+        assert_eq!(headers[0]["header"]["config"]["model"], "model");
+        assert_eq!(headers[0]["header"]["tools"][0]["name"], "echo");
+        assert_eq!(headers[0]["startsSeries"], true);
+        assert!(headers[1].get("startsSeries").is_none());
+    }
+
+    #[tokio::test]
+    async fn resumes_an_existing_request_header() {
+        let adapter = ReplayAdapter::new("replay", text_script());
+        let registry = ToolRegistry::new();
+        let pipeline = ToolPipeline::default();
+        let agent_loop = AgentLoop::new(
+            &adapter,
+            &registry,
+            &pipeline,
+            LoopConfig::new("replay", "model"),
+        );
+        let mut store = SessionStore::new(SessionHeader::new(SessionId::new("s1"), 1));
+        store
+            .append(
+                "request/header",
+                json!({
+                    "header": {"config": {"provider": "replay", "model": "model"}},
+                    "reason": "initial",
+                }),
+                None,
+                Vec::new(),
+            )
+            .expect("header");
+        let mut agent = Agent::new(AgentId::new("a1"), store);
+        agent_loop
+            .run_turn(
+                &mut agent,
+                vec![json!({"type": "text", "text": "hi"})],
+                json!({"kind": "user"}),
+                CancellationToken::new(),
+            )
+            .await
+            .expect("turn");
+        let artifact = agent.session.snapshot();
+        let last = artifact
+            .events
+            .iter()
+            .rev()
+            .find(|event| event.event_type == "request/header")
+            .expect("header");
+        assert_eq!(last.data["reason"], "resume");
+    }
+
+    #[tokio::test]
     async fn executes_tool_calls_and_loops() {
         let adapter = ReplayAdapter::sequence("replay", vec![text_script(), tool_script()]);
-        let mut registry = ToolRegistry::new();
+        let registry = ToolRegistry::new();
         registry.register(Arc::new(Echo)).expect("register");
         let pipeline = ToolPipeline::default();
         let agent_loop = AgentLoop::new(
@@ -617,7 +848,7 @@ mod tests {
     async fn threads_the_agent_session_into_tool_calls() {
         // `sequence` replays the last script first: the todo call, then a stop.
         let adapter = ReplayAdapter::sequence("replay", vec![text_script(), todo_script()]);
-        let mut registry = ToolRegistry::new();
+        let registry = ToolRegistry::new();
         registry
             .register(Arc::new(TodoWriteTool::new()))
             .expect("register");
@@ -688,7 +919,7 @@ mod tests {
     #[tokio::test]
     async fn runs_the_pre_step_hook_before_every_request() {
         let adapter = ReplayAdapter::sequence("replay", vec![text_script(), tool_script()]);
-        let mut registry = ToolRegistry::new();
+        let registry = ToolRegistry::new();
         registry.register(Arc::new(Echo)).expect("register");
         let pipeline = ToolPipeline::default();
         let recorder = Arc::new(BoundaryRecorder::default());

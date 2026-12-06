@@ -43,6 +43,7 @@ use dsh_interaction::ApprovalService;
 use dsh_llm::LlmAdapter;
 use dsh_lsp::{LocalLspComposition, LocalLspServers, LspRegistry, compose_local_servers};
 use dsh_office_kit::{OfficeKit, OfficeKitConfig, UnavailableEngine};
+use dsh_plugin_bridge::PluginBridge;
 use dsh_sandbox::SandboxProvider;
 use dsh_session::SessionHandle;
 use dsh_shell::{FixedSandboxPolicy, SandboxPolicyResolver};
@@ -112,6 +113,10 @@ impl ShellSandbox {
 pub struct SurfaceRequest<'a> {
     /// The model adapter; owned because the subagent manager runs child turns.
     pub adapter: Arc<dyn LlmAdapter>,
+    /// The live plugin sidecar, when the deployment supplies one.
+    pub bridge: Option<Arc<PluginBridge>>,
+    /// Whether this surface owns the bridge and shuts it down on dispose.
+    pub bridge_owned: bool,
     /// The permission pipeline shared by the root loop and every child loop.
     pub pipeline: Arc<ToolPipeline>,
     /// The filesystem tool roots.
@@ -154,6 +159,12 @@ pub struct ToolSurface {
     lsp: Option<LspSurface>,
     /// The composed Office provider and tools, when `DSH_OFFICE_TOOLS` is on.
     office: Option<OfficeSurface>,
+    /// The live plugin sidecar whose tools are registered.
+    pub bridge: Option<Arc<PluginBridge>>,
+    /// Whether this surface owns the bridge and shuts it down on dispose.
+    bridge_owned: bool,
+    /// Watches sidecar tool registrations and applies them to the registry.
+    bridge_task: Option<tokio::task::JoinHandle<()>>,
 }
 
 /// What the deployment asked this build to mount.
@@ -273,6 +284,15 @@ impl ToolSurface {
         if let Some(office) = &self.office {
             office.dispose().await;
         }
+        if let Some(task) = &self.bridge_task {
+            task.abort();
+        }
+        if self.bridge_owned
+            && let Some(bridge) = &self.bridge
+            && let Err(error) = bridge.shutdown().await
+        {
+            eprintln!("[plugins] shutdown: {error}");
+        }
     }
 }
 
@@ -360,10 +380,42 @@ pub async fn compose_selected(
         .set_enabled(team_enabled)
         .map_err(|error| format!("{}: {}", error.code, error.message))?;
     register_team_tools(&mut registry, board, Arc::clone(&manager))?;
+    let bridge_updates = request.bridge.as_ref().map(|bridge| bridge.reloads());
+    let mut installed_bridge_tools = Vec::new();
+    if let Some(bridge) = &request.bridge {
+        let installation = bridge.register_tools(&registry);
+        installed_bridge_tools = installation.names().to_vec();
+        for (name, reason) in installation.failures() {
+            eprintln!("[plugins] tool {name}: {reason}");
+        }
+    }
 
     let registry = Arc::new(registry);
     slot.publish(Arc::clone(&registry))
         .map_err(|_| "the tool registry was published twice".to_owned())?;
+    let bridge_task = match (&request.bridge, bridge_updates) {
+        (Some(bridge), Some(mut receiver)) => {
+            let registry = Arc::clone(&registry);
+            let bridge = Arc::clone(bridge);
+            Some(tokio::spawn(async move {
+                let mut installed = installed_bridge_tools;
+                loop {
+                    if receiver.recv().await.is_err() {
+                        break;
+                    }
+                    for name in &installed {
+                        registry.remove(name);
+                    }
+                    let installation = bridge.register_tools(&registry);
+                    installed = installation.names().to_vec();
+                    for (name, reason) in installation.failures() {
+                        eprintln!("[plugins] tool {name}: {reason}");
+                    }
+                }
+            }))
+        }
+        _ => None,
+    };
     Ok(ToolSurface {
         registry,
         pipeline: request.pipeline,
@@ -373,6 +425,9 @@ pub async fn compose_selected(
         mcp,
         lsp,
         office,
+        bridge: request.bridge,
+        bridge_owned: request.bridge_owned,
+        bridge_task,
     })
 }
 
@@ -877,6 +932,8 @@ mod tests {
         let skills_root: &'static std::path::Path = Box::leak(skills_root.into_boxed_path());
         SurfaceRequest {
             adapter,
+            bridge: None,
+            bridge_owned: true,
             pipeline: Arc::new(ToolPipeline::default()),
             fs: Fs::new(cwd).expect("fs"),
             shell_sandbox: ShellSandbox::default(),

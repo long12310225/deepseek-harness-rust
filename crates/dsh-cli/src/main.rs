@@ -9,7 +9,6 @@ use dsh_llm_deepseek::{DeepSeekAdapter, DeepSeekConfig};
 use dsh_llm_openai::{OpenAiAdapter, OpenAiConfig};
 use dsh_session::{SessionHeader, SessionStore};
 use dsh_system_prompt::SystemPromptBuilder;
-use dsh_tools::ToolRegistry;
 use dsh_types::{LlmFailure, SessionId};
 use serde_json::{Value, json};
 use std::io::{IsTerminal, Read, Write};
@@ -191,9 +190,19 @@ async fn run_headless(options: HeadlessInvocation) -> i32 {
     if let Err(message) = permissions.record(&agent.session) {
         return fail(&options, &message);
     }
-    let pipeline = Arc::new(permissions.pipeline);
+    let mut pipeline = permissions.pipeline;
+    if let Err(message) = dsh_cli::spill::mount_from_env(&mut pipeline) {
+        return fail(&options, &message);
+    }
+    let pipeline = Arc::new(pipeline);
+    let bridge = match dsh_cli::sidecar::start_from_env(VERSION).await {
+        Ok(bridge) => bridge,
+        Err(message) => return fail(&options, &message),
+    };
     let surface = match dsh_cli::wiring::compose(dsh_cli::wiring::SurfaceRequest {
         adapter: Arc::clone(&adapter),
+        bridge,
+        bridge_owned: true,
         pipeline,
         fs,
         shell_sandbox,
@@ -224,14 +233,35 @@ async fn run_headless(options: HeadlessInvocation) -> i32 {
     // The host drives root turns, so root activity is published for discovery.
     let root_id = agent.id.to_string();
     surface.manager.set_agent_running(&root_id, true);
-    let result = agent_loop
+    let run_signal = CancellationToken::new();
+    let mut result = agent_loop
         .run_turn(
             &mut agent,
             vec![json!({"type": "text", "text": task})],
             json!({"kind": "user"}),
-            CancellationToken::new(),
+            run_signal.clone(),
         )
         .await;
+    // The oracle keeps the headless root alive until its descendant tree is
+    // idle; a settlement appended after the last turn starts one more turn.
+    while result.is_ok() {
+        let pending = has_pending_settlement(&agent.session);
+        if !surface.manager.subtree_running(&root_id) && !pending {
+            break;
+        }
+        if pending {
+            result = agent_loop
+                .continue_turn(&mut agent, run_signal.clone())
+                .await;
+        } else if surface
+            .manager
+            .wait_for_subtree_settlement(&root_id, &run_signal)
+            .await
+            .is_err()
+        {
+            break;
+        }
+    }
     surface.manager.set_agent_running(&root_id, false);
     let artifact = agent.session.snapshot();
     // A degraded confined preset reports once, and only when a tool actually
@@ -245,15 +275,15 @@ async fn run_headless(options: HeadlessInvocation) -> i32 {
     }
     if options.json {
         emit_json(&session_id, &cwd, &artifact);
+    } else {
+        // The oracle prints the folded final text (empty when the turn failed
+        // before any assistant message) before it reports a failed turn, so a
+        // credential refusal still leaves one stdout line.
+        let text = last_assistant_text(&artifact).unwrap_or_default();
+        println!("{text}");
     }
     let code = match result {
-        Ok(_) => {
-            if !options.json {
-                let text = last_assistant_text(&artifact).unwrap_or_default();
-                println!("{text}");
-            }
-            0
-        }
+        Ok(_) => 0,
         Err(LoopError::Llm(failure)) => {
             eprintln!("dsh: {}: {}", failure.code, failure.message);
             1
@@ -297,6 +327,65 @@ impl LlmAdapter for FailingAdapter {
     ) -> Result<BoxStream<Result<StreamChunk, LlmFailure>>, LlmFailure> {
         Err(self.failure.clone())
     }
+}
+
+fn sdk_subagent_notification(
+    lifecycle: &dsh_subagent::SubagentLifecycle,
+) -> Option<(&'static str, Value)> {
+    match lifecycle {
+        dsh_subagent::SubagentLifecycle::Start {
+            parent_session_id,
+            id,
+            ..
+        } => Some((
+            "subagent.started",
+            json!({"parentSessionId": parent_session_id, "childSessionId": id}),
+        )),
+        dsh_subagent::SubagentLifecycle::End { local: false, .. } => None,
+        dsh_subagent::SubagentLifecycle::End {
+            provider,
+            parent_session_id,
+            id,
+            local: true,
+            stop_reason,
+            last_assistant_message,
+            ..
+        } => {
+            let mut params = json!({
+                "provider": provider,
+                "agentId": id,
+                "parentSessionId": parent_session_id,
+                "childSessionId": id,
+                "status": if matches!(stop_reason, dsh_subagent::StopReason::Completed) {
+                    "ok"
+                } else {
+                    "error"
+                },
+                "stopReason": stop_reason.as_str(),
+            });
+            if let Some(message) = last_assistant_message {
+                params["lastAssistantMessage"] = json!(message);
+            }
+            Some(("subagent.finished", params))
+        }
+    }
+}
+
+fn has_pending_settlement(session: &dsh_session::SessionHandle) -> bool {
+    let events = session.snapshot().events;
+    let start = events
+        .iter()
+        .rposition(|event| event.event_type == "turn/end")
+        .map_or(0, |index| index + 1);
+    events[start..].iter().any(|event| {
+        event.event_type == "user/message"
+            && event
+                .data
+                .get("source")
+                .and_then(|source| source.get("kind"))
+                .and_then(Value::as_str)
+                == Some("subagent-settled")
+    })
 }
 
 /// Report an unexpected run failure the way the one-shot runner does.
@@ -613,39 +702,95 @@ async fn run_sdk_prompt(
         ),
     )
     .await?;
-    let adapter: Box<dyn LlmAdapter> = if current.provider == DEFAULT_PROVIDER {
-        Box::new(DeepSeekAdapter::new(DeepSeekConfig::from_env().map_err(
+    let adapter: Arc<dyn LlmAdapter> = if current.provider == DEFAULT_PROVIDER {
+        Arc::new(DeepSeekAdapter::new(DeepSeekConfig::from_env().map_err(
             |failure| format!("{}: {}", failure.code, failure.message),
         )?))
     } else {
-        openai_adapter(&current.provider)?
+        Arc::from(openai_adapter(&current.provider)?)
     };
-    let mut registry = ToolRegistry::new();
+    let mut pipeline = permissions.pipeline;
+    dsh_cli::spill::mount_from_env(&mut pipeline)?;
+    let pipeline = Arc::new(pipeline);
     let jobs = Arc::new(dsh_jobs::JobRegistry::new());
-    dsh_cli::wiring::register_base_tools(
-        &mut registry,
-        fs,
-        jobs,
-        &current.cwd.join(".kilo/skills"),
-        &shell_sandbox,
-    )?;
-    let pipeline = permissions.pipeline;
-    let system = SystemPromptBuilder::new()
+    let skills_root = current.cwd.join(".kilo/skills");
+    let system_seed = SystemPromptBuilder::new()
         .persona(&current.model)
         .environment(&current.cwd.to_string_lossy())
         .render();
+    let surface = dsh_cli::wiring::compose_selected(
+        dsh_cli::wiring::SurfaceRequest {
+            adapter: Arc::clone(&adapter),
+            bridge: None,
+            bridge_owned: false,
+            pipeline: Arc::clone(&pipeline),
+            fs,
+            shell_sandbox,
+            jobs,
+            skills_root: &skills_root,
+            cwd: &current.cwd,
+            provider: &current.provider,
+            model: &current.model,
+            session: agent.session.clone(),
+            root_agent_id: format!("agent-{session_id}"),
+            system: system_seed,
+        },
+        dsh_cli::wiring::SurfaceSelection::from_env()?,
+    )
+    .await?;
     let mut config = LoopConfig::new(current.provider.clone(), current.model.clone());
-    config.system = Some(system);
+    config.system = Some(surface.system.clone());
     config.working_dir = current.cwd.clone();
-    let agent_loop = AgentLoop::new(adapter.as_ref(), &registry, &pipeline, config);
-    let result = agent_loop
+    let agent_loop = AgentLoop::new(adapter.as_ref(), &surface.registry, &pipeline, config);
+    let lifecycle_events = Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
+    let sink_events = Arc::clone(&lifecycle_events);
+    surface
+        .manager
+        .set_lifecycle_sink(Arc::new(move |lifecycle| {
+            if let Some((method, params)) = sdk_subagent_notification(&lifecycle) {
+                sink_events
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .push(sdk_app::notification(method, params));
+            }
+        }));
+    let run_signal = CancellationToken::new();
+    let mut result = agent_loop
         .run_turn(
             &mut *agent,
             content,
             json!({"kind": "user"}),
-            CancellationToken::new(),
+            run_signal.clone(),
         )
         .await;
+    let root_id = format!("agent-{session_id}");
+    while result.is_ok() {
+        let pending = has_pending_settlement(&agent.session);
+        if !surface.manager.subtree_running(&root_id) && !pending {
+            break;
+        }
+        if pending {
+            result = agent_loop
+                .continue_turn(&mut *agent, run_signal.clone())
+                .await;
+        } else if surface
+            .manager
+            .wait_for_subtree_settlement(&root_id, &run_signal)
+            .await
+            .is_err()
+        {
+            break;
+        }
+    }
+    let lifecycle: Vec<Value> = lifecycle_events
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .drain(..)
+        .collect();
+    for notification in lifecycle {
+        write_frame(stdout, &notification).await?;
+    }
+    surface.dispose().await;
     let artifact = agent.session.snapshot();
     // Report a degraded confined preset once, and only once a tool actually
     // ran, so the recorded SDK cases keep their stderr.
@@ -721,4 +866,50 @@ fn session_event_json(event: &dsh_session::SessionEvent) -> Value {
         );
     }
     Value::Object(row)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sdk_subagent_notifications_follow_the_oracle_projection() {
+        let start = dsh_subagent::SubagentLifecycle::Start {
+            run_id: 1,
+            provider: "spawn".to_owned(),
+            parent_session_id: "s-parent".to_owned(),
+            id: "agent-1".to_owned(),
+            local: true,
+        };
+        let (method, params) = sdk_subagent_notification(&start).expect("started");
+        assert_eq!(method, "subagent.started");
+        assert_eq!(
+            params,
+            json!({"parentSessionId": "s-parent", "childSessionId": "agent-1"})
+        );
+        let end = dsh_subagent::SubagentLifecycle::End {
+            run_id: 1,
+            provider: "spawn".to_owned(),
+            parent_session_id: "s-parent".to_owned(),
+            id: "agent-1".to_owned(),
+            local: true,
+            stop_reason: dsh_subagent::StopReason::Completed,
+            last_assistant_message: Some(vec![json!({"type": "text", "text": "ok"})]),
+        };
+        let (method, params) = sdk_subagent_notification(&end).expect("finished");
+        assert_eq!(method, "subagent.finished");
+        assert_eq!(params["status"], "ok");
+        assert_eq!(params["stopReason"], "completed");
+        assert_eq!(params["lastAssistantMessage"][0]["text"], "ok");
+        let remote = dsh_subagent::SubagentLifecycle::End {
+            run_id: 1,
+            provider: "spawn".to_owned(),
+            parent_session_id: "s-parent".to_owned(),
+            id: "agent-1".to_owned(),
+            local: false,
+            stop_reason: dsh_subagent::StopReason::Completed,
+            last_assistant_message: None,
+        };
+        assert!(sdk_subagent_notification(&remote).is_none());
+    }
 }

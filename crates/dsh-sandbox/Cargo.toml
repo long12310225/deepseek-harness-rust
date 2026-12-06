@@ -9,11 +9,11 @@ authors.workspace = true
 repository.workspace = true
 
 [dependencies]
-sha2.workspace = true
 tempfile.workspace = true
 thiserror.workspace = true
 
 [target.'cfg(windows)'.dependencies]
+sha2.workspace = true
 windows-sys = { version = "0.61", features = [
   "Win32_Foundation",
   "Win32_Security",

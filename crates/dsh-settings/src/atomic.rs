@@ -41,9 +41,14 @@ pub fn write_file_atomic(filename: &Path, contents: &str) -> Result<(), Settings
     }
     let temp = sibling_temp_path(filename);
     let result = (|| -> Result<(), SettingsError> {
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            options.mode(0o600);
+        }
+        let mut file = options
             .open(&temp)
             .map_err(|error| SettingsError::io(&temp, "create", &error))?;
         file.write_all(contents.as_bytes())

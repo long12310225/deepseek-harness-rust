@@ -181,6 +181,9 @@ export interface ClientModuleRow {
   id: string;
   entry: string;
   platform: string;
+  bundle: string;
+  assets?: string;
+  isolation?: "script" | "style" | "scriptandstyle";
   inject: string[];
   external: string[];
   immediately: boolean;
@@ -208,6 +211,15 @@ export interface ProfileInfo {
   dir: string;
   rootConfig: string;
   bundles: string[];
+  installed: {
+    name: string;
+    version: string | null;
+    source: string | null;
+    bundle: boolean;
+    /** Whether the package manifest declares a `dsh` plugin/bundle block. */
+    plugin: boolean;
+  }[];
+  exemptions: Record<string, string[]>;
   skippedBundles: { packageName: string; reason: string }[];
   layers: PatchLayer[];
 }
@@ -236,6 +248,10 @@ export interface InitializeResult {
   settings: SettingsNamespace[];
   clientModules: ClientModuleRow[];
   plugins: PluginRow[];
+  /** Loopback host for plugin-registered HTTP routes. */
+  webHost: string;
+  /** Loopback port for plugin-registered HTTP routes. */
+  webPort: number;
   /** Non-fatal startup findings; a fatal one fails the handshake instead. */
   diagnostics: string[];
 }

@@ -52,6 +52,7 @@ export declare class PluginHost {
     private readonly transport;
     private readonly options;
     private ctx;
+    private web;
     private loader;
     private includeEntry;
     private tools;
@@ -98,11 +99,19 @@ export declare class PluginHost {
     /** Loader entries as protocol rows, inactive rows first. */
     plugins(): PluginRow[];
     private pluginRow;
+    /**
+     * Merge one settings patch into a plugin entry's config and persist it
+     * through the Loader.
+     *
+     * @param ns - Settings namespace, which is the Loader entry id.
+     * @param patch - Partial config values to merge.
+     */
+    updateSettings(ns: string, patch: Record<string, unknown>, replace?: boolean): Promise<void>;
     /** Settings namespaces contributed by active entries' Config schemas. */
     settings(): SettingsNamespace[];
     /** Client-module rows contributed by packages the active tree imports. */
     clientModules(): ClientModuleRow[];
-    private packageManifest;
+    private packageInfo;
     /** Complete inventory plus startup diagnostics. */
     inventory(): Inventory;
     /** Current tool descriptors. */

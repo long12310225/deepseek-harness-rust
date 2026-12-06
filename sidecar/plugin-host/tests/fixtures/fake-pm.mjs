@@ -70,7 +70,7 @@ if (command === "add") {
     process.exit(2);
   }
   const name = packageNameOf(target);
-  if (name === "broken-plugin") {
+  if (name === "broken-plugin" || target.includes("@9.9.9")) {
     process.stderr.write(`ERR_PNPM_FETCH_404  ${name} is not in the registry\n`);
     process.exit(1);
   }
@@ -81,6 +81,33 @@ if (command === "add") {
     process.exit(2);
   }
   rmSync(join(cwd, "node_modules", ...packageNameOf(target).split("/")), { recursive: true, force: true });
+} else if (command === "view") {
+  const name = target === undefined ? "" : packageNameOf(target);
+  const versions = name === "broken-plugin" ? [] : ["1.0.0", "1.1.0", "2.0.0"];
+  const fields = args.slice(2);
+  if (fields.includes("engines") || fields.includes("dsh")) {
+    const at = (target ?? "").lastIndexOf("@");
+    const exact = at > 0 ? (target ?? "").slice(at + 1) : "2.0.0";
+    process.stdout.write(`${JSON.stringify({
+      name,
+      version: exact,
+      engines: { dsh: "^0.2.3-alpha.3" },
+      peerDependencies: { "@deepseek-ai/dsh": "^0.2.3-alpha.3" },
+      dsh: { bundle: {} },
+      ...(exact === "1.1.0" ? { deprecated: "use 2.0.0" } : {}),
+    })}\n`);
+    process.exit(0);
+  }
+  if (fields.includes("time")) {
+    process.stdout.write(`${JSON.stringify({
+      versions,
+      time: { "1.0.0": "2024-01-01T00:00:00.000Z", "1.1.0": "2024-02-01T00:00:00.000Z", "2.0.0": "2024-03-01T00:00:00.000Z" },
+      "dist-tags": { latest: "2.0.0", beta: "1.1.0" },
+    })}\n`);
+  } else {
+    process.stdout.write(`${JSON.stringify(versions)}\n`);
+  }
+  process.exit(0);
 } else if (command === "install") {
   if (existsSync(join(cwd, ".fail-install"))) {
     process.stderr.write("ERR_PNPM_META_FETCH_FAIL  GET https://registry.example.test/pnpm: network error\n");

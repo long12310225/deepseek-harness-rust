@@ -6,7 +6,10 @@
 
 use crate::notice::{Omitted, format_spill_notice};
 use crate::retention::{GAP_TEXT, retain_content};
+use std::sync::Arc;
+
 use crate::types::{SaveTextSpill, SpillError, SpillOwner, SpillRef, SpillSource, SpillStore};
+use dsh_tools::{AsyncPostToolPolicy, PostDecision, ToolCall, ToolContext, ToolOutput};
 use dsh_types::{SessionId, ToolCallId};
 use serde_json::{Value, json};
 
@@ -299,4 +302,83 @@ fn block_type(block: &Value) -> Option<&str> {
 
 fn text_of(block: &Value) -> &str {
     block.get("text").and_then(Value::as_str).unwrap_or("")
+}
+
+/// Async tool-result policy that bounds one display copy through the store.
+pub struct SpillToolPolicy {
+    config: SpillPolicyConfig,
+    store: Arc<dyn SpillStore>,
+    warn: Arc<dyn Fn(String) + Send + Sync>,
+}
+
+impl SpillToolPolicy {
+    /// Validate the budget and build the adapter.
+    ///
+    /// # Errors
+    ///
+    /// The spill-policy config validation error.
+    pub fn new(
+        config: SpillPolicyConfig,
+        store: Arc<dyn SpillStore>,
+        warn: Arc<dyn Fn(String) + Send + Sync>,
+    ) -> Result<Self, SpillError> {
+        config.resolve()?;
+        Ok(Self {
+            config,
+            store,
+            warn,
+        })
+    }
+}
+
+#[async_trait::async_trait]
+impl AsyncPostToolPolicy for SpillToolPolicy {
+    async fn decide(
+        &self,
+        call: &ToolCall,
+        output: &ToolOutput,
+        context: &ToolContext,
+    ) -> PostDecision {
+        if call.name == "read" {
+            return PostDecision::Accept {
+                content: None,
+                value: None,
+            };
+        }
+        let policy = match SpillPolicy::new(self.config, Some(self.store.as_ref())) {
+            Ok(policy) => policy,
+            Err(error) => {
+                (self.warn)(format!(
+                    "spill-policy: Error: {}; keeping the inline content",
+                    error.message
+                ));
+                return PostDecision::Accept {
+                    content: None,
+                    value: None,
+                };
+            }
+        };
+        let bound = policy
+            .bound_tool_result(
+                context.session_id.as_deref(),
+                &call.name,
+                &ToolCallId::new(call.call_id.clone()),
+                &call.name,
+                &output.content,
+            )
+            .await;
+        if let Some(content) = bound.content {
+            return PostDecision::Accept {
+                content: Some(content),
+                value: None,
+            };
+        }
+        if let Some(warning) = bound.warning {
+            (self.warn)(warning);
+        }
+        PostDecision::Accept {
+            content: None,
+            value: None,
+        }
+    }
 }

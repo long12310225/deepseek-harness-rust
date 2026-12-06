@@ -81,6 +81,18 @@ impl SettingsWrite {
 }
 
 /// Settings the host serves: one optional provider plus the static empty view.
+/// How a settings hook applies its value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SettingsHookMode {
+    /// Merge the value into the current config.
+    Update,
+    /// Replace the config with the value.
+    Replace,
+}
+
+/// Hook invoked after a successful settings write.
+pub type SettingsWriteHook = Arc<dyn Fn(&str, SettingsHookMode, &Value) + Send + Sync>;
+
 #[derive(Clone)]
 pub struct SettingsView {
     /// Whether the provider accepts writes.
@@ -88,6 +100,7 @@ pub struct SettingsView {
     /// One redacted namespace view per registered namespace (static view only).
     pub namespaces: Vec<Value>,
     store: Option<Arc<Mutex<SettingsStore>>>,
+    on_write: Option<SettingsWriteHook>,
 }
 
 impl std::fmt::Debug for SettingsView {
@@ -109,16 +122,47 @@ impl SettingsView {
             writable: false,
             namespaces: Vec::new(),
             store: None,
+            on_write: None,
         }
+    }
+
+    /// Prepare the local settings document and return its absolute path.
+    ///
+    /// # Errors
+    ///
+    /// No provider is composed, or the document cannot be created.
+    pub fn prepare_document(&self) -> Result<std::path::PathBuf, String> {
+        let Some(store) = &self.store else {
+            return Err(ABSENT_PROVIDER_MESSAGE.to_owned());
+        };
+        let store = store
+            .lock()
+            .map_err(|_| "settings store lock is poisoned".to_owned())?;
+        let path = store.document_path().to_path_buf();
+        if !path.is_file() {
+            if let Some(parent) = path.parent() {
+                std::fs::create_dir_all(parent)
+                    .map_err(|error| format!("cannot create {}: {error}", parent.display()))?;
+            }
+            std::fs::write(&path, "{}\n")
+                .map_err(|error| format!("cannot write {}: {error}", path.display()))?;
+        }
+        Ok(path)
     }
 
     /// A view over one composed settings store.
     #[must_use]
+    pub fn with_write_hook(mut self, hook: SettingsWriteHook) -> Self {
+        self.on_write = Some(hook);
+        self
+    }
+
     pub fn with_store(store: Arc<Mutex<SettingsStore>>) -> Self {
         Self {
             writable: store.lock().is_ok_and(|store| store.writable()),
             namespaces: Vec::new(),
             store: Some(store),
+            on_write: None,
         }
     }
 
@@ -148,6 +192,16 @@ impl SettingsView {
             "hasDocument": true,
             "namespaces": namespaces,
         })
+    }
+
+    /// Read one namespace's stored user section, when a store is mounted.
+    #[must_use]
+    pub fn user_section(&self, ns: &str) -> Option<Value> {
+        let store = self.store.as_ref()?;
+        let store = store
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        store.user_section(ns).cloned()
     }
 
     /// Apply one write and answer with the namespace's new redacted view.
@@ -194,6 +248,21 @@ impl SettingsView {
             .describe(true)
             .into_iter()
             .find(|candidate| candidate.ns == ns);
+        drop(store);
+        if let Some(view) = &descriptor
+            && let Some(hook) = &self.on_write
+        {
+            match write {
+                SettingsWrite::Update(patch) => hook(ns, SettingsHookMode::Update, patch),
+                SettingsWrite::Replace(section) => {
+                    hook(ns, SettingsHookMode::Replace, section);
+                }
+                SettingsWrite::Mutate(_) => {
+                    let section = view.user.clone().unwrap_or_else(|| view.value.clone());
+                    hook(ns, SettingsHookMode::Replace, &section);
+                }
+            }
+        }
         match descriptor {
             Some(view) => Ok(namespace_view(&view)),
             None => Err(RpcFailure::new(
@@ -296,6 +365,56 @@ mod tests {
         let config = SettingsStoreConfig::new(home, "test")
             .with_namespace(NamespaceSpec::new("llm-deepseek", schema()));
         Arc::new(Mutex::new(SettingsStore::open(config).expect("store")))
+    }
+
+    #[test]
+    fn a_write_hook_receives_a_successful_update_patch() {
+        let home = tempfile::tempdir().expect("home");
+        let seen = Arc::new(Mutex::new(Vec::<(String, SettingsHookMode, Value)>::new()));
+        let sink = Arc::clone(&seen);
+        let view = SettingsView::with_store(store(home.path())).with_write_hook(Arc::new(
+            move |ns: &str, mode: SettingsHookMode, patch: &Value| {
+                sink.lock()
+                    .unwrap()
+                    .push((ns.to_owned(), mode, patch.clone()));
+            },
+        ));
+        view.write(
+            "llm-deepseek",
+            &SettingsWrite::Update(json!({"apiKeyEnv": "OTHER_KEY"})),
+            None,
+        )
+        .expect("write");
+        assert_eq!(
+            *seen.lock().unwrap(),
+            vec![(
+                "llm-deepseek".to_owned(),
+                SettingsHookMode::Update,
+                json!({"apiKeyEnv": "OTHER_KEY"})
+            )]
+        );
+        let stale = view
+            .write(
+                "llm-deepseek",
+                &SettingsWrite::Update(json!({"apiKeyEnv": "STALE"})),
+                Some(0),
+            )
+            .expect_err("stale");
+        assert_eq!(stale.code, "settings/conflict");
+        assert_eq!(seen.lock().unwrap().len(), 1);
+        view.write(
+            "llm-deepseek",
+            &SettingsWrite::Replace(json!({"apiKeyEnv": "REPLACED"})),
+            None,
+        )
+        .expect("replace");
+        assert_eq!(
+            seen.lock()
+                .unwrap()
+                .last()
+                .map(|entry| (entry.0.as_str(), entry.1)),
+            Some(("llm-deepseek", SettingsHookMode::Replace))
+        );
     }
 
     #[test]
@@ -421,5 +540,21 @@ mod tests {
                 "revision": 7,
             })
         );
+    }
+    #[test]
+    fn prepares_the_settings_document() {
+        let home = tempfile::tempdir().expect("home");
+        let config = dsh_settings::SettingsStoreConfig::new(home.path(), "web");
+        let store = dsh_settings::SettingsStore::open(config).expect("store");
+        let view = SettingsView::with_store(Arc::new(Mutex::new(store)));
+        let path = view.prepare_document().expect("prepare");
+        assert!(path.is_file(), "{}", path.display());
+        assert!(path.to_string_lossy().ends_with("settings.patch.json"));
+    }
+
+    #[test]
+    fn an_unmounted_provider_has_no_document() {
+        let error = SettingsView::unavailable().prepare_document().unwrap_err();
+        assert!(error.contains("settings service is absent"));
     }
 }

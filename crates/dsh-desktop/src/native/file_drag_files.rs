@@ -5,7 +5,7 @@
 //! borrowed file is never deleted.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
@@ -43,6 +43,26 @@ struct Inner {
     max_total_bytes: u64,
     state: Mutex<State>,
     settled: Notify,
+}
+
+/// Host callback that hands one prepared file to the native drag system.
+pub trait NativeDragSink: Send + Sync {
+    /// Start dragging one file.
+    ///
+    /// # Errors
+    ///
+    /// The shell's refusal or drag failure.
+    fn start_drag(&self, file: &Path) -> Result<(), String>;
+}
+
+/// A shell that has no native drag bridge.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct UnsupportedNativeDrag;
+
+impl NativeDragSink for UnsupportedNativeDrag {
+    fn start_drag(&self, _file: &Path) -> Result<(), String> {
+        Err("native file drag is not available in this shell".to_owned())
+    }
 }
 
 /// Application-owned native drag preparation.
@@ -239,6 +259,23 @@ impl DragFiles {
         Some(path)
     }
 
+    /// Hand one ready handle to the native drag sink, retaining the file for
+    /// the read grace.
+    ///
+    /// # Errors
+    ///
+    /// `File transfer closed` for an unknown/disposed handle, or the sink's
+    /// refusal.
+    pub fn take_for_native_drag(
+        &self,
+        handle: &str,
+        sink: &dyn NativeDragSink,
+    ) -> Result<PathBuf, String> {
+        let path = self.take(handle, true).ok_or_else(|| CLOSED.to_owned())?;
+        sink.start_drag(&path)?;
+        Ok(path)
+    }
+
     /// Release an unused preparation immediately; a used export keeps its read
     /// grace.
     pub async fn release(&self, handle: &str) {
@@ -316,6 +353,53 @@ mod tests {
         assert_eq!(tokio::fs::read(&path).await.expect("read"), b"hello");
         tokio::time::sleep(Duration::from_millis(120)).await;
         assert!(!path.exists());
+    }
+
+    struct RecordingSink(Mutex<Vec<PathBuf>>);
+
+    impl NativeDragSink for RecordingSink {
+        fn start_drag(&self, file: &Path) -> Result<(), String> {
+            self.0.lock().unwrap().push(file.to_path_buf());
+            Ok(())
+        }
+    }
+
+    struct FailingSink;
+
+    impl NativeDragSink for FailingSink {
+        fn start_drag(&self, _file: &Path) -> Result<(), String> {
+            Err("drag denied".to_owned())
+        }
+    }
+
+    #[tokio::test]
+    async fn hands_a_prepared_file_to_the_native_sink() {
+        let directory = tempfile::tempdir().expect("tempdir");
+        let files = DragFiles::with_limit(directory.path(), Duration::from_secs(60), 1 << 20);
+        let handle = files
+            .prepare(b"x", &naming("report.pdf", "application/pdf"))
+            .await
+            .expect("prepare");
+        let sink = RecordingSink(Mutex::new(Vec::new()));
+        let path = files.take_for_native_drag(&handle, &sink).expect("drag");
+        assert_eq!(*sink.0.lock().unwrap(), vec![path.clone()]);
+        assert!(path.exists());
+        assert_eq!(
+            files
+                .take_for_native_drag("missing", &sink)
+                .expect_err("closed"),
+            CLOSED
+        );
+        let error = files
+            .take_for_native_drag(&handle, &FailingSink)
+            .expect_err("sink refusal");
+        assert_eq!(error, "drag denied");
+        assert_eq!(
+            UnsupportedNativeDrag
+                .start_drag(Path::new("/tmp/x"))
+                .expect_err("unsupported"),
+            "native file drag is not available in this shell"
+        );
     }
 
     #[tokio::test]

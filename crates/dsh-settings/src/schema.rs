@@ -228,6 +228,24 @@ impl Schema {
         self
     }
 
+    /// Parse the standard JSON Schema projection `settings/describe` returns.
+    ///
+    /// The sidecar project's `Config.toJSON()` produces standard JSON Schema
+    /// (`type`, `properties`, `required`, `items`, `additionalProperties`,
+    /// `enum`, `default`, `anyOf`); this maps the parts the settings service
+    /// walks. Unknown node kinds become [`SchemaKind::Any`], and schema-level
+    /// references/definitions are not resolved.
+    ///
+    /// # Errors
+    ///
+    /// The root schema is not a JSON object.
+    pub fn from_standard_json(value: &Value) -> Result<Self, String> {
+        let object = value
+            .as_object()
+            .ok_or_else(|| "a settings schema must be a JSON object".to_owned())?;
+        Ok(from_standard_node(object, false))
+    }
+
     /// The serialized schema envelope (`schema.toJSON()` in the oracle).
     #[must_use]
     pub fn to_json(&self) -> Value {
@@ -674,4 +692,209 @@ fn invalid(path: &[String], detail: &str) -> SettingsError {
         codes::INVALID_VALUE,
         format!("Config field \"{}\" {detail}", path.join(".")),
     )
+}
+
+fn from_standard_node(object: &JsonMap<String, Value>, required: bool) -> Schema {
+    let mut schema = if let Some(value) = object.get("const") {
+        Schema::literal(value.clone())
+    } else if let Some(values) = object.get("enum").and_then(Value::as_array) {
+        if values.len() == 1 {
+            Schema::literal(values[0].clone())
+        } else {
+            Schema::union(values.iter().cloned().map(Schema::literal).collect())
+        }
+    } else if let Some(branches) = object.get("anyOf").and_then(Value::as_array) {
+        Schema::union(
+            branches
+                .iter()
+                .filter_map(Value::as_object)
+                .map(|branch| from_standard_node(branch, required))
+                .collect(),
+        )
+    } else if let Some(branches) = object.get("oneOf").and_then(Value::as_array) {
+        Schema::union(
+            branches
+                .iter()
+                .filter_map(Value::as_object)
+                .map(|branch| from_standard_node(branch, required))
+                .collect(),
+        )
+    } else if let Some(branches) = object.get("allOf").and_then(Value::as_array) {
+        Schema::intersect(
+            branches
+                .iter()
+                .filter_map(Value::as_object)
+                .map(|branch| from_standard_node(branch, required))
+                .collect(),
+        )
+    } else {
+        match object.get("type") {
+            Some(Value::Array(types)) => Schema::union(
+                types
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(|kind| from_typed_node(object, kind, required))
+                    .collect(),
+            ),
+            Some(Value::String(kind)) => from_typed_node(object, kind, required),
+            _ if object.contains_key("properties") => from_object_node(object, required),
+            _ if object
+                .get("additionalProperties")
+                .is_some_and(Value::is_object) =>
+            {
+                Schema::dict(
+                    object
+                        .get("additionalProperties")
+                        .and_then(Value::as_object)
+                        .map_or_else(Schema::any, |inner| from_standard_node(inner, false)),
+                )
+            }
+            _ => Schema::any(),
+        }
+    };
+    schema.meta.required = required;
+    if let Some(default) = object.get("default") {
+        schema.meta.default = Some(default.clone());
+    }
+    if object
+        .get("volatile")
+        .or_else(|| object.get("x-volatile"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+    {
+        schema.meta.volatile = true;
+    }
+    if let Some(role) = object
+        .get("role")
+        .or_else(|| object.get("x-role"))
+        .and_then(Value::as_str)
+    {
+        schema.meta.role = match role {
+            "secret" => Some(SchemaRole::Secret),
+            "credential-ref" => Some(SchemaRole::CredentialRef),
+            _ => None,
+        };
+    }
+    schema
+}
+
+fn from_typed_node(object: &JsonMap<String, Value>, kind: &str, required: bool) -> Schema {
+    match kind {
+        "string" => Schema::string(),
+        "number" | "integer" => Schema::number().bounds(
+            object.get("minimum").and_then(Value::as_f64),
+            object.get("maximum").and_then(Value::as_f64),
+        ),
+        "boolean" => Schema::boolean(),
+        "array" => Schema::array(
+            object
+                .get("items")
+                .and_then(Value::as_object)
+                .map_or_else(Schema::any, |items| from_standard_node(items, false)),
+        ),
+        "object" => from_object_node(object, required),
+        _ => Schema::any(),
+    }
+}
+
+fn from_object_node(object: &JsonMap<String, Value>, required: bool) -> Schema {
+    if let Some(properties) = object.get("properties").and_then(Value::as_object) {
+        let required_names: Vec<&str> = object
+            .get("required")
+            .and_then(Value::as_array)
+            .map(|names| names.iter().filter_map(Value::as_str).collect())
+            .unwrap_or_default();
+        return Schema::object(properties.iter().map(|(name, value)| {
+            let child = value.as_object().map_or_else(Schema::any, |child| {
+                from_standard_node(child, required_names.contains(&name.as_str()))
+            });
+            (name.clone(), child)
+        }));
+    }
+    if let Some(additional) = object
+        .get("additionalProperties")
+        .and_then(Value::as_object)
+    {
+        return Schema::dict(from_standard_node(additional, false));
+    }
+    if required {
+        Schema::object(std::iter::empty::<(String, Schema)>())
+    } else {
+        Schema::any()
+    }
+}
+
+#[cfg(test)]
+mod standard_json_tests {
+    use super::*;
+
+    #[test]
+    fn parses_the_fixture_object_schema() {
+        let schema = Schema::from_standard_json(&serde_json::json!({
+            "type": "object",
+            "properties": {"greeting": {"type": "string", "default": "hello"}},
+            "additionalProperties": false
+        }))
+        .expect("schema");
+        let SchemaKind::Object(properties) = schema.kind else {
+            panic!("object");
+        };
+        let greeting = &properties["greeting"];
+        assert_eq!(greeting.kind, SchemaKind::String);
+        assert_eq!(greeting.meta.default, Some(serde_json::json!("hello")));
+        assert!(!greeting.meta.required);
+    }
+
+    #[test]
+    fn maps_required_bounds_arrays_dicts_unions_and_metadata() {
+        let schema = Schema::from_standard_json(&serde_json::json!({
+            "type": "object",
+            "required": ["count"],
+            "properties": {
+                "count": {"type": "number", "minimum": 1, "maximum": 9},
+                "tags": {"type": "array", "items": {"type": "string"}},
+                "extra": {"type": "object", "additionalProperties": {"type": "string"}},
+                "choice": {"anyOf": [{"const": "one"}, {"const": "two"}]},
+                "mode": {"enum": ["fast"]},
+                "token": {"type": "string", "role": "secret", "x-volatile": true}
+            }
+        }))
+        .expect("schema");
+        let SchemaKind::Object(properties) = schema.kind else {
+            panic!("object");
+        };
+        assert!(properties["count"].meta.required);
+        assert_eq!(
+            properties["count"].kind,
+            SchemaKind::Number {
+                min: Some(1.0),
+                max: Some(9.0)
+            }
+        );
+        assert_eq!(
+            properties["tags"].kind,
+            SchemaKind::Array(Box::new(Schema::string()))
+        );
+        let SchemaKind::Dict(inner) = &properties["extra"].kind else {
+            panic!("dict");
+        };
+        assert_eq!(inner.kind, SchemaKind::String);
+        assert!(matches!(properties["choice"].kind, SchemaKind::Union(_)));
+        assert_eq!(
+            properties["mode"].kind,
+            SchemaKind::Literal(serde_json::json!("fast"))
+        );
+        assert_eq!(properties["token"].meta.role, Some(SchemaRole::Secret));
+        assert!(properties["token"].meta.volatile);
+    }
+
+    #[test]
+    fn maps_type_arrays_to_unions_and_rejects_non_objects() {
+        let schema = Schema::from_standard_json(&serde_json::json!({
+            "type": ["string", "number"]
+        }))
+        .expect("schema");
+        assert!(matches!(schema.kind, SchemaKind::Union(_)));
+        assert!(Schema::from_standard_json(&serde_json::json!([])).is_err());
+    }
 }

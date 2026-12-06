@@ -103,6 +103,25 @@ export declare class ToolsService extends Service {
      * @returns the idempotent disposer removing it.
      */
     register(definition: ToolDefinition): () => void;
+    /**
+     * Accept the native root the native registry installs. The Rust host
+     * executes tools, so the shim keeps the root only for its descriptors.
+     * @param root - registry offering `getAll()`.
+     */
+    setRoot(root: {
+        getAll?: () => unknown;
+    }): void;
+    /**
+     * Include another registry's definitions, as the oracle's scoped registry
+     * does for tools contributed by a sub-registry.
+     * @param registry - source registry offering `getAll()`.
+     * @returns the disposer that removes the adopted definitions.
+     */
+    include(registry: {
+        getAll?: () => unknown;
+    }): () => void;
+    /** Register every definition a source registry offers; ignore duplicates. */
+    private adopt;
     /** Live registrations in registration order. */
     list(): ToolDescriptor[];
     /**
