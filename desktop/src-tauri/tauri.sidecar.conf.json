@@ -1,0 +1,14 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "bundle": {
+    "resources": {
+      "../../LICENSE": "LICENSE",
+      "../../NOTICE": "NOTICE",
+      "../../scripts/install.sh": "install/install.sh",
+      "../../scripts/uninstall.sh": "install/uninstall.sh",
+      "../../scripts/register-deeplink.sh": "install/register-deeplink.sh",
+      "../../scripts/desktop-icons.sh": "install/desktop-icons.sh",
+      "../../dist/sidecar": "sidecar/plugin-host"
+    }
+  }
+}

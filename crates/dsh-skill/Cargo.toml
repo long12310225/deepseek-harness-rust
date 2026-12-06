@@ -10,7 +10,7 @@ repository.workspace = true
 
 [dependencies]
 async-trait.workspace = true
-dsh-tools = { path = "../dsh-tools", version = "0.1.0" }
+dsh-tools = { path = "../dsh-tools", version = "1.0.0" }
 serde_json.workspace = true
 thiserror.workspace = true
 tokio.workspace = true

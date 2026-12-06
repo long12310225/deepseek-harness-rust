@@ -11,9 +11,9 @@ repository.workspace = true
 [dependencies]
 async-trait = { workspace = true }
 chrono = { version = "0.4", default-features = false, features = ["std"] }
-dsh-session = { path = "../dsh-session", version = "0.1.0" }
-dsh-tools = { path = "../dsh-tools", version = "0.1.0" }
-dsh-types = { path = "../dsh-types", version = "0.1.0" }
+dsh-session = { path = "../dsh-session", version = "1.0.0" }
+dsh-tools = { path = "../dsh-tools", version = "1.0.0" }
+dsh-types = { path = "../dsh-types", version = "1.0.0" }
 rusqlite.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

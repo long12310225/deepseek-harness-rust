@@ -13,8 +13,8 @@ tauri-build.workspace = true
 
 [dependencies]
 tauri = { workspace = true, features = ["tray-icon", "image-ico", "image-png"] }
-dsh-web = { path = "../../crates/dsh-web", version = "0.1.0" }
-dsh-desktop = { path = "../../crates/dsh-desktop", version = "0.1.0" }
+dsh-web = { path = "../../crates/dsh-web", version = "1.0.0" }
+dsh-desktop = { path = "../../crates/dsh-desktop", version = "1.0.0" }
 serde.workspace = true
 serde_json.workspace = true
 reqwest.workspace = true

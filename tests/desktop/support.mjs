@@ -165,6 +165,8 @@ export async function startSession(options = {}) {
     // The host creates this first-use Workspace at startup, so the suite does
     // not depend on the native dialog opening under Xvfb.
     env.DSH_DEFAULT_WORKSPACE = options.defaultWorkspace ?? workspace
+  } else {
+    env.DSH_DISABLE_DEFAULT_WORKSPACE = '1'
   }
 
   const driver = spawn(
@@ -350,23 +352,76 @@ export async function ensureWorkspace(session, title, timeoutMs = 30_000) {
     'return Array.from(document.querySelectorAll("button")).map((element) => (element.getAttribute("aria-label") || "").trim()).find((candidate) => /选择工作区|Choose workspace/i.test(candidate)) || null;',
   )
   if (label !== null) await session.clickJs(`button[aria-label=${JSON.stringify(label)}]`)
-  if ((await waitUntil(session, `return ${visible}`, timeoutMs)) === true) return
-  const filled = await session.execute(`return (() => {
-    const input = Array.from(document.querySelectorAll("input")).find((element) => /本机目录|local directory|path/i.test(element.placeholder || ""));
-    if (input === null) return false;
-    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set;
-    setter.call(input, ${JSON.stringify(session.workspace)});
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-    const button = Array.from(document.querySelectorAll("button")).find((element) => /选用此本地路径|Use this local path/i.test(element.textContent || ""));
-    if (button === undefined) return false;
-    button.click();
-    return true;
-  })()`)
-  if (filled !== true) throw new Error(`no workspace affordance for ${JSON.stringify(name)}`)
+  const selector = 'input[placeholder*="本机目录"], input[placeholder*="local directory"]'
+  if ((await waitUntil(session, `return ${visible}`, 3_000)) === true) {
+    const dialog = await session.execute(`return document.querySelector(${JSON.stringify(selector)}) !== null`)
+    if (dialog !== true) return
+  }
+  const focused = await session.execute(
+    `return (() => { const input = document.querySelector(${JSON.stringify(selector)}); if (input === null) return false; input.focus(); return true })();`,
+  )
+  if (focused === true) {
+    await session.type(selector, session.workspace)
+    await session.execute(
+      'return (() => { const button = Array.from(document.querySelectorAll("button")).find((element) => /选用此本地路径|Use this local path/i.test(element.textContent || "")); if (button === undefined) return false; button.click(); return true })()',
+    )
+  }
+  if (focused !== true) throw new Error(`no workspace affordance for ${JSON.stringify(name)}`)
   if ((await waitUntil(session, `return ${visible}`, 15_000)) !== true) {
     const text = await session.execute('return (document.body.innerText || "").slice(0, 1500);')
     throw new Error(`workspace ${JSON.stringify(name)} did not appear: ${JSON.stringify(text)}`)
   }
+}
+
+/**
+ * Make sure one Session is open and its composer is mounted.
+ * @param {object} session - a {@link startSession} result.
+ * @param {number} [timeoutMs] - how long to wait.
+ */
+export async function ensureSessionOpen(session, timeoutMs = 20_000) {
+  const selected = async () =>
+    (await session.execute(
+      'return Boolean(localStorage.getItem("dsh.sessions.current")) && !(document.body.innerText || "").includes("选择一个会话以使用侧边栏")',
+    )) === true
+  if (await selected()) return
+  await session.execute(`return (() => {
+    const visible = (element) => {
+      const box = element.getBoundingClientRect();
+      const style = getComputedStyle(element);
+      return box.width > 0 && box.height > 0 && style.visibility !== "hidden" && style.display !== "none";
+    };
+    const candidates = Array.from(document.querySelectorAll("button"))
+      .filter((element) => visible(element))
+      .filter((element) => /new session|新建会话|新会话/i.test((element.getAttribute("aria-label") || "") + " " + (element.textContent || "")));
+    const target = candidates.find((element) => /在.*中新建会话/.test(element.getAttribute("aria-label") || "")) ?? candidates[0];
+    if (target === undefined) return false;
+    target.click();
+    return true;
+  })()`)
+  // The workspace row mounts a session row only when expanded. Select the
+  // current Session row so the sidebar's session surfaces bind to it.
+  await session.execute(`return (() => {
+    const raw = localStorage.getItem("dsh.sessions.current");
+    if (!raw) return false;
+    let id;
+    try { id = JSON.parse(raw).sessionId; } catch { return false; }
+    let row = document.querySelector('[data-row-key="session:' + id + '"]');
+    if (row === null) {
+      const workspace = document.querySelector('[role="treeitem"][data-row-key^="workspace:"]');
+      if (workspace !== null) workspace.click();
+      row = document.querySelector('[data-row-key="session:' + id + '"]');
+    }
+    if (row === null) return false;
+    row.click();
+    return true;
+  })()`)
+  const deadline = Date.now() + timeoutMs
+  while (Date.now() < deadline) {
+    if (await selected()) return
+    await new Promise((done) => setTimeout(done, 300))
+  }
+  const text = await session.execute('return (document.body.innerText || "").slice(0, 1200);')
+  throw new Error(`no Session opened: ${JSON.stringify(text)}`)
 }
 
 export async function waitUntil(session, script, timeoutMs = 30_000) {

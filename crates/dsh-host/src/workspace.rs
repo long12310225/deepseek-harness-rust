@@ -274,6 +274,9 @@ impl WorkspaceSource for WorkspaceStore {
     }
 
     fn initialize_default(&self) -> Result<Option<WorkspaceView>, WorkspaceFailure> {
+        if std::env::var_os("DSH_DISABLE_DEFAULT_WORKSPACE").is_some() {
+            return Ok(None);
+        }
         // The desktop's first-use Workspace lives under the user's Documents
         // directory, matching the oracle's `deepseek-harness/default-workspace`.
         // `DSH_DEFAULT_WORKSPACE` pins an absolute path for isolated tests.

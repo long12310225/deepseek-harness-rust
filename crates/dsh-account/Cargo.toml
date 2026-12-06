@@ -10,7 +10,7 @@ repository.workspace = true
 
 [dependencies]
 async-trait.workspace = true
-dsh-credentials = { path = "../dsh-credentials", version = "0.1.0" }
+dsh-credentials = { path = "../dsh-credentials", version = "1.0.0" }
 reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
