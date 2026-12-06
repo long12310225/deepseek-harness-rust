@@ -105,9 +105,10 @@ a new session. Without `DSH_DESKTOP_BRIDGE_HOME` it prints `skipped`.
 
 ## Other click-through suites
 
-- `files.mjs` opens the right sidebar's 工作区文件 tree, lists the files in the
-  session workspace, and opens a text file preview (`DSH_DESKTOP_BRIDGE_HOME`
-  required).
+- `files.mjs` drives the Session-scoped `workspaceFiles/*` contract the right
+  sidebar consumes: lists the workspace, searches it, and reads a preview. It
+  does not depend on the third-party sidebar's own session binding
+  (`DSH_DESKTOP_BRIDGE_HOME` required).
 - `upload.mjs` selects a text file and a PNG through the composer's file input,
   then drops a `File` through the document drop handler. All three take the
   browser's raw-byte route (`POST /api/session/uploadFileBinary`), reach the

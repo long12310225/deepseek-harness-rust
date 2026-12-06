@@ -13,23 +13,23 @@ async-trait.workspace = true
 base64 = "0.22"
 axum.workspace = true
 dom_query = { version = "0.27", default-features = false }
-dsh-credentials = { path = "../dsh-credentials", version = "0.1.0" }
-dsh-account = { path = "../dsh-account", version = "0.1.0" }
-dsh-directory-picker = { path = "../dsh-directory-picker", version = "0.1.0" }
-dsh-goal = { path = "../dsh-goal", version = "0.1.0" }
-dsh-schedule = { path = "../dsh-schedule", version = "0.1.0" }
-dsh-terminal = { path = "../dsh-terminal", version = "0.1.0" }
-dsh-plugin-detail = { path = "../dsh-plugin-detail", version = "0.1.0" }
-dsh-plugin-market = { path = "../dsh-plugin-market", version = "0.1.0" }
-dsh-model-catalog = { path = "../dsh-model-catalog", version = "0.1.0" }
-dsh-read-aloud = { path = "../dsh-read-aloud", version = "0.1.0" }
-dsh-session = { path = "../dsh-session", version = "0.1.0" }
-dsh-permissions = { path = "../dsh-permissions", version = "0.1.0" }
-dsh-session-query = { path = "../dsh-session-query", version = "0.1.0" }
-dsh-settings = { path = "../dsh-settings", version = "0.1.0" }
-dsh-text-to-speech = { path = "../dsh-text-to-speech", version = "0.1.0" }
-dsh-tools = { path = "../dsh-tools", version = "0.1.0" }
-dsh-types = { path = "../dsh-types", version = "0.1.0" }
+dsh-credentials = { path = "../dsh-credentials", version = "1.0.0" }
+dsh-account = { path = "../dsh-account", version = "1.0.0" }
+dsh-directory-picker = { path = "../dsh-directory-picker", version = "1.0.0" }
+dsh-goal = { path = "../dsh-goal", version = "1.0.0" }
+dsh-schedule = { path = "../dsh-schedule", version = "1.0.0" }
+dsh-terminal = { path = "../dsh-terminal", version = "1.0.0" }
+dsh-plugin-detail = { path = "../dsh-plugin-detail", version = "1.0.0" }
+dsh-plugin-market = { path = "../dsh-plugin-market", version = "1.0.0" }
+dsh-model-catalog = { path = "../dsh-model-catalog", version = "1.0.0" }
+dsh-read-aloud = { path = "../dsh-read-aloud", version = "1.0.0" }
+dsh-session = { path = "../dsh-session", version = "1.0.0" }
+dsh-permissions = { path = "../dsh-permissions", version = "1.0.0" }
+dsh-session-query = { path = "../dsh-session-query", version = "1.0.0" }
+dsh-settings = { path = "../dsh-settings", version = "1.0.0" }
+dsh-text-to-speech = { path = "../dsh-text-to-speech", version = "1.0.0" }
+dsh-tools = { path = "../dsh-tools", version = "1.0.0" }
+dsh-types = { path = "../dsh-types", version = "1.0.0" }
 encoding_rs = "0.8"
 futures.workspace = true
 reqwest.workspace = true

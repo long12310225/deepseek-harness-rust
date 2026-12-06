@@ -22,7 +22,13 @@ use dsh_cli::launcher::{self, BootableProfile, Invocation, ProfileResolution};
 use dsh_cli::sdk_app::{self, Frame};
 
 /// Package version reported by `dsh --version`.
-const VERSION: &str = "0.2.3-alpha.3";
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// Harness version the plugin sidecar and profile preflight understand.
+///
+/// This stays at the oracle compatibility version while the package has its
+/// own release version; plugin engine ranges name the oracle harness version.
+const HARNESS_VERSION: &str = "0.2.3-alpha.3";
 
 /// The model route this build uses when no explicit selection is configured.
 const DEFAULT_PROVIDER: &str = "deepseek-official";
@@ -196,7 +202,7 @@ async fn run_headless(options: HeadlessInvocation) -> i32 {
         return fail(&options, &message);
     }
     let pipeline = Arc::new(pipeline);
-    let bridge = match dsh_cli::sidecar::start_from_env(VERSION).await {
+    let bridge = match dsh_cli::sidecar::start_from_env(HARNESS_VERSION).await {
         Ok(bridge) => bridge,
         Err(message) => return fail(&options, &message),
     };

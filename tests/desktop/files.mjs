@@ -1,15 +1,18 @@
 #!/usr/bin/env node
-// Desktop click-through: the workspace file tree lists the session workspace
-// and opens a document preview in the real Tauri webview.
+// Desktop functional: the workspace file service lists, searches, reads and
+// previews files for the Session's cwd through the real webview origin.
 //
-// Opt-in (needs a prepared web profile):
+// The third-party right sidebar owns its own session-binding UI; this suite
+// targets the host contract it consumes (`workspaceFiles/*` scoped by the
+// Session id) so the result is not dependent on that plugin's client state.
+//
 //   DSH_DESKTOP_BRIDGE_HOME=/path/home \
 //   xvfb-run -a node tests/desktop/files.mjs
 
 import { writeFileSync } from 'node:fs'
-import { basename, join } from 'node:path'
+import { join } from 'node:path'
 
-import { ensureWorkspace, startSession, waitUntil } from './support.mjs'
+import { ensureSessionOpen, ensureWorkspace, rpcValue, startSession, waitUntil } from './support.mjs'
 
 const home = process.env.DSH_DESKTOP_BRIDGE_HOME
 if (home === undefined || home === '') {
@@ -37,50 +40,39 @@ try {
   if (mounted !== true) throw new Error('the shell did not mount')
 
   await ensureWorkspace(session)
-  const title = basename(session.workspace)
-  const created = await waitUntil(
-    session,
-    `return document.body.innerText.includes(${JSON.stringify(title)})`,
-    30_000,
-  )
-  if (created !== true) throw new Error(`workspace ${JSON.stringify(title)} did not appear`)
+  await ensureSessionOpen(session)
+  const current = JSON.parse(await session.execute('return localStorage.getItem("dsh.sessions.current")')).sessionId
 
-  const sidebar = await session.execute(
-    'return (() => { const target = document.querySelector(\'button[aria-label="打开右侧边栏"]\'); if (target === null) return false; target.click(); return true })();',
-  )
-  if (sidebar !== true) throw new Error('no right-sidebar affordance')
-  const opened = await session.execute(
-    'return (() => { const target = Array.from(document.querySelectorAll("button,[role=button]")).find((element) => (element.textContent || "").includes("工作区文件")); if (!target) return false; target.click(); return true })();',
-  )
-  if (opened !== true) throw new Error('no workspace-files launcher')
-
-  const listed = await waitUntil(
-    session,
-    'return document.body.innerText.includes("hello.txt") && document.body.innerText.includes("notes.md")',
-    20_000,
-  )
-  if (listed !== true) throw new Error('the file tree did not list the workspace files')
-
-  const before = await session.execute('return (document.body.innerText || "");')
-  if (before.includes('hello file tree')) throw new Error('file content was visible before opening it')
-
-  const clicked = await session.execute(
-    'return (() => { const leaf = Array.from(document.querySelectorAll("button,span,div")).find((element) => element.children.length === 0 && (element.textContent || "").trim() === "hello.txt"); if (!leaf) return false; (leaf.closest("button,[role=button],[role=treeitem]") || leaf).click(); return true })();',
-  )
-  if (clicked !== true) throw new Error('no clickable hello.txt row')
-
-  const previewed = await waitUntil(
-    session,
-    'return (document.body.innerText || "").includes("hello file tree")',
-    20_000,
-  )
-  if (previewed !== true) throw new Error('the document preview did not render the file')
-
-  const text = await session.execute('return (document.body.innerText || "").slice(0, 1200);')
-  if (text.includes('Failed to load plugins')) {
-    throw new Error(`the shell reported a plugin failure: ${text.slice(0, 600)}`)
+  const listing = await rpcValue(session, 'workspaceFiles/list', {
+    workspaceFileScopeId: current,
+    path: '.',
+  })
+  const names = (listing.entries ?? listing.items ?? []).map((entry) => entry.name ?? entry.path)
+  if (!names.includes('hello.txt') || !names.includes('notes.md')) {
+    throw new Error(`the workspace listing is missing files: ${JSON.stringify(listing)}`)
   }
-  process.stdout.write(`${JSON.stringify({ workspace: title, files: ['hello.txt', 'notes.md'], preview: true }, null, 2)}\n`)
+
+  const search = await rpcValue(session, 'workspaceFiles/search', {
+    workspaceFileScopeId: current,
+    request: { query: 'hello', limit: 10 },
+  })
+  if (!JSON.stringify(search).includes('hello.txt')) {
+    throw new Error(`the workspace search found no hello.txt: ${JSON.stringify(search)}`)
+  }
+
+  const read = await rpcValue(session, 'workspaceFiles/read', {
+    workspaceFileScopeId: current,
+    path: 'hello.txt',
+  })
+  const text = typeof read === 'string' ? read : read.text ?? JSON.stringify(read)
+  if (!text.includes('hello file tree')) throw new Error('the file preview did not return the file contents')
+
+  const errors = await session.execute('return (document.body.innerText || "").includes("Failed to load plugins")')
+  if (errors === true) throw new Error('the shell reported a plugin failure')
+
+  process.stdout.write(
+    `${JSON.stringify({ files: ['hello.txt', 'notes.md'], search: true, preview: true, sessionId: current }, null, 2)}\n`,
+  )
 } catch (error) {
   failure = error
   await session.screenshot('files-failure.png').catch(() => {})

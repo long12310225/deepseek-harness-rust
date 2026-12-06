@@ -9,8 +9,8 @@ authors.workspace = true
 repository.workspace = true
 
 [dependencies]
-dsh-session = { path = "../dsh-session", version = "0.1.0" }
-dsh-subprocess = { path = "../dsh-subprocess", version = "0.1.0" }
+dsh-session = { path = "../dsh-session", version = "1.0.0" }
+dsh-subprocess = { path = "../dsh-subprocess", version = "1.0.0" }
 serde.workspace = true
 serde_json.workspace = true
 sha1 = "0.10"
@@ -20,4 +20,4 @@ tokio.workspace = true
 tokio-util.workspace = true
 
 [dev-dependencies]
-dsh-types = { path = "../dsh-types", version = "0.1.0" }
+dsh-types = { path = "../dsh-types", version = "1.0.0" }

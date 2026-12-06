@@ -10,7 +10,7 @@ repository.workspace = true
 
 [dependencies]
 async-trait.workspace = true
-dsh-skill = { path = "../dsh-skill", version = "0.1.0" }
+dsh-skill = { path = "../dsh-skill", version = "1.0.0" }
 flate2 = "1"
 futures.workspace = true
 regex.workspace = true

@@ -13,13 +13,14 @@
 // DSH_CLI_BIN overrides the binary (default: target/debug/dsh).
 
 import { spawn, spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const CLI_BIN = process.env.DSH_CLI_BIN ?? join(REPO_ROOT, 'target/debug/dsh')
+const PACKAGE_VERSION = JSON.parse(readFileSync(join(REPO_ROOT, 'package.json'), 'utf8')).version
 
 if (!existsSync(CLI_BIN)) {
   process.stderr.write(`dsh CLI UAT: ${CLI_BIN} is missing; run \`cargo build -p dsh-cli\` first\n`)
@@ -75,7 +76,7 @@ function check(name, condition, detail) {
 
 const version = run(['--version'])
 check('--version exits 0', version.status === 0, version)
-check('--version prints the package version', version.stdout === '0.2.3-alpha.3\n', version.stdout)
+check('--version prints the package version', version.stdout === `${PACKAGE_VERSION}\n`, version.stdout)
 check('--version writes no stderr', version.stderr === '', version.stderr)
 
 for (const help of [['--help'], ['-h'], ['--profile', 'headless', '--help'], ['headless', '--help']]) {

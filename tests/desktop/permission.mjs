@@ -9,7 +9,7 @@
 
 import { basename, join } from 'node:path'
 
-import { ensureWorkspace, startSession, waitUntil } from './support.mjs'
+import { ensureSessionOpen, ensureWorkspace, startSession, waitUntil } from './support.mjs'
 
 const home = process.env.DSH_DESKTOP_BRIDGE_HOME
 if (home === undefined || home === '') {
@@ -35,6 +35,7 @@ try {
   if (mounted !== true) throw new Error('the shell did not mount')
 
   await ensureWorkspace(session)
+  await ensureSessionOpen(session)
   const title = basename(session.workspace)
   const created = await waitUntil(
     session,

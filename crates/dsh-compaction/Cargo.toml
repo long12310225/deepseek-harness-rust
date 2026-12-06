@@ -10,9 +10,9 @@ repository.workspace = true
 
 [dependencies]
 async-trait.workspace = true
-dsh-llm = { path = "../dsh-llm", version = "0.1.0" }
-dsh-session = { path = "../dsh-session", version = "0.1.0" }
-dsh-types = { path = "../dsh-types", version = "0.1.0" }
+dsh-llm = { path = "../dsh-llm", version = "1.0.0" }
+dsh-session = { path = "../dsh-session", version = "1.0.0" }
+dsh-types = { path = "../dsh-types", version = "1.0.0" }
 futures.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
@@ -20,5 +20,5 @@ tokio-util.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
-dsh-llm-replay = { path = "../dsh-llm-replay", version = "0.1.0" }
+dsh-llm-replay = { path = "../dsh-llm-replay", version = "1.0.0" }
 tokio.workspace = true

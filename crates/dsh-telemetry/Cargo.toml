@@ -9,7 +9,7 @@ authors.workspace = true
 repository.workspace = true
 
 [dependencies]
-dsh-settings = { path = "../dsh-settings", version = "0.1.0" }
+dsh-settings = { path = "../dsh-settings", version = "1.0.0" }
 regex = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
