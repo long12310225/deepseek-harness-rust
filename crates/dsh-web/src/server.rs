@@ -41,7 +41,7 @@ use axum::{
     },
     http::{HeaderMap, StatusCode, Uri, header},
     response::{IntoResponse, Response},
-    routing::{any, get, post},
+    routing::{any, get},
 };
 use dsh_plugin_detail::{DetailImageOutcome, DetailImageResponse, detail_image_response};
 use serde_json::{Value, json};
@@ -909,7 +909,7 @@ pub async fn start_server(config: WebServerConfig) -> Result<WebServerHandle, St
         .route("/dsh-market/{*rest}", any(plugin_http_proxy))
         .route("/api/dsh-context", any(plugin_http_proxy))
         .route("/api/dsh-context/{*rest}", any(plugin_http_proxy))
-        .route("/api/{namespace}/{method}", post(rpc))
+        .route("/api/{namespace}/{method}", any(rpc_or_plugin))
         .route("/", any(plugin_or_client))
         .route("/{*rest}", any(plugin_or_client))
         .fallback(client_asset)
@@ -1055,6 +1055,52 @@ async fn rpc(
             .into_response();
     }
     axum::Json(outcome.envelope(&rpc_id)).into_response()
+}
+
+/// The two-segment `/api/...` route: RPC methods stay POST-only, while plugin
+/// HTTP routes (for example `GET /api/skill-center/list`) fall through to the
+/// sidecar's plugin route table.
+async fn rpc_or_plugin(
+    AxumState(state): AxumState<Arc<ServerState>>,
+    AxumPath((namespace, method)): AxumPath<(String, String)>,
+    request: AxumRequest,
+) -> Response {
+    let endpoint = format!("{namespace}/{method}");
+    if crate::rpc::find_method(&endpoint).is_some() {
+        if request.method() != axum::http::Method::POST {
+            return (StatusCode::METHOD_NOT_ALLOWED, [(header::ALLOW, "POST")]).into_response();
+        }
+        let (parts, body) = request.into_parts();
+        let Ok(body) = axum::body::to_bytes(body, usize::MAX).await else {
+            return StatusCode::BAD_REQUEST.into_response();
+        };
+        return rpc(
+            AxumState(state),
+            AxumPath((namespace, method)),
+            parts.headers,
+            parts.uri,
+            body,
+        )
+        .await;
+    }
+    if state.plugin_http_port.is_some() {
+        return plugin_http_proxy(AxumState(state), request).await;
+    }
+    if request.method() == axum::http::Method::POST {
+        let (parts, body) = request.into_parts();
+        let Ok(body) = axum::body::to_bytes(body, usize::MAX).await else {
+            return StatusCode::BAD_REQUEST.into_response();
+        };
+        return rpc(
+            AxumState(state),
+            AxumPath((namespace, method)),
+            parts.headers,
+            parts.uri,
+            body,
+        )
+        .await;
+    }
+    (StatusCode::METHOD_NOT_ALLOWED, [(header::ALLOW, "POST")]).into_response()
 }
 
 /// The raw-byte upload route.
@@ -3167,7 +3213,7 @@ mod tests {
             )
             .route(
                 "/dsh-windows-mcp/prepare",
-                post(|body: String| async move { (StatusCode::OK, body) }),
+                axum::routing::post(|body: String| async move { (StatusCode::OK, body) }),
             )
             .route(
                 "/dsh-windows-mcp/cookie",

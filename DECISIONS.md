@@ -4848,3 +4848,35 @@ view remains flat (`GoalSnapshot` fields + rounds/timestamps/activation).
   operation id for the Feishu `check`; Tencent Meeting answered that another
   account operation was in progress because the forwarded watch stream had
   already started its check. Neither is the old `not registered` refusal.
+
+## D-238 - Do not let the RPC route shadow plugin GET routes
+
+- **Failure.** The `/api/{namespace}/{method}` route was POST-only. A plugin's
+  `GET /api/skill-center/list` matched that route and Axum answered
+  `405 Method Not Allowed`, so the skill center page showed
+  `加载失败：HTTP 405` and never reached the sidecar route table.
+- **Dispatch.** The route now uses `any`: a declared RPC endpoint stays
+  POST-only (other methods still answer 405 with `Allow: POST`), while an
+  undeclared two-segment namespace is proxied to the sidecar plugin route
+  table when one is mounted. Without a sidecar route table an undeclared POST
+  still goes through the RPC dispatcher so the existing
+  `gateway/invocation-unavailable` reply is preserved.
+- **Evidence.** `GET /api/skill-center/list` returns 200 with the skill groups;
+  `GET /api/session/modelCatalog` still returns 405 and its POST returns 200;
+  `dsh-web` tests and clippy pass.
+
+## D-239 - Open `window.open` authorization pages in the system browser
+
+- **Failure.** Connector account sign-in is driven by the official client:
+  `dsh-client-ui-connector-account` calls `window.open(url, '_blank')` for the
+  authorization page. The desktop webview did not route `window.open` to a
+  system browser, so Tencent Meeting and Feishu sign-in stayed in place with
+  no browser opening. The Connect button itself belongs to the plugin's
+  account presentation, not to this port.
+- **Bridge.** The desktop boot script now replaces `window.open` for absolute
+  `http(s)` URLs and forwards them to `dshDesktop.openExternal`, which invokes
+  the existing `open_external` Tauri command. Other targets still use the
+  native implementation.
+- **Evidence.** A headless desktop reports `dshDesktop.windowOpen === true`;
+  stubbing `openExternal` captures the authorization URL and `window.open`
+  returns `null`. The desktop boot-script test asserts the bridge is present.
