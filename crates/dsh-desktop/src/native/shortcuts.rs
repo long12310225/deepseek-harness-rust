@@ -1,7 +1,11 @@
 //! Device-local shortcut preferences: the Desktop side of the client's
 //! `ShortcutPersistence`. The document format, binding validation, conflict
-//! checks, and revision semantics mirror `packages/client/shortcuts`; Linux
-//! keeps schema version 1 and the `desktop:linux` profile.
+//! checks, and revision semantics mirror `packages/client/shortcuts`.
+//!
+//! The stored profile is `desktop:<platform>`: Linux keeps schema version 1 and
+//! the reserved-key rules, while Windows and macOS accept two-key chords and
+//! every modifier combination (the oracle's `bindingIssue` returns `null` for
+//! them) and promote the document to schema version 2 on the first edit.
 
 use std::collections::BTreeMap;
 use std::io::Write;
@@ -9,8 +13,22 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
 
-/// Runtime/profile this desktop stores.
-const PROFILE: &str = "desktop:linux";
+use crate::deeplink::Platform;
+
+/// The client profile (`ShortcutProfile`) this desktop stores.
+fn profile(platform: Platform) -> &'static str {
+    match platform {
+        Platform::Windows => "desktop:windows",
+        Platform::MacOs => "desktop:macos",
+        Platform::Linux | Platform::Other => "desktop:linux",
+    }
+}
+
+/// Whether the platform uses the scoped desktop key semantics: every binding is
+/// accepted and the document is schema version 2.
+fn scoped(platform: Platform) -> bool {
+    matches!(platform, Platform::Windows | Platform::MacOs)
+}
 /// Key names the physical-code grammar accepts besides `KeyX`/`DigitN`/`FN`.
 const KEY_NAMES: [&str; 17] = [
     "Slash",
@@ -72,25 +90,44 @@ struct Stored {
 }
 
 /// Read the snapshot for one device, creating the file with a revision so the
-/// first edit can match. `definitions` is accepted for parity and validation.
+/// first edit can match. `definitions` is parsed for the effective key set the
+/// native collector routes against.
+///
+/// Returns the snapshot and the bindings that may intercept a key.
 #[must_use]
-pub fn get(path: &Path, _definitions: &Value) -> Value {
+pub fn get(path: &Path, definitions: &Value, platform: Platform) -> (Value, Vec<String>) {
+    let parsed = parse_definitions(definitions).ok();
     match load(path) {
-        Ok(Some(stored)) => match validate_document(&stored.document) {
-            Ok(()) => snapshot(&stored, "ready", None, false),
-            Err(DocumentError::Future) => snapshot(&stored, "unreadable", Some("future"), false),
-            Err(DocumentError::Invalid) => snapshot(&stored, "unreadable", Some("invalid"), false),
-        },
+        Ok(Some(stored)) => {
+            let keys = parsed
+                .as_deref()
+                .map(|definitions| active_keys(definitions, &stored.document, platform))
+                .unwrap_or_default();
+            let snapshot = match validate_document(&stored.document) {
+                Ok(()) => snapshot(&stored, "ready", None, false),
+                Err(DocumentError::Future) => {
+                    snapshot(&stored, "unreadable", Some("future"), false)
+                }
+                Err(DocumentError::Invalid) => {
+                    snapshot(&stored, "unreadable", Some("invalid"), false)
+                }
+            };
+            (snapshot, keys)
+        }
         Ok(None) => {
             let stored = Stored {
                 revision: uuid::Uuid::new_v4().to_string(),
                 sequence: 0,
                 document: default_document(),
             };
+            let keys = parsed
+                .as_deref()
+                .map(|definitions| active_keys(definitions, &stored.document, platform))
+                .unwrap_or_default();
             if write_stored(path, &stored).is_err() {
-                return snapshot(&stored, "unreadable", Some("read"), true);
+                return (snapshot(&stored, "unreadable", Some("read"), true), keys);
             }
-            snapshot(&stored, "ready", None, true)
+            (snapshot(&stored, "ready", None, true), keys)
         }
         Err(()) => {
             let stored = Stored {
@@ -98,47 +135,82 @@ pub fn get(path: &Path, _definitions: &Value) -> Value {
                 sequence: 0,
                 document: default_document(),
             };
-            snapshot(&stored, "unreadable", Some("read"), true)
+            let keys = parsed
+                .as_deref()
+                .map(|definitions| active_keys(definitions, &stored.document, platform))
+                .unwrap_or_default();
+            (snapshot(&stored, "unreadable", Some("read"), true), keys)
         }
     }
 }
 
 /// Apply one revision-checked edit and persist the accepted document.
+///
+/// Returns the save result and the key set of the resulting snapshot.
 #[must_use]
-pub fn edit(path: &Path, definitions: &Value, edit: &Value, revision: &str) -> Value {
+pub fn edit(
+    path: &Path,
+    definitions: &Value,
+    edit: &Value,
+    revision: &str,
+    platform: Platform,
+) -> (Value, Vec<String>) {
+    let parsed = parse_definitions(definitions).ok();
+    let keys_of = |stored: &Stored| {
+        parsed
+            .as_deref()
+            .map(|definitions| active_keys(definitions, &stored.document, platform))
+            .unwrap_or_default()
+    };
     let stored = match load(path) {
         Ok(Some(stored)) => stored,
-        Ok(None) => return result("not-ready", &fresh_stored()),
-        Err(()) => return result("unreadable", &fresh_stored()),
+        Ok(None) => {
+            let fresh = fresh_stored();
+            let keys = keys_of(&fresh);
+            return (result("not-ready", &fresh), keys);
+        }
+        Err(()) => {
+            let fresh = fresh_stored();
+            let keys = keys_of(&fresh);
+            return (result("unreadable", &fresh), keys);
+        }
     };
     let snapshot_value =
         |stored: &Stored, status: &str, error: Option<&str>| snapshot(stored, status, error, false);
     if validate_document(&stored.document).is_err() {
-        return json!({
-            "status": "unreadable",
-            "snapshot": snapshot_value(&stored, "unreadable", Some("invalid")),
-        });
+        let keys = keys_of(&stored);
+        return (
+            json!({
+                "status": "unreadable",
+                "snapshot": snapshot_value(&stored, "unreadable", Some("invalid")),
+            }),
+            keys,
+        );
     }
     if revision != stored.revision {
-        return result("stale", &stored);
+        let keys = keys_of(&stored);
+        return (result("stale", &stored), keys);
     }
-    let definitions = match parse_definitions(definitions) {
-        Ok(definitions) => definitions,
-        Err(()) => return result("not-ready", &stored),
+    let Some(definitions) = parsed.as_deref() else {
+        return (result("not-ready", &stored), Vec::new());
     };
     let edit = match parse_edit(edit) {
         Ok(edit) => edit,
-        Err(()) => return result("not-ready", &stored),
+        Err(()) => {
+            let keys = keys_of(&stored);
+            return (result("not-ready", &stored), keys);
+        }
     };
     if let Some(id) = edit.id()
         && !definitions
             .iter()
             .any(|definition| definition.id == id && definition.fixed.is_none())
     {
-        return result("not-ready", &stored);
+        let keys = keys_of(&stored);
+        return (result("not-ready", &stored), keys);
     }
-    let document = edit_document(&stored.document, &edit);
-    let rows = effective(&definitions, &document);
+    let document = edit_document(&stored.document, &edit, platform);
+    let rows = effective(definitions, &document, platform);
     let invalid = rows.iter().find(|row| {
         (edit.is_reset_all() || edit.id() == Some(row.id.as_str()))
             && (row.issue.is_some() || !row.conflicts.is_empty())
@@ -153,6 +225,7 @@ pub fn edit(path: &Path, definitions: &Value, edit: &Value, revision: &str) -> V
         None
     };
     if let Some(invalid) = invalid {
+        let keys = keys_of(&stored);
         let mut value = result("conflict", &stored);
         if let Some(issue) = invalid.issue {
             value["issue"] = json!(issue);
@@ -162,22 +235,25 @@ pub fn edit(path: &Path, definitions: &Value, edit: &Value, revision: &str) -> V
         } else {
             invalid.conflicts.clone()
         });
-        return value;
+        return (value, keys);
     }
     if let Some(displaced) = displaced {
+        let keys = keys_of(&stored);
         let mut value = result("conflict", &stored);
         value["conflicts"] = json!([displaced.id]);
-        return value;
+        return (value, keys);
     }
     let next = Stored {
         revision: uuid::Uuid::new_v4().to_string(),
         sequence: stored.sequence + 1,
         document,
     };
+    let keys = active_keys(definitions, &next.document, platform);
     if write_stored(path, &next).is_err() {
-        return result("write-failed", &stored);
+        let keys = keys_of(&stored);
+        return (result("write-failed", &stored), keys);
     }
-    result("saved", &next)
+    (result("saved", &next), keys)
 }
 
 fn fresh_stored() -> Stored {
@@ -331,11 +407,34 @@ fn parse_binding(value: &Value) -> Result<Option<RawBinding>, ()> {
         second_code,
         modifiers,
     };
-    normalize(&binding)?;
+    if !supported_code(&binding.code) {
+        return Err(());
+    }
+    if let Some(second) = &binding.second_code {
+        if !supported_code(second) {
+            return Err(());
+        }
+        if second == &binding.code {
+            return Err(());
+        }
+    }
+    if binding.modifiers.iter().any(|modifier| {
+        !matches!(
+            modifier.as_str(),
+            "primary" | "control" | "alt" | "shift" | "meta"
+        )
+    }) {
+        return Err(());
+    }
     Ok(Some(binding))
 }
 
-fn normalize(binding: &RawBinding) -> Result<NormalizedBinding, ()> {
+fn normalize(binding: &RawBinding, platform: Platform) -> Result<NormalizedBinding, ()> {
+    let primary = if platform == Platform::MacOs {
+        "meta"
+    } else {
+        "control"
+    };
     if !supported_code(&binding.code) {
         return Err(());
     }
@@ -355,9 +454,9 @@ fn normalize(binding: &RawBinding) -> Result<NormalizedBinding, ()> {
     let mut expanded: Vec<String> = Vec::new();
     for modifier in &binding.modifiers {
         let modifier = if modifier == "primary" {
-            "control"
+            primary
         } else {
-            modifier
+            modifier.as_str()
         };
         if !MODIFIER_ORDER.contains(&modifier) {
             return Err(());
@@ -393,7 +492,12 @@ fn supported_code(code: &str) -> bool {
     KEY_NAMES.contains(&code) || ARROW_NAMES.contains(&code)
 }
 
-fn binding_issue(binding: &NormalizedBinding) -> Option<&'static str> {
+fn binding_issue(binding: &NormalizedBinding, platform: Platform) -> Option<&'static str> {
+    // The oracle's `bindingIssue` accepts every binding on a scoped desktop,
+    // including two-key chords, Ctrl+C, and modifier-only conflicts.
+    if scoped(platform) {
+        return None;
+    }
     if binding.second_code.is_some() {
         return Some("unsupported-key");
     }
@@ -543,18 +647,25 @@ fn parse_edit(value: &Value) -> Result<Edit, ()> {
     }
 }
 
-fn edit_document(document: &Value, edit: &Edit) -> Value {
-    let version = document
-        .get("schemaVersion")
-        .cloned()
-        .unwrap_or_else(|| json!(1));
+fn edit_document(document: &Value, edit: &Edit, platform: Platform) -> Value {
+    // The oracle promotes a scoped desktop document to version 2 on the first
+    // edit; Linux keeps whatever version the file already carries.
+    let version = if scoped(platform) {
+        json!(2)
+    } else {
+        document
+            .get("schemaVersion")
+            .cloned()
+            .unwrap_or_else(|| json!(1))
+    };
+    let profile = profile(platform);
     let mut profiles = document
         .get("profiles")
         .and_then(Value::as_object)
         .cloned()
         .unwrap_or_default();
     let mut overrides = profiles
-        .get(PROFILE)
+        .get(profile)
         .and_then(Value::as_object)
         .cloned()
         .unwrap_or_default();
@@ -578,15 +689,16 @@ fn edit_document(document: &Value, edit: &Edit) -> Value {
         }
         Edit::ResetAll => overrides.clear(),
     }
-    profiles.insert(PROFILE.to_owned(), Value::Object(overrides));
+    profiles.insert(profile.to_owned(), Value::Object(overrides));
     json!({ "schemaVersion": version, "profiles": profiles })
 }
 
-fn effective(definitions: &[Definition], document: &Value) -> Vec<Row> {
+fn effective(definitions: &[Definition], document: &Value, platform: Platform) -> Vec<Row> {
+    let profile = profile(platform);
     let overrides = document
         .get("profiles")
         .and_then(Value::as_object)
-        .and_then(|profiles| profiles.get(PROFILE))
+        .and_then(|profiles| profiles.get(profile))
         .and_then(Value::as_object)
         .cloned()
         .unwrap_or_default();
@@ -595,7 +707,7 @@ fn effective(definitions: &[Definition], document: &Value) -> Vec<Row> {
         .filter_map(|definition| {
             definition.fixed.as_ref().map(|fixed| {
                 fixed.iter().filter_map(|binding| {
-                    normalize(binding)
+                    normalize(binding, platform)
                         .ok()
                         .map(|binding| (definition.id.clone(), binding))
                 })
@@ -613,12 +725,14 @@ fn effective(definitions: &[Definition], document: &Value) -> Vec<Row> {
                     .get(&definition.id)
                     .and_then(|binding| parse_binding(binding).ok().flatten())
             } else {
-                definition.defaults.get(PROFILE).cloned()
+                definition.defaults.get(profile).cloned()
             };
             let binding = candidate
                 .as_ref()
-                .and_then(|binding| normalize(binding).ok());
-            let issue = binding.as_ref().and_then(binding_issue);
+                .and_then(|binding| normalize(binding, platform).ok());
+            let issue = binding
+                .as_ref()
+                .and_then(|binding| binding_issue(binding, platform));
             Row {
                 id: definition.id.clone(),
                 binding,
@@ -658,6 +772,17 @@ fn effective(definitions: &[Definition], document: &Value) -> Vec<Row> {
         rows[index].conflicts = conflicts;
     }
     rows
+}
+
+/// The binding keys that may intercept: an effective binding without an issue
+/// or conflict, serialized the way the client's `bindingKey` does.
+fn active_keys(definitions: &[Definition], document: &Value, platform: Platform) -> Vec<String> {
+    effective(definitions, document, platform)
+        .into_iter()
+        .filter(|row| row.issue.is_none() && row.conflicts.is_empty())
+        .filter_map(|row| row.binding)
+        .map(|binding| binding_key(&binding))
+        .collect()
 }
 
 fn overlapping(left: &NormalizedBinding, right: &NormalizedBinding) -> bool {
@@ -752,10 +877,22 @@ mod tests {
         ])
     }
 
+    fn windows_definitions() -> Value {
+        json!([
+            { "id": "page.save", "defaults": { "desktop:windows": binding("KeyS", &["primary"]) } },
+            { "id": "page.close", "defaults": { "desktop:windows": binding("KeyW", &["primary"]) } },
+            { "id": "edit.copy", "defaults": { "desktop:windows": binding("KeyC", &["primary"]) } }
+        ])
+    }
+
     fn temp() -> (tempfile::TempDir, PathBuf) {
         let dir = tempfile::tempdir().expect("dir");
         let path = dir.path().join("keybindings.json");
         (dir, path)
+    }
+
+    fn revision(snapshot: &Value) -> String {
+        snapshot["revision"].as_str().expect("revision").to_owned()
     }
 
     #[test]
@@ -765,43 +902,85 @@ mod tests {
             second_code: Some("Digit1".to_owned()),
             modifiers: vec!["shift".to_owned(), "primary".to_owned()],
         };
-        let normalized = normalize(&raw).expect("normalize");
+        let normalized = normalize(&raw, Platform::Linux).expect("normalize");
         assert_eq!(normalized.code, "Digit1");
         assert_eq!(normalized.second_code.as_deref(), Some("KeyS"));
         assert_eq!(normalized.modifiers, vec!["control", "shift"]);
+        let macos = normalize(&raw, Platform::MacOs).expect("normalize");
+        assert_eq!(macos.modifiers, vec!["shift", "meta"]);
     }
 
     #[test]
     fn reports_reserved_and_modifier_issues() {
-        let reserved = normalize(&RawBinding {
-            code: "KeyC".to_owned(),
-            second_code: None,
-            modifiers: vec!["control".to_owned()],
-        })
+        let reserved = normalize(
+            &RawBinding {
+                code: "KeyC".to_owned(),
+                second_code: None,
+                modifiers: vec!["control".to_owned()],
+            },
+            Platform::Linux,
+        )
         .expect("binding");
-        assert_eq!(binding_issue(&reserved), Some("reserved"));
-        let shifted = normalize(&RawBinding {
-            code: "KeyS".to_owned(),
-            second_code: None,
-            modifiers: vec!["shift".to_owned()],
-        })
+        assert_eq!(binding_issue(&reserved, Platform::Linux), Some("reserved"));
+        let shifted = normalize(
+            &RawBinding {
+                code: "KeyS".to_owned(),
+                second_code: None,
+                modifiers: vec!["shift".to_owned()],
+            },
+            Platform::Linux,
+        )
         .expect("binding");
-        assert_eq!(binding_issue(&shifted), Some("modifier-required"));
+        assert_eq!(
+            binding_issue(&shifted, Platform::Linux),
+            Some("modifier-required")
+        );
+    }
+
+    #[test]
+    fn a_scoped_desktop_accepts_every_binding() {
+        let ctrl_c = normalize(
+            &RawBinding {
+                code: "KeyC".to_owned(),
+                second_code: None,
+                modifiers: vec!["control".to_owned()],
+            },
+            Platform::Windows,
+        )
+        .expect("binding");
+        assert_eq!(binding_issue(&ctrl_c, Platform::Windows), None);
+        let chord = normalize(
+            &RawBinding {
+                code: "KeyF".to_owned(),
+                second_code: Some("KeyG".to_owned()),
+                modifiers: Vec::new(),
+            },
+            Platform::Windows,
+        )
+        .expect("binding");
+        assert_eq!(binding_issue(&chord, Platform::Windows), None);
+        assert_eq!(
+            binding_issue(&chord, Platform::Linux),
+            Some("unsupported-key")
+        );
     }
 
     #[test]
     fn first_get_creates_a_revision_and_edits_persist() {
         let (_dir, path) = temp();
-        let snapshot = get(&path, &definitions());
+        let (snapshot, keys) = get(&path, &definitions(), Platform::Linux);
         assert_eq!(snapshot["status"], "ready");
-        let revision = snapshot["revision"].as_str().expect("revision");
         assert!(path.exists());
+        assert!(keys.contains(&"control+KeyS".to_owned()));
+        assert!(keys.contains(&"control+KeyW".to_owned()));
+        let revision = revision(&snapshot);
 
-        let saved = edit(
+        let (saved, keys) = edit(
             &path,
             &definitions(),
             &json!({ "type": "set", "id": "page.save", "binding": binding("KeyK", &["alt"]) }),
-            revision,
+            &revision,
+            Platform::Linux,
         );
         assert_eq!(saved["status"], "saved");
         assert_eq!(
@@ -809,8 +988,9 @@ mod tests {
             "KeyK"
         );
         assert_eq!(saved["snapshot"]["sequence"], 1);
+        assert!(keys.contains(&"alt+KeyK".to_owned()));
 
-        let after = get(&path, &definitions());
+        let (after, _) = get(&path, &definitions(), Platform::Linux);
         assert_eq!(after["usingDefaults"], false);
         assert_eq!(
             after["document"]["profiles"]["desktop:linux"]["page.save"]["code"],
@@ -819,23 +999,79 @@ mod tests {
     }
 
     #[test]
+    fn windows_resolves_the_windows_profile_and_allows_ctrl_c() {
+        let (_dir, path) = temp();
+        let (snapshot, keys) = get(&path, &windows_definitions(), Platform::Windows);
+        assert_eq!(snapshot["status"], "ready");
+        assert!(keys.contains(&"control+KeyS".to_owned()));
+        assert!(keys.contains(&"control+KeyC".to_owned()));
+    }
+
+    #[test]
+    fn windows_saves_two_key_chords_and_promotes_schema_version_2() {
+        let (_dir, path) = temp();
+        let (snapshot, _) = get(&path, &windows_definitions(), Platform::Windows);
+        let revision = revision(&snapshot);
+        let (saved, keys) = edit(
+            &path,
+            &windows_definitions(),
+            &json!({
+                "type": "set",
+                "id": "page.save",
+                "binding": { "code": "KeyF", "secondCode": "KeyG", "modifiers": [] }
+            }),
+            &revision,
+            Platform::Windows,
+        );
+        assert_eq!(saved["status"], "saved");
+        assert_eq!(saved["snapshot"]["document"]["schemaVersion"], 2);
+        assert_eq!(
+            saved["snapshot"]["document"]["profiles"]["desktop:windows"]["page.save"]["secondCode"],
+            "KeyG"
+        );
+        assert!(keys.contains(&"KeyF+KeyG".to_owned()));
+    }
+
+    #[test]
+    fn conflicting_bindings_are_excluded_from_the_key_set() {
+        let (_dir, path) = temp();
+        std::fs::write(
+            &path,
+            r#"{"revision":"r","sequence":1,"document":{"schemaVersion":2,"profiles":{"desktop:windows":{"page.save":{"code":"KeyW","modifiers":[]}}}}}"#,
+        )
+        .expect("write");
+        let definitions = json!([
+            { "id": "page.save", "defaults": { "desktop:windows": { "code": "KeyS", "modifiers": [] } } },
+            { "id": "page.close", "defaults": { "desktop:windows": { "code": "KeyW", "modifiers": [] } } }
+        ]);
+        let (snapshot, keys) = get(&path, &definitions, Platform::Windows);
+        assert_eq!(snapshot["status"], "ready");
+        assert!(
+            !keys.contains(&"KeyW".to_owned()),
+            "a conflicting binding must not intercept"
+        );
+    }
+
+    #[test]
     fn stale_revisions_and_conflicts_do_not_write() {
         let (_dir, path) = temp();
-        let snapshot = get(&path, &definitions());
-        let revision = snapshot["revision"].as_str().expect("revision");
-        let stale = edit(
+        let (snapshot, _) = get(&path, &definitions(), Platform::Linux);
+        let revision = revision(&snapshot);
+        let (stale, _) = edit(
             &path,
             &definitions(),
             &json!({ "type": "reset-all" }),
             "wrong-revision",
+            Platform::Linux,
         );
         assert_eq!(stale["status"], "stale");
 
-        let conflict = edit(
+        let (conflict, keys) = edit(
             &path,
             &definitions(),
             &json!({ "type": "set", "id": "page.save", "binding": binding("KeyW", &["control"]) }),
-            revision,
+            &revision,
+            Platform::Linux,
         );
         assert_eq!(conflict["status"], "conflict");
         assert!(
@@ -843,18 +1079,21 @@ mod tests {
                 .as_array()
                 .is_some_and(|values| values.iter().any(|value| value == "page.close"))
         );
+        // A refused edit leaves the accepted document's keys active.
+        assert!(keys.contains(&"control+KeyS".to_owned()));
     }
 
     #[test]
     fn reset_all_keeps_fixed_actions_available() {
         let (_dir, path) = temp();
-        let snapshot = get(&path, &definitions());
-        let revision = snapshot["revision"].as_str().expect("revision");
-        let saved = edit(
+        let (snapshot, _) = get(&path, &definitions(), Platform::Linux);
+        let revision = revision(&snapshot);
+        let (saved, _) = edit(
             &path,
             &definitions(),
             &json!({ "type": "reset-all" }),
-            revision,
+            &revision,
+            Platform::Linux,
         );
         assert_eq!(saved["status"], "saved");
         assert_eq!(
@@ -871,7 +1110,7 @@ mod tests {
             r#"{"revision":"r","sequence":0,"document":{"schemaVersion":9,"profiles":{}}}"#,
         )
         .expect("write");
-        let snapshot = get(&path, &definitions());
+        let (snapshot, _) = get(&path, &definitions(), Platform::Linux);
         assert_eq!(snapshot["status"], "unreadable");
         assert_eq!(snapshot["error"], "future");
     }

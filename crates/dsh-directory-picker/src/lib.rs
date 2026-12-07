@@ -19,7 +19,8 @@ pub use browse::{
     fully_qualified, home_dir, list,
 };
 pub use native::{
-    DIALOG_TITLE, MISSING_CHOOSER, NativePicker, Picked, WINDOWS_UNSUPPORTED, pick, plan,
+    DIALOG_TITLE, MISSING_CHOOSER, MISSING_WINDOWS_CHOOSER, NativePicker, Picked, WINDOWS_PANEL,
+    pick, plan,
 };
 pub use resolve::{
     DirectoryPickerBackendKind, DirectoryPickerHostFacts, has_linux_chooser_binary,

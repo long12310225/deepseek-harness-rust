@@ -88,6 +88,45 @@ The webview loads the loopback document, so Tauri IPC is enabled explicitly:
 `smoke.mjs` asserts `__TAURI__`, `__DSH_DIRECTORY_PICKER__`, and a real
 `dshDesktop.deviceInfo()` IPC result.
 
+## Windows manual acceptance
+
+The Windows bridge (`D-226`) has no WebDriver harness; exercise it on a desktop:
+
+1. `cargo run --bin dsh-desktop-app`; the workspace mounts with no
+   `Failed to load plugins` panel and `window.dshDesktop.keyboard` exists.
+2. `Ctrl+,` opens Settings and `Ctrl+W` quits the app (Windows quits on close).
+3. Bind a command to a plain letter or `F` key in Settings and confirm it
+   fires; unbind it and confirm the key types normally.
+4. Record a two-key chord (for example `F G`), save, and confirm it fires only
+   while both keys are held.
+5. Focus the composer, terminal, and an open dialog; confirm the client's
+   editable/terminal/modal rules still decide whether a binding runs, with no
+   double dispatch.
+6. While the shortcut recorder is armed, keys are not intercepted (the capture
+   UI sees the raw chord).
+7. Close the window and confirm the process exits and the launching terminal
+   returns (Windows quits on close, D-227).
+8. Add a workspace with the native folder chooser (Tauri dialog plugin,
+   parented `IFileOpenDialog`) and confirm its file tree loads; create a
+   second workspace and confirm the path is the plain `C:\...` form.
+9. Open Plugins and install or update a bundle; the sidecar's plugin manager
+   resolves the generated `$DSH_HOME/.dsh-desktop/bin/pnpm` launcher, so no
+   PATH `node`/`pnpm` is required (D-230).
+
+The host discovers the portable Node/pnpm that the Harness installer drops under
+`$DSH_HOME/dsh-runtimes/*/dependencies`; `DSH_SIDECAR_NODE`/`DSH_PNPM` still
+override it. The desktop also writes a `pnpm` launcher under
+`$DSH_HOME/.dsh-desktop/bin` and prepends it to the sidecar's PATH, because the
+profile's own plugin-manager package invokes a bare `pnpm`. On a checkout where the sidecar dependencies are absent, run
+`pnpm install` at the repository root once. On first run with a profile that
+lacks the product bundles, the desktop installs
+`@deepseek-ai/dsh`/`@deepseek-ai/dsh-shell-env` into `profiles/web` using that
+runtime (this can take a few minutes); a failure degrades to the core shell
+instead of the recovery page. The profile's raw session mirror lives under
+`$DSH_HOME/sessions/rust`, separate from the official app's `.jsonl.zstd`
+sessions; `authentication-token` stays disabled because the Rust host owns
+authentication.
+
 
 ## Workspace click-through
 
