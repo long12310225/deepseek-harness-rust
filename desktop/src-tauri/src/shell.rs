@@ -413,13 +413,18 @@ fn create_window(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     } else {
         String::new()
     };
+    let custom_titlebar = if state.platform == Platform::Linux {
+        boot::custom_titlebar_script()
+    } else {
+        String::new()
+    };
     let terminal_appearance = if state.platform == Platform::Linux {
         boot::terminal_appearance_script()
     } else {
         String::new()
     };
     let script = format!(
-        "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
+        "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
         desktop_api,
         boot::onboarding_script(),
         boot::directory_picker_script("directory_pick"),
@@ -429,12 +434,14 @@ fn create_window(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         boot::fullscreen_script(false),
         boot::windows_metrics_script(WINDOWS_TITLEBAR_HEIGHT),
         boot::release_prompt_dismiss_script(),
+        custom_titlebar,
     );
     let parsed = url::Url::parse(&entry)?;
     let mut builder = WebviewWindowBuilder::new(app, MAIN_WINDOW, WebviewUrl::External(parsed))
         .title(WINDOW_TITLE)
         .inner_size(f64::from(geometry.width), f64::from(geometry.height))
         .min_inner_size(f64::from(minimum.width), f64::from(minimum.height))
+        .decorations(state.platform != Platform::Linux)
         .visible(false)
         .initialization_script(&script);
     // The window is created programmatically, so Tauri does not apply the
@@ -521,7 +528,9 @@ fn install_menu(app: &AppHandle) {
             };
             Menu::with_items(app, &[&application, &file, &edit, &window])
         }
-        Platform::Linux => Menu::with_items(app, &[&application, &edit]),
+        // Linux uses the injected client-side titlebar; a native menu would
+        // remain as a separate top strip after decorations are removed.
+        Platform::Linux => return,
         // Windows: the hidden developer-tools shortcuts have no Tauri
         // equivalent, and the client owns the visible menu.
         Platform::Windows | Platform::Other => return,

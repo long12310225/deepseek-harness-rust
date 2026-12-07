@@ -341,6 +341,71 @@ fn js_string(value: &str) -> String {
     quoted
 }
 
+/// Inject the Linux client-side titlebar.
+///
+/// The window is frameless on Linux, so the native title and application menu
+/// are gone. This bar supplies the drag region and custom minimize, maximize
+/// and close controls backed by the same `dshDesktop.window` commands the
+/// native controls used.
+#[must_use]
+pub fn custom_titlebar_script() -> String {
+    r#"(() => {
+  const install = () => {
+    if (document.getElementById('dsh-custom-titlebar') !== null) return;
+    const style = document.createElement('style');
+    style.id = 'dsh-custom-titlebar-style';
+    style.textContent = `
+      :root { --dsh-linux-titlebar-height: 36px; }
+      body { padding-top: var(--dsh-linux-titlebar-height) !important; box-sizing: border-box !important; }
+      #dsh-custom-titlebar { position: fixed; top: 0; left: 0; right: 0; height: var(--dsh-linux-titlebar-height); display: flex; align-items: stretch; z-index: 2147483647; box-sizing: border-box; background: var(--dsw-alias-bg-layer-1, rgba(18, 22, 32, 0.94)); color: var(--dsw-alias-label-primary, #e5e7eb); border-bottom: 1px solid var(--dsw-alias-border-l2, rgba(128, 128, 128, 0.25)); user-select: none; -webkit-user-select: none; font: 12px/1 system-ui, sans-serif; }
+      #dsh-custom-titlebar .dsh-titlebar-drag { flex: 1; height: 100%; }
+      #dsh-custom-titlebar .dsh-titlebar-buttons { display: flex; align-items: center; height: 100%; padding-right: 6px; gap: 2px; }
+      #dsh-custom-titlebar button { width: 36px; height: 26px; border: 0; border-radius: 6px; background: transparent; color: inherit; display: grid; place-items: center; padding: 0; font-size: 15px; line-height: 1; cursor: default; }
+      #dsh-custom-titlebar button:hover { background: rgba(128, 128, 128, 0.18); }
+      #dsh-custom-titlebar button[data-action="close"]:hover { background: #e81123; color: #ffffff; }
+    `;
+    document.head.appendChild(style);
+    const bar = document.createElement('div');
+    bar.id = 'dsh-custom-titlebar';
+    bar.setAttribute('data-tauri-drag-region', '');
+    const drag = document.createElement('div');
+    drag.className = 'dsh-titlebar-drag';
+    drag.setAttribute('data-tauri-drag-region', '');
+    const buttons = document.createElement('div');
+    buttons.className = 'dsh-titlebar-buttons';
+    const make = (action, label, glyph) => {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.dataset.action = action;
+      button.setAttribute('aria-label', label);
+      button.title = label;
+      button.textContent = glyph;
+      buttons.appendChild(button);
+      return button;
+    };
+    const minimize = make('minimize', '最小化', '—');
+    const maximize = make('maximize', '最大化', '□');
+    const close = make('close', '关闭', '×');
+    bar.append(drag, buttons);
+    document.body.appendChild(bar);
+    const windowApi = globalThis.dshDesktop && globalThis.dshDesktop.window;
+    const call = (name) => {
+      try {
+        return windowApi && typeof windowApi[name] === 'function' ? windowApi[name]() : undefined;
+      } catch {
+        return undefined;
+      }
+    };
+    minimize.addEventListener('click', (event) => { event.stopPropagation(); call('minimize'); });
+    maximize.addEventListener('click', (event) => { event.stopPropagation(); call('toggleMaximize'); });
+    close.addEventListener('click', (event) => { event.stopPropagation(); call('close'); });
+    drag.addEventListener('dblclick', () => call('toggleMaximize'));
+  };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', install); else install();
+})();"#
+    .to_owned()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -469,6 +534,17 @@ mod tests {
         assert!(script.contains("if (!tauri || !tauri.core"));
         assert!(script.contains("globalThis.__DSH_DIRECTORY_PICKER__"));
         assert!(script.contains("tauri.core.invoke(\"directory_pick\")"));
+    }
+
+    #[test]
+    fn installs_the_linux_custom_titlebar() {
+        let script = custom_titlebar_script();
+        assert!(script.contains("dsh-custom-titlebar"));
+        assert!(script.contains("data-tauri-drag-region"));
+        assert!(script.contains("minimize"));
+        assert!(script.contains("toggleMaximize"));
+        assert!(script.contains("close"));
+        assert!(script.contains("DOMContentLoaded"));
     }
 
     #[test]
