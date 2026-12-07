@@ -29,6 +29,8 @@ export interface InstallReport {
     bundle: string | null;
     /** Installed package version, when its manifest declares one. */
     version: string | null;
+    /** Packages whose install scripts this run was explicitly allowed to execute. */
+    approvedBuilds: string[];
     /** Non-fatal findings, worded the way the oracle words them. */
     warnings: string[];
     /** Direct dependency names after the installation. */
@@ -99,10 +101,13 @@ export declare class InstallError extends Error {
     readonly kind: string | null;
     /** Whether `output` dropped earlier bytes. */
     readonly truncated: boolean;
+    /** Exact `allowBuilds` keys awaiting an explicit decision after a blocked run. */
+    readonly pendingBuilds: string[];
     constructor(message: string, exitCode: number | null, output: string, options?: {
         code?: PackageFailureCode;
         kind?: string | null;
         truncated?: boolean;
+        pendingBuilds?: string[];
     });
 }
 /** Classify a failed run from how it ended and what it printed.
@@ -118,8 +123,7 @@ export declare function readManager(value: unknown): PackageManagerInvocation;
 export declare function ensureMountRow(file: string, packageName: string): boolean;
 /** Remove every row that names `packageName`; returns the number removed. */
 export declare function removeMountRows(file: string, packageName: string): number;
-/**
- * Install one package into the profile.
+/** Install one package into the profile.
  *
  * The run is `add <spec>` (plus `--save-exact` and `--registry=<url>` when the
  * caller supplies them) in the profile directory. A failed run restores
