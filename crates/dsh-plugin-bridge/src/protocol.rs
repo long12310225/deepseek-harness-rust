@@ -557,6 +557,9 @@ pub struct InstallParams {
     /// Registry asked first, as an http(s) URL; `None` asks pnpm's own configuration.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub registry: Option<String>,
+    /// Pending build scripts the caller explicitly allowed.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub approved_builds: Vec<String>,
 }
 
 impl InstallParams {
@@ -568,6 +571,7 @@ impl InstallParams {
             package_manager: None,
             save_exact: None,
             registry: None,
+            approved_builds: Vec::new(),
         }
     }
 }
@@ -635,6 +639,9 @@ pub struct InstallReport {
     /// Installed package version, when its manifest declares one.
     #[serde(default)]
     pub version: Option<String>,
+    /// Packages whose install scripts this run was explicitly allowed to execute.
+    #[serde(default)]
+    pub approved_builds: Vec<String>,
     /// Non-fatal findings in the oracle's wording.
     #[serde(default)]
     pub warnings: Vec<String>,

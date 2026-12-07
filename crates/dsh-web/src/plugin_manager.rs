@@ -146,6 +146,8 @@ pub struct InstallRequest {
     pub save_exact: bool,
     /// Registry asked first.
     pub registry: Option<String>,
+    /// Pending build scripts the caller explicitly allowed.
+    pub approved_builds: Vec<String>,
 }
 
 /// One host's plugin-manager backend.
@@ -558,6 +560,16 @@ impl PluginManagerApi {
                         .and_then(|options| options.get("registry"))
                         .and_then(Value::as_str)
                         .map(str::to_owned),
+                    approved_builds: options
+                        .and_then(|options| options.get("approvedBuilds"))
+                        .and_then(Value::as_array)
+                        .map(|rows| {
+                            rows.iter()
+                                .filter_map(Value::as_str)
+                                .map(str::to_owned)
+                                .collect()
+                        })
+                        .unwrap_or_default(),
                 };
                 let request_id = options
                     .and_then(|options| options.get("requestId"))

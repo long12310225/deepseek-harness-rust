@@ -26,6 +26,7 @@ function packageFailure(code, error) {
             exitCode: error.exitCode,
             output: error.output,
             truncated: error.truncated,
+            pendingBuilds: error.pendingBuilds,
         });
     }
     return new RpcError(code, error instanceof Error ? error.message : String(error), {
