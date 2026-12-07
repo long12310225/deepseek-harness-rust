@@ -6,6 +6,8 @@
 
 <div align="center">
 
+<img src="desktop/src-tauri/icons/icon.png" alt="DeepSeek Harness icon" width="128" height="128">
+
 # DeepSeek Harness · Rust
 
 **Rust で書き直されたエージェントハーネス — 1 つのホスト、3 つのサーフェス、固定された上流との完全なパリティ。**

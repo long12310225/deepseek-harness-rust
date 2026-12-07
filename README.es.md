@@ -6,6 +6,8 @@
 
 <div align="center">
 
+<img src="desktop/src-tauri/icons/icon.png" alt="DeepSeek Harness icon" width="128" height="128">
+
 # DeepSeek Harness · Rust
 
 **Un agent harness reescrito en Rust — un host, tres superficies, paridad total con el upstream fijado.**

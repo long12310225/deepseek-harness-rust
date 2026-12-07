@@ -6,6 +6,8 @@
 
 <div align="center">
 
+<img src="desktop/src-tauri/icons/icon.png" alt="DeepSeek Harness icon" width="128" height="128">
+
 # DeepSeek Harness · Rust
 
 **Rust로 다시 작성한 에이전트 하네스 — 하나의 호스트, 세 개의 표면, 고정된 업스트림과의 완전한 동등성.**

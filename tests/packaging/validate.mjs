@@ -37,7 +37,7 @@ check('update feed script parses', nodeCheck.status === 0, nodeCheck.stderr)
 const plist = readFileSync(join(REPO_ROOT, 'desktop/src-tauri/Info.plist'), 'utf8')
 check('Info.plist declares CFBundleURLTypes', plist.includes('CFBundleURLTypes') && plist.includes('dsh'))
 const desktopFile = readFileSync(join(REPO_ROOT, 'desktop/src-tauri/linux/deepseek-harness.desktop.hbs'), 'utf8')
-for (const token of ['{{categories}}', '{{exec}}', '{{icon}}', '{{name}}', 'MimeType=x-scheme-handler/dsh;', 'Exec={{exec}} %U']) {
+for (const token of ['{{categories}}', '{{exec}}', '{{icon}}', '{{name}}', 'Icon={{icon}}', 'MimeType=x-scheme-handler/dsh;', 'Exec={{exec}} %U']) {
   check(`linux desktop entry ${token}`, desktopFile.includes(token))
 }
 const hooks = readFileSync(join(REPO_ROOT, 'desktop/src-tauri/windows/installer-hooks.nsh'), 'utf8')
@@ -48,6 +48,26 @@ for (const script of ['verify-release.sh', 'package-linux.sh', 'publish-release.
   const shellLint = spawnSync('bash', ['-n', join(REPO_ROOT, 'scripts', script)], { encoding: 'utf8' })
   check(`${script} parses`, shellLint.status === 0, shellLint.stderr)
 }
+
+const pngSize = (file) => {
+  const bytes = readFileSync(join(REPO_ROOT, file))
+  if (bytes.toString('ascii', 1, 4) !== 'PNG') throw new Error(`${file} is not a PNG`)
+  return [bytes.readUInt32BE(16), bytes.readUInt32BE(20)]
+}
+for (const [file, size] of [
+  ['desktop/src-tauri/icons/32x32.png', 32],
+  ['desktop/src-tauri/icons/128x128.png', 128],
+  ['desktop/src-tauri/icons/128x128@2x.png', 256],
+  ['desktop/src-tauri/icons/icon.png', 512],
+]) {
+  try {
+    check(`icon ${file} is ${size}x${size}`, pngSize(file).every((dimension) => dimension === size), pngSize(file))
+  } catch (error) {
+    check(`icon ${file}`, false, String(error))
+  }
+}
+const shellSource = readFileSync(join(REPO_ROOT, 'desktop/src-tauri/src/shell.rs'), 'utf8')
+check('the window applies the bundle icon', shellSource.includes('builder.icon(icon.clone())'))
 
 const base = JSON.parse(readFileSync(join(REPO_ROOT, 'desktop/src-tauri/tauri.conf.json'), 'utf8'))
 const sidecarConfig = JSON.parse(readFileSync(join(REPO_ROOT, 'desktop/src-tauri/tauri.sidecar.conf.json'), 'utf8'))
