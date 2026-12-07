@@ -480,8 +480,9 @@ impl<'a> AgentLoop<'a> {
             )?;
 
             let tool_calls = tool_calls(&content);
-            for (name, call_id, arguments) in &tool_calls {
+            for (index, (name, call_id, arguments)) in tool_calls.iter().enumerate() {
                 if signal.is_cancelled() {
+                    skip_unstarted_tool_calls(agent, turn, step, &tool_calls[index..])?;
                     self.end_step(agent, turn, step)?;
                     self.finish(agent, turn, json!({"kind": "aborted"}))?;
                     return Err(LoopError::Cancelled);
@@ -643,6 +644,55 @@ fn tool_calls(content: &[Value]) -> Vec<(String, String, String)> {
     calls
 }
 
+/// Close advertised calls that were not dispatched because the turn aborted.
+///
+/// The oracle records a `tool/call` and an error `tool/result` for every skipped
+/// call before the step ends; without them the V4 validator rejects the log as
+/// `step/end leaves unresolved tool call`.
+fn skip_unstarted_tool_calls(
+    agent: &mut Agent,
+    turn: u64,
+    step: u32,
+    calls: &[(String, String, String)],
+) -> Result<(), LoopError> {
+    for (name, call_id, arguments) in calls {
+        let call_seq = agent.session.append(
+            "tool/call",
+            json!({
+                "turn": turn,
+                "step": step,
+                "callId": call_id,
+                "name": name,
+                "arguments": arguments,
+            }),
+            None,
+            Vec::new(),
+        )?;
+        agent.session.append(
+            "tool/result",
+            json!({
+                "turn": turn,
+                "step": step,
+                "message": {
+                    "role": "tool",
+                    "source": {"kind": "tool", "callId": call_id},
+                    "toolCallId": call_id,
+                    "content": [{
+                        "type": "text",
+                        "text": "Error: tool call aborted before dispatch",
+                    }],
+                    "isError": true,
+                    "id": uuid::Uuid::new_v4().to_string(),
+                },
+                "error": {"name": "AbortError", "code": "ABORTED_BEFORE_DISPATCH"},
+            }),
+            Some(SurfaceOp::Append),
+            vec![call_seq.seq.get()],
+        )?;
+    }
+    Ok(())
+}
+
 /// Canonical request envelope the session logs and pressure pricing folds.
 fn append_runtime_context(
     agent: &mut Agent,
@@ -794,6 +844,35 @@ mod tests {
         }
     }
 
+    struct Cancel;
+
+    #[async_trait::async_trait]
+    impl Tool for Cancel {
+        fn name(&self) -> &str {
+            "cancel"
+        }
+        fn description(&self) -> &str {
+            "Cancel the turn"
+        }
+        fn parameters(&self) -> Value {
+            object_schema(&[], &[])
+        }
+        fn output_schema(&self) -> Value {
+            object_schema(&[], &[])
+        }
+        async fn execute(
+            &self,
+            _arguments: &Value,
+            context: &ToolContext,
+        ) -> Result<ToolOutput, ToolError> {
+            context.signal.cancel();
+            Ok(ToolOutput::new(
+                json!({}),
+                vec![json!({"type": "text", "text": "cancelled"})],
+            ))
+        }
+    }
+
     fn finish(reason: FinishReason) -> StreamChunk {
         StreamChunk::Finish {
             reason,
@@ -837,6 +916,43 @@ mod tests {
             StreamChunk::BlockEnd {
                 index: 0,
                 block: json!({"type": "tool-call", "id": "call_1", "name": "echo", "arguments": "{\"text\":\"hi\"}"}),
+            },
+            StreamChunk::Usage {
+                usage: TokenUsage::default(),
+            },
+            finish(FinishReason::ToolCalls),
+        ]
+    }
+
+    fn cancel_then_tool_script() -> Vec<StreamChunk> {
+        vec![
+            StreamChunk::BlockStart {
+                index: 0,
+                block_type: "tool-call".to_owned(),
+            },
+            StreamChunk::ToolCallDelta {
+                index: 0,
+                id: ToolCallId::new("call_cancel"),
+                name: Some("cancel".to_owned()),
+                arguments_delta: "{}".to_owned(),
+            },
+            StreamChunk::BlockEnd {
+                index: 0,
+                block: json!({"type": "tool-call", "id": "call_cancel", "name": "cancel", "arguments": "{}"}),
+            },
+            StreamChunk::BlockStart {
+                index: 1,
+                block_type: "tool-call".to_owned(),
+            },
+            StreamChunk::ToolCallDelta {
+                index: 1,
+                id: ToolCallId::new("call_skipped"),
+                name: Some("echo".to_owned()),
+                arguments_delta: "{\"text\":\"hi\"}".to_owned(),
+            },
+            StreamChunk::BlockEnd {
+                index: 1,
+                block: json!({"type": "tool-call", "id": "call_skipped", "name": "echo", "arguments": "{\"text\":\"hi\"}"}),
             },
             StreamChunk::Usage {
                 usage: TokenUsage::default(),
@@ -1473,6 +1589,64 @@ mod tests {
                 .count(),
             2
         );
+    }
+
+    #[tokio::test]
+    async fn cancelling_a_tool_step_closes_every_advertised_call() {
+        let adapter = ReplayAdapter::new("replay", cancel_then_tool_script());
+        let registry = ToolRegistry::new();
+        registry.register(Arc::new(Cancel)).expect("register");
+        registry.register(Arc::new(Echo)).expect("register");
+        let pipeline = ToolPipeline::default();
+        let agent_loop = AgentLoop::new(
+            &adapter,
+            &registry,
+            &pipeline,
+            LoopConfig::new("replay", "model"),
+        );
+        let mut agent = Agent::new(
+            AgentId::new("a1"),
+            SessionStore::new(SessionHeader::new(SessionId::new("s1"), 1)),
+        );
+        let error = agent_loop
+            .run_turn(
+                &mut agent,
+                vec![json!({"type": "text", "text": "hi"})],
+                json!({"kind": "user"}),
+                CancellationToken::new(),
+            )
+            .await
+            .expect_err("cancelled");
+        assert!(matches!(error, LoopError::Cancelled));
+
+        let events = agent.session.snapshot().events;
+        let calls: Vec<&str> = events
+            .iter()
+            .filter(|event| event.event_type == "tool/call")
+            .map(|event| event.data["callId"].as_str().unwrap_or_default())
+            .collect();
+        assert_eq!(calls, vec!["call_cancel", "call_skipped"]);
+        let results: Vec<&dsh_session::SessionEvent> = events
+            .iter()
+            .filter(|event| event.event_type == "tool/result")
+            .collect();
+        assert_eq!(results.len(), 2);
+        let skipped = results
+            .iter()
+            .find(|event| event.data["message"]["toolCallId"] == json!("call_skipped"))
+            .expect("skipped result");
+        assert_eq!(
+            skipped.data["error"]["code"],
+            json!("ABORTED_BEFORE_DISPATCH")
+        );
+        assert_eq!(skipped.source_event_seqs.len(), 1);
+        let step_end = events
+            .iter()
+            .position(|event| event.event_type == "step/end")
+            .expect("step/end");
+        for result in results {
+            assert!(result.seq.get() < events[step_end].seq.get());
+        }
     }
 
     #[tokio::test]
