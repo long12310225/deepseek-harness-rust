@@ -1152,6 +1152,7 @@ impl BackendHost for WebHost {
         );
         let mut bridge_handle = None;
         let mut live_sessions: Option<Arc<dsh_host::LiveSessions>> = None;
+        let mut schedule_service = None;
         if let Some(home) = &self.config.host_home {
             dsh_host::repair_sidecar_workspace_bootstrap(home);
             dsh_host::repair_session_store(&home.join("sessions"));
@@ -1353,6 +1354,7 @@ impl BackendHost for WebHost {
                             .lock()
                             .unwrap_or_else(std::sync::PoisonError::into_inner) =
                             Some(dsh_host::spawn_schedule_loop(Arc::clone(&runtime)));
+                        schedule_service = Some(Arc::clone(runtime.service()));
                         dsh_web::ScheduleApi::new(Arc::clone(runtime.service()))
                             .with_runtime(runtime)
                     })
@@ -1370,6 +1372,12 @@ impl BackendHost for WebHost {
             bridge_handle = bridge;
         }
         let handle = dsh_web::start_server(config).await?;
+        if let Some(schedule) = &schedule_service {
+            let remote_events = handle.remote_events();
+            schedule.set_on_changed(Arc::new(move || {
+                remote_events.emit("schedule/changed", Vec::new());
+            }));
+        }
         if let Some(sessions) = &live_sessions {
             sessions.attach(handle.events());
         }
