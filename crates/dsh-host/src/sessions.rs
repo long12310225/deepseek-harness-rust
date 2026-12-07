@@ -140,9 +140,27 @@ impl DirectoryPersist {
             .join("session.v4.jsonl")
     }
 
+    /// The pre-split project path under the sessions root. `dsh-remote` scans
+    /// `$DSH_HOME/sessions/<project>/<session>/session.<format>.jsonl` to
+    /// recover a Session cwd, so keep a compatibility copy even though the
+    /// sidecar reads `rust/`.
+    fn compat_path(&self, header: &SessionHeader) -> std::path::PathBuf {
+        let project = header
+            .cwd
+            .as_deref()
+            .map_or_else(|| "_no-cwd".to_owned(), project_key);
+        self.root
+            .join(project)
+            .join(encode_session_segment(&self.session_id))
+            .join("session.v4.jsonl")
+    }
+
     fn write_full(&self, artifact: &SessionArtifact) {
         let flat = self.path();
-        let official = self.official_path(&artifact.header);
+        let mirrors = [
+            self.official_path(&artifact.header),
+            self.compat_path(&artifact.header),
+        ];
         let write = || -> Result<(), String> {
             std::fs::create_dir_all(&self.root)
                 .map_err(|error| format!("cannot create {}: {error}", self.root.display()))?;
@@ -151,11 +169,14 @@ impl DirectoryPersist {
                 .map_err(|error| format!("cannot serialize {}: {error}", flat.display()))?;
             write_atomic(&flat, &text)?;
             if !artifact.events.is_empty() {
-                if let Some(parent) = official.parent() {
-                    std::fs::create_dir_all(parent)
-                        .map_err(|error| format!("cannot create {}: {error}", parent.display()))?;
+                for mirror in &mirrors {
+                    if let Some(parent) = mirror.parent() {
+                        std::fs::create_dir_all(parent).map_err(|error| {
+                            format!("cannot create {}: {error}", parent.display())
+                        })?;
+                    }
+                    write_atomic(mirror, &text)?;
                 }
-                write_atomic(&official, &text)?;
             }
             *self
                 .initialized
@@ -279,15 +300,6 @@ fn repair_legacy_tool_lifecycles(root: &std::path::Path) {
     }
 }
 
-/// Copy root-level flat Session catalogs into the sidecar's `rust` project
-/// layout when the mirror is missing.
-///
-/// The port used to write the project layout directly under
-/// `$DSH_HOME/sessions`. The sidecar now reads `$DSH_HOME/sessions/rust`, so a
-/// Session recorded before that split answered plugin history routes with
-/// `session not found` until its next append. Deriving the mirror from the flat
-/// catalog is safe for the official app's own `.jsonl.zstd` projects because
-/// only the Rust host's root-level raw `.jsonl` catalogs are read.
 /// Strip surface metadata that the V4 format forbids on log-only events.
 ///
 /// The agent loop used to record `tool/call` with `sourceEventSeqs`; the
@@ -387,6 +399,14 @@ pub fn repair_session_store(root: &std::path::Path) {
     backfill_official_mirrors(root);
 }
 
+/// Copy root-level flat Session catalogs into both project layouts when a
+/// mirror is missing or truncated.
+///
+/// The sidecar reads `$DSH_HOME/sessions/rust`, while plugins such as
+/// `dsh-remote` scan the pre-split `$DSH_HOME/sessions/<project>/<session>`
+/// layout for a Session cwd. Deriving both from the flat catalog is safe for
+/// the official app's own `.jsonl.zstd` projects because only the Rust host's
+/// root-level raw `.jsonl` catalogs are read.
 fn backfill_official_mirrors(root: &std::path::Path) {
     let Ok(entries) = std::fs::read_dir(root) else {
         return;
@@ -408,31 +428,32 @@ fn backfill_official_mirrors(root: &std::path::Path) {
             continue;
         }
         let session_id = artifact.header.id.to_string();
-        let official = DirectoryPersist::new(root.to_path_buf(), session_id, true)
-            .official_path(&artifact.header);
-        if let Ok(metadata) = std::fs::metadata(&official)
-            && metadata.len() >= text.len() as u64
-        {
-            continue;
-        }
-        let Some(parent) = official.parent() else {
-            continue;
-        };
-        if let Err(error) = std::fs::create_dir_all(parent) {
-            eprintln!("[sessions] cannot create {}: {error}", parent.display());
-            continue;
-        }
-        match artifact.write_jsonl_v4() {
-            Ok(text) => {
-                if let Err(error) = write_atomic(&official, &text) {
-                    eprintln!("[sessions] {error}");
-                }
+        let persist = DirectoryPersist::new(root.to_path_buf(), session_id, true);
+        for mirror in [
+            persist.official_path(&artifact.header),
+            persist.compat_path(&artifact.header),
+        ] {
+            if let Ok(metadata) = std::fs::metadata(&mirror)
+                && metadata.len() >= text.len() as u64
+            {
+                continue;
             }
-            Err(error) => {
-                eprintln!(
-                    "[sessions] cannot serialize {}: {error}",
-                    official.display()
-                );
+            let Some(parent) = mirror.parent() else {
+                continue;
+            };
+            if let Err(error) = std::fs::create_dir_all(parent) {
+                eprintln!("[sessions] cannot create {}: {error}", parent.display());
+                continue;
+            }
+            match artifact.write_jsonl_v4() {
+                Ok(text) => {
+                    if let Err(error) = write_atomic(&mirror, &text) {
+                        eprintln!("[sessions] {error}");
+                    }
+                }
+                Err(error) => {
+                    eprintln!("[sessions] cannot serialize {}: {error}", mirror.display());
+                }
             }
         }
     }
@@ -504,25 +525,32 @@ impl SessionPersist for DirectoryPersist {
             self.write_full(&artifact);
             return;
         }
-        let official = self.official_path(header);
+        let mirrors = [self.official_path(header), self.compat_path(header)];
         let mut line = event.json_row().to_string();
         line.push('\n');
         let write = || -> Result<(), String> {
             append_line(&path, &line)?;
-            if let Some(parent) = official.parent() {
-                std::fs::create_dir_all(parent)
-                    .map_err(|error| format!("cannot create {}: {error}", parent.display()))?;
+            for mirror in &mirrors {
+                if let Some(parent) = mirror.parent() {
+                    std::fs::create_dir_all(parent)
+                        .map_err(|error| format!("cannot create {}: {error}", parent.display()))?;
+                }
             }
-            if official.is_file() {
-                append_line(&official, &line)
+            let text = if mirrors.iter().all(|mirror| mirror.is_file()) {
+                None
             } else {
-                // The flat catalog already holds the whole log (the new event
-                // was appended above); copy it so a missing `rust` mirror
-                // starts complete instead of with a header and one event.
-                let text = std::fs::read_to_string(&path)
-                    .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
-                write_atomic(&official, &text)
+                Some(
+                    std::fs::read_to_string(&path)
+                        .map_err(|error| format!("cannot read {}: {error}", path.display()))?,
+                )
+            };
+            for mirror in &mirrors {
+                match &text {
+                    Some(text) if !mirror.is_file() => write_atomic(mirror, text)?,
+                    _ => append_line(mirror, &line)?,
+                }
             }
+            Ok(())
         };
         if let Err(error) = write() {
             eprintln!("[sessions] {error}");
@@ -1346,6 +1374,10 @@ mod tests {
         let _reopened = LiveSessions::persistent(None, None, root).expect("reopen again");
         let text = std::fs::read_to_string(&official).expect("repaired mirror");
         assert!(text.contains("legacy prompt"));
+
+        std::fs::remove_file(&legacy).expect("remove compatibility mirror");
+        let _reopened = LiveSessions::persistent(None, None, root).expect("reopen once more");
+        assert!(legacy.is_file(), "compatibility mirror is backfilled");
     }
 
     #[test]
