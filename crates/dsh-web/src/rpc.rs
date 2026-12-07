@@ -1915,11 +1915,19 @@ impl Dispatcher {
                     &args,
                 )
             }
-            "connectorAccounts/start"
-            | "connectorAccounts/cancel"
-            | "subagents/prompt"
-            | "subagents/interruptByUser"
-            | "subagents/selectModelByUser" => {
+            "connectorAccounts/start" | "connectorAccounts/cancel" => {
+                if let Some(fallback) = &self.remote_fallback {
+                    let method = endpoint
+                        .split_once('/')
+                        .map_or(endpoint, |(_, method)| method);
+                    fallback
+                        .invoke("connectorAccounts", method, &Value::Object(args.clone()))
+                        .await
+                } else {
+                    crate::unavailable_remotes::UnavailableRemotesApi.call(endpoint, &args)
+                }
+            }
+            "subagents/prompt" | "subagents/interruptByUser" | "subagents/selectModelByUser" => {
                 crate::unavailable_remotes::UnavailableRemotesApi.call(endpoint, &args)
             }
             "officeKit/generation"

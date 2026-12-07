@@ -2212,9 +2212,41 @@ fn apply_frame(
                 return Ok(true);
             }
             if endpoint == "connectorAccounts/watch" {
-                let cancellation = crate::unavailable_remotes::UnavailableRemotesApi
-                    .open_connector_watch(&stream_id, frame_sender);
-                streams.insert(stream_id, StreamState::ConnectorAccounts { cancellation });
+                if let Some(remote) = &state.remote_streams {
+                    let args = match crate::rpc::decode_payload(payload.as_ref()) {
+                        Ok(args) => Value::Object(args),
+                        Err(failure) => {
+                            let _ = frame_sender.send(json!({
+                                "type": "error",
+                                "streamId": stream_id,
+                                "error": failure.to_wire(),
+                            }));
+                            return Ok(true);
+                        }
+                    };
+                    match remote.open(
+                        &stream_id,
+                        "connectorAccounts",
+                        "watch",
+                        &args,
+                        frame_sender.clone(),
+                    ) {
+                        Ok(cancellation) => {
+                            streams.insert(stream_id, StreamState::Plugin { cancellation });
+                        }
+                        Err(failure) => {
+                            let _ = frame_sender.send(json!({
+                                "type": "error",
+                                "streamId": stream_id,
+                                "error": failure.to_wire(),
+                            }));
+                        }
+                    }
+                } else {
+                    let cancellation = crate::unavailable_remotes::UnavailableRemotesApi
+                        .open_connector_watch(&stream_id, frame_sender);
+                    streams.insert(stream_id, StreamState::ConnectorAccounts { cancellation });
+                }
                 return Ok(true);
             }
             if endpoint == "toolResults/watch" {
