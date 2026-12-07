@@ -151,7 +151,7 @@ export class PluginHost {
         // Plugins (the third-party market in particular) mount Node HTTP handlers
         // through the Cordis `webServer` service. The Rust host owns the browser
         // listener and proxies plugin prefixes to this loopback route table.
-        const web = new WebServerService();
+        const web = new WebServerService(ctx);
         await web.start();
         this.web = web;
         ctx.provide("webServer", web);

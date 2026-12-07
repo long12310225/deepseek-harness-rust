@@ -1216,6 +1216,7 @@ impl BackendHost for WebHost {
         let mut schedule_service = None;
         if let Some(home) = &self.config.host_home {
             dsh_host::repair_sidecar_workspace_bootstrap(home);
+            dsh_host::ensure_skill_directories(home);
             dsh_host::repair_session_store(&home.join("sessions"));
             let bridge = match start_bridge(self.config.sidecar.as_ref()).await {
                 Ok(bridge) => bridge,
