@@ -50,7 +50,7 @@ pub use remote_fallback::{
 };
 pub use runner::{run_continuation, run_turn};
 pub use schedule::{LiveScheduleSink, schedule_runtime, schedule_service, spawn_schedule_loop};
-pub use sessions::{LiveSessions, TurnRunner, cursor_of};
+pub use sessions::{LiveSessions, TurnRunner, cursor_of, repair_session_store};
 pub use skills::{LiveSkills, live_skills};
 
 /// Resolve one credential reference from the Harness home's credentials store
