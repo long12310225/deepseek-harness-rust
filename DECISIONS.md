@@ -4817,3 +4817,17 @@ view remains flat (`GoalSnapshot` fields + rounds/timestamps/activation).
 - **Evidence.** The automation Session with two unstarted calls now answers
   history requests with 200 and 12 request rows; the agent-loop cancellation
   test and the dsh-host repair test pass.
+
+## D-236 - Publish `schedule/changed` when the Host schedule mutates
+
+- **Failure.** The automation page subscribes to `schedule/changed` to refetch
+  its catalog. The Rust Host created, edited, and deleted tasks without
+  publishing that forwarded event, so a task created while the page was open
+  never appeared there even though `schedule/catalog` returned it.
+- **Notification.** After the web server starts, the desktop connects the
+  `ScheduleService` change listener to the forwarded-event hub, emitting
+  `schedule/changed` to every connected client. The service already calls the
+  listener after create, edit, delete, and delivery-state writes.
+- **Evidence.** The existing `schedule-f1a9cee2-…` task is returned by
+  `schedule/catalog` and `schedule/list`; the page only needed a refresh. The
+  desktop crate compiles with the new listener.
