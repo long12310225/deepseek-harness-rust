@@ -141,6 +141,8 @@ pnpm -C sidecar/plugin-host build
 
 cargo build -p dsh-desktop-app
 cargo run --bin dsh-desktop-app
+# optional: give the dock a matching launcher while developing
+pnpm dev:desktop-entry
 ```
 
 On a headless Linux host, prefix the run with `xvfb-run -a`. The app uses `$DSH_HOME` (default `~/.dsh`). The first run bootstraps
