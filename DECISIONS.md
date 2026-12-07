@@ -4930,3 +4930,21 @@ view remains flat (`GoalSnapshot` fields + rounds/timestamps/activation).
 - **Evidence.** A fresh Session's first prompt records
   `{"provider":"deepseek-account","model":"deepseek-flash"}` instead of
   `deepseek/deepseek-chat`; the new unit test reads the saved default.
+
+## D-243 - Tell the Rust agent where the Tencent Meeting CLI lives
+
+- **Failure.** The Tencent Meeting plugin is installed, its guide is downloaded,
+  and the user signed the shared `tmeet` CLI in. The Rust agent still probed
+  for `wemeet`/`tencent-meeting` on PATH, found no skill named
+  `tencent-meeting` (the `skill` tool listed only `jupyter-notebook`), and asked
+  for AppID/AppSecret or browser login. The plugin normally teaches the model
+  those paths through the sidecar `cliAccounts` section, which the Rust host
+  does not compose.
+- **Context.** `ProductTurnRunner` now appends a Tencent Meeting section to the
+  system prompt when the plugin and its platform `tmeet` executable are
+  installed: the absolute executable path, the downloaded
+  `tmeet-skill/SKILL.md` guide path, and an explicit "do not request API keys"
+  instruction. The CLI sign-in is the user's shared terminal login.
+- **Evidence.** A unit test builds a fake profile/cache and asserts the section
+  names the platform executable and guide. A live trace otherwise showed the
+  agent asking for credentials.
