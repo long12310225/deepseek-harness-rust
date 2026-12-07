@@ -37,7 +37,7 @@ check('update feed script parses', nodeCheck.status === 0, nodeCheck.stderr)
 const plist = readFileSync(join(REPO_ROOT, 'desktop/src-tauri/Info.plist'), 'utf8')
 check('Info.plist declares CFBundleURLTypes', plist.includes('CFBundleURLTypes') && plist.includes('dsh'))
 const desktopFile = readFileSync(join(REPO_ROOT, 'desktop/src-tauri/linux/deepseek-harness.desktop.hbs'), 'utf8')
-for (const token of ['{{categories}}', '{{exec}}', '{{icon}}', '{{name}}', 'Icon={{icon}}', 'MimeType=x-scheme-handler/dsh;', 'Exec={{exec}} %U']) {
+for (const token of ['{{categories}}', '{{exec}}', '{{icon}}', '{{name}}', 'Icon={{icon}}', 'StartupWMClass={{exec}}', 'MimeType=x-scheme-handler/dsh;', 'Exec={{exec}} %U']) {
   check(`linux desktop entry ${token}`, desktopFile.includes(token))
 }
 const hooks = readFileSync(join(REPO_ROOT, 'desktop/src-tauri/windows/installer-hooks.nsh'), 'utf8')
