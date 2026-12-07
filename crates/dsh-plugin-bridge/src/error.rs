@@ -3,6 +3,17 @@
 use dsh_tools::ToolError;
 use serde_json::Value;
 
+/// Facts about a failed package run that the plugin page shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InstallFailureDetails {
+    /// Process exit code, when the run ended.
+    pub exit_code: Option<i64>,
+    /// Whether `output` dropped earlier bytes.
+    pub truncated: bool,
+    /// Pending `allowBuilds` keys that need explicit approval.
+    pub pending_builds: Vec<String>,
+}
+
 /// Failure raised while starting, driving, or stopping the sidecar.
 #[derive(Debug, thiserror::Error)]
 pub enum BridgeError {
@@ -67,6 +78,8 @@ pub enum BridgeError {
         code: Option<String>,
         /// Classified package-manager failure kind (`not-found`, `network`, ...).
         kind: Option<String>,
+        /// Exit status, truncation, and pending build approvals.
+        details: Box<InstallFailureDetails>,
         /// JSON-RPC error code.
         rpc_code: i64,
     },

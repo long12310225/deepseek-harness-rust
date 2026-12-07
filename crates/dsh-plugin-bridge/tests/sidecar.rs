@@ -1040,6 +1040,7 @@ async fn reports_coded_install_and_repair_failures_and_restores_files() {
             kind,
             output,
             rpc_code,
+            ..
         } => {
             assert_eq!(*rpc_code, -32040);
             assert_eq!(
