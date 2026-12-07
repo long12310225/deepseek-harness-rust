@@ -642,11 +642,40 @@ impl BundleSource for BridgeBundleSource {
         params.package_manager = Some(PackageManager::pnpm());
         params.save_exact = request.save_exact.then_some(true);
         params.registry = request.registry.clone();
-        let outcome = self
-            .bridge
-            .install_with(&params)
-            .await
-            .map_err(|error| error.to_string())?;
+        params.approved_builds.clone_from(&request.approved_builds);
+        let outcome = match self.bridge.install_with(&params).await {
+            Ok(outcome) => outcome,
+            Err(dsh_plugin_bridge::BridgeError::Install {
+                message,
+                output,
+                code,
+                kind,
+                details,
+                ..
+            }) if kind.as_deref() == Some("build-blocked")
+                || !details.pending_builds.is_empty() =>
+            {
+                return Ok(json!({
+                    "changed": false,
+                    "application": "failed",
+                    "stage": "install",
+                    "target": spec,
+                    "error": {
+                        "code": code.unwrap_or_else(|| "operation-error".to_owned()),
+                        "diagnostic": message,
+                    },
+                    "packageResult": {
+                        "exitCode": details.exit_code.unwrap_or(1),
+                        "output": output.unwrap_or_default(),
+                        "truncated": details.truncated,
+                        "logPath": "",
+                        "kind": kind.unwrap_or_else(|| "build-blocked".to_owned()),
+                    },
+                    "pendingBuilds": details.pending_builds,
+                }));
+            }
+            Err(error) => return Err(error.to_string()),
+        };
         let report = outcome.report;
         if !request.enabled && report.bundle.as_deref() == Some(report.package_name.as_str()) {
             let _ = self
@@ -662,6 +691,7 @@ impl BundleSource for BridgeBundleSource {
             "enabled": request.enabled,
             "bundle": report.bundle,
             "version": report.version,
+            "approvedBuilds": report.approved_builds,
         }))
     }
 

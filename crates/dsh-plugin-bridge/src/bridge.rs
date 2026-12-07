@@ -1332,6 +1332,23 @@ fn package_failure(error: BridgeError) -> BridgeError {
         .and_then(|value| value.get("kind"))
         .and_then(Value::as_str)
         .map(str::to_owned);
+    let exit_code = data
+        .and_then(|value| value.get("exitCode"))
+        .and_then(Value::as_i64);
+    let truncated = data
+        .and_then(|value| value.get("truncated"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let pending_builds = data
+        .and_then(|value| value.get("pendingBuilds"))
+        .and_then(Value::as_array)
+        .map(|rows| {
+            rows.iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect()
+        })
+        .unwrap_or_default();
     if rpc_code == protocol::codes::REPAIR_FAILED {
         BridgeError::Repair {
             message,
@@ -1346,6 +1363,11 @@ fn package_failure(error: BridgeError) -> BridgeError {
             output,
             code,
             kind,
+            details: Box::new(crate::error::InstallFailureDetails {
+                exit_code,
+                truncated,
+                pending_builds,
+            }),
             rpc_code,
         }
     }
@@ -1530,6 +1552,32 @@ mod tests {
     fn the_reload_boundary_names_are_the_oracles() {
         assert_eq!(protocol::CONFIG_RELOAD_EVENT, "app-boot/config-reload");
         assert_eq!(protocol::HMR_CHANGE_EVENT, "hmr/change");
+    }
+
+    #[test]
+    fn a_blocked_build_failure_keeps_pending_builds() {
+        let error = BridgeError::Rpc(Box::new(crate::error::RpcFailure {
+            method: "plugins/install".to_owned(),
+            code: protocol::codes::INSTALL_FAILED,
+            message: "package manager exited with 1".to_owned(),
+            data: Some(json!({
+                "code": "operation-error",
+                "kind": "build-blocked",
+                "exitCode": 1,
+                "output": "Ignored build scripts: @larksuite/cli@1.0.97",
+                "truncated": false,
+                "pendingBuilds": ["@larksuite/cli@1.0.97"],
+            })),
+        }));
+        match package_failure(error) {
+            BridgeError::Install { kind, details, .. } => {
+                assert_eq!(kind.as_deref(), Some("build-blocked"));
+                assert_eq!(details.exit_code, Some(1));
+                assert!(!details.truncated);
+                assert_eq!(details.pending_builds, vec!["@larksuite/cli@1.0.97"]);
+            }
+            other => panic!("unexpected {other:?}"),
+        }
     }
 
     #[test]

@@ -16,6 +16,7 @@ import { applyEntryPatches, parseEntryYaml, stringifyEntryYaml, type PatchOption
 import { isMap, isSeq, parseDocument } from "yaml";
 import type { EntryOptions } from "@deepseek-ai/cordis-plugin-loader";
 import { InvalidInstallSpecError, parseInstallSpec, type ParsedInstallSpec } from "./install-spec.js";
+import { approveBuilds, recordPendingBuilds } from "./build-approval.js";
 import {
   declaresBundle,
   deleteDependency,
@@ -70,6 +71,8 @@ export interface InstallReport {
   bundle: string | null;
   /** Installed package version, when its manifest declares one. */
   version: string | null;
+  /** Packages whose install scripts this run was explicitly allowed to execute. */
+  approvedBuilds: string[];
   /** Non-fatal findings, worded the way the oracle words them. */
   warnings: string[];
   /** Direct dependency names after the installation. */
@@ -161,12 +164,14 @@ export class InstallError extends Error {
   readonly kind: string | null;
   /** Whether `output` dropped earlier bytes. */
   readonly truncated: boolean;
+  /** Exact `allowBuilds` keys awaiting an explicit decision after a blocked run. */
+  readonly pendingBuilds: string[];
 
   constructor(
     message: string,
     exitCode: number | null,
     output: string,
-    options: { code?: PackageFailureCode; kind?: string | null; truncated?: boolean } = {},
+    options: { code?: PackageFailureCode; kind?: string | null; truncated?: boolean; pendingBuilds?: string[] } = {},
   ) {
     super(message);
     this.name = "InstallError";
@@ -175,14 +180,18 @@ export class InstallError extends Error {
     this.code = options.code ?? "operation-error";
     this.kind = options.kind ?? null;
     this.truncated = options.truncated ?? false;
+    this.pendingBuilds = options.pendingBuilds ?? [];
   }
 }
 
 /** Output cap for one captured package-manager run. */
 const OUTPUT_CAP = 64 * 1024;
 
-/** Deadline for one package-manager operation. */
-const OPERATION_TIMEOUT_MS = 120_000;
+/** Deadline for one package-manager query that produces no progress output. */
+const QUERY_TIMEOUT_MS = 120_000;
+
+/** How long an install may stay silent before it is terminated; downloads keep resetting it. */
+const OPERATION_SILENCE_MS = 600_000;
 
 /** Patterns in the order they decide a failure kind; the oracle's order. */
 const FAILURE_KINDS: readonly [string, RegExp][] = [
@@ -287,20 +296,31 @@ function runPackageManager(profileDir: string, manager: PackageManagerInvocation
     });
     let output = "";
     let truncated = false;
+    let timer: NodeJS.Timeout | undefined;
+    const arm = (): void => {
+      if (timer !== undefined) clearTimeout(timer);
+      timer = setTimeout(() => {
+        child.kill();
+        reject(new InstallError(
+          `${rendered} produced no output for ${String(OPERATION_SILENCE_MS)}ms`,
+          null,
+          output,
+          { kind: "timeout", truncated },
+        ));
+      }, OPERATION_SILENCE_MS);
+      timer.unref();
+    };
     const collect = (chunk: Buffer): void => {
       output += chunk.toString("utf8");
       if (output.length > OUTPUT_CAP) {
         truncated = true;
         output = output.slice(output.length - OUTPUT_CAP);
       }
+      arm();
     };
     child.stdout?.on("data", collect);
     child.stderr?.on("data", collect);
-    const timer = setTimeout(() => {
-      child.kill();
-      reject(new InstallError(`${rendered} timed out after ${String(OPERATION_TIMEOUT_MS)}ms`, null, output, { kind: "timeout", truncated }));
-    }, OPERATION_TIMEOUT_MS);
-    timer.unref();
+    arm();
     child.on("error", (error) => {
       clearTimeout(timer);
       reject(new InstallError(`cannot run ${command}: ${String(error)}`, null, output, {
@@ -417,8 +437,16 @@ function packageNameAt(directory: string): string | undefined {
   return undefined;
 }
 
-/**
- * Install one package into the profile.
+/** Read the pending build scripts the caller explicitly allowed. */
+function readApprovedBuilds(value: unknown): string[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value) || !value.every((name) => typeof name === "string" && name.trim() !== "")) {
+    throw new InstallError("approvedBuilds must be a list of package names", null, "", { code: "invalid-spec" });
+  }
+  return [...new Set(value.map((name) => name.trim()))];
+}
+
+/** Install one package into the profile.
  *
  * The run is `add <spec>` (plus `--save-exact` and `--registry=<url>` when the
  * caller supplies them) in the profile directory. A failed run restores
@@ -442,6 +470,7 @@ export async function installPlugin(profileDir: string, params: unknown): Promis
   const manager = readManager(params["packageManager"]);
   const saveExact = params["saveExact"] === true;
   const registry = readRegistry(params["registry"]);
+  const approvedBuilds = readApprovedBuilds(params["approvedBuilds"]);
   let parsed: ParsedInstallSpec;
   try {
     parsed = parseInstallSpec(spec);
@@ -454,6 +483,18 @@ export async function installPlugin(profileDir: string, params: unknown): Promis
   ensureProfileManifest(profileDir);
   const beforeDependencies = directDependencyNames(readProfileManifest(profileDir));
   const saved = saveProfileFiles(profileDir);
+  if (approvedBuilds.length > 0) {
+    try {
+      approveBuilds(profileDir, approvedBuilds);
+    } catch (error) {
+      throw new InstallError(
+        error instanceof Error ? error.message : String(error),
+        null,
+        "",
+        { kind: "stale-approval" },
+      );
+    }
+  }
   const tail = [
     "add",
     parsed.spec,
@@ -469,11 +510,20 @@ export async function installPlugin(profileDir: string, params: unknown): Promis
   }
   if (run.exitCode !== 0) {
     restoreProfileFiles(profileDir, saved);
+    const kind = classifyInstallFailure(run.output);
+    let pendingBuilds: string[] = [];
+    if (kind === "build-blocked") {
+      try {
+        pendingBuilds = recordPendingBuilds(profileDir, run.output);
+      } catch {
+        // The original package-manager failure stays authoritative.
+      }
+    }
     throw new InstallError(
       `package manager exited with ${String(run.exitCode)} while installing ${parsed.spec}`,
       run.exitCode,
       run.output,
-      { kind: classifyInstallFailure(run.output), truncated: run.truncated },
+      { kind, truncated: run.truncated, pendingBuilds },
     );
   }
   try {
@@ -538,6 +588,7 @@ export async function installPlugin(profileDir: string, params: unknown): Promis
       rowAdded: mounted,
       bundle,
       version: installed === undefined ? null : (manifestVersion(installed) ?? null),
+      approvedBuilds,
       warnings,
       dependencies: directDependencyNames(readProfileManifest(profileDir)),
     };
@@ -899,8 +950,8 @@ async function runPackageManagerQuery(
     child.stderr?.on("data", (chunk: Buffer) => collect("stderr", chunk));
     const timer = setTimeout(() => {
       child.kill();
-      reject(new InstallError(`${rendered} timed out after ${String(OPERATION_TIMEOUT_MS)}ms`, null, stderr, { kind: "timeout" }));
-    }, OPERATION_TIMEOUT_MS);
+      reject(new InstallError(`${rendered} timed out after ${String(QUERY_TIMEOUT_MS)}ms`, null, stderr, { kind: "timeout" }));
+    }, QUERY_TIMEOUT_MS);
     timer.unref();
     child.on("error", (error) => {
       clearTimeout(timer);

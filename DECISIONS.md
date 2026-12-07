@@ -4775,3 +4775,26 @@ view remains flat (`GoalSnapshot` fields + rounds/timestamps/activation).
 - **Evidence.** A session that only existed under `sessions/rust` now has a
   `sessions/<project>/<session>/session.v4.jsonl` header with its cwd; the
   backfill test covers recreating a deleted compatibility mirror.
+
+## D-234 - Port pnpm's pending build approval for plugin installs
+
+- **Failure.** pnpm 11 blocks dependency install scripts and exits 1. Installing
+  `@deepseek-ai/dsh-feishu` therefore failed with `plugin install failed:
+  package manager exited with 1`; `@larksuite/cli`'s postinstall was the
+  blocked script. The port classified the run as `build-blocked` but never
+  recorded the pending key, could not accept an approval, and killed a long
+  postinstall after a fixed 120 seconds.
+- **Approval.** The sidecar ports the oracle's `allowBuilds` policy handling:
+  it records blocked keys as undecided, accepts `approvedBuilds` on install,
+  and returns `pendingBuilds` with the failure. The bridge, `pluginManager`
+  namespace, and host forward `approvedBuilds`, `pendingBuilds`, and the
+  package result, so the official client offers **Allow these scripts and
+  retry**.
+- **Bound.** A package operation is now terminated after 10 minutes without
+  output (the oracle's default), not after 120 seconds total, so a postinstall
+  that keeps printing progress can finish. Registry queries keep their 120
+  second total bound.
+- **Evidence.** The first Feishu install recorded
+  `@larksuite/cli@1.0.97`; the approved retry installed the bundle, left
+  `pnpm-workspace.yaml` with `"@larksuite/cli@1.0.97": true`, produced the
+  `lark-cli` binary, and `pnpm install` then exited 0.
