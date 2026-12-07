@@ -4759,3 +4759,19 @@ view remains flat (`GoalSnapshot` fields + rounds/timestamps/activation).
 - **Evidence.** A session log with 21 bad `tool/call` events loaded after the
   repair; `dsh-session`, `dsh-agent-loop`, and `dsh-host` tests plus crate
   clippy pass.
+
+## D-233 - Keep the pre-split mirror for plugins that scan it
+
+- **Failure.** D-228 moved the sidecar's project mirror to
+  `$DSH_HOME/sessions/rust`, but `dsh-remote` recovers a Session cwd by scanning
+  `$DSH_HOME/sessions/<project>/<session>/session.<format>.jsonl`. Sessions
+  written after the split were invisible to that fallback, so IDE mode's
+  resource manager refused with "Session workspace context is unavailable or
+  mismatched" (403) when the live `sessions` service did not answer.
+- **Compatibility copy.** The host now writes the same V4 artifact to both the
+  sidecar's `rust` path and the pre-split project path, and backfills both from
+  the flat catalog. The sidecar still reads only `sessions/rust`, so the mixed
+  compression issue D-228 fixed does not return.
+- **Evidence.** A session that only existed under `sessions/rust` now has a
+  `sessions/<project>/<session>/session.v4.jsonl` header with its cwd; the
+  backfill test covers recreating a deleted compatibility mirror.
