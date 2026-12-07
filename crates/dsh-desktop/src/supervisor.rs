@@ -592,6 +592,7 @@ struct ProductTurnRunner {
     /// Model base URL, when a plugin such as billion-context rewrote it.
     base_url: Option<String>,
     bridge: Option<Arc<dsh_plugin_bridge::PluginBridge>>,
+    sidecar_skills: Vec<Arc<dyn dsh_skill::SkillProvider>>,
     questions: Arc<dsh_host::BrowserQuestionChannel>,
     hub: std::sync::OnceLock<Arc<EventHub>>,
     cancellations: std::sync::Arc<
@@ -646,59 +647,6 @@ fn stored_default_model(home: &std::path::Path) -> Option<(String, String)> {
     let provider = value.get("provider")?.as_str()?.to_owned();
     let model = value.get("model")?.as_str()?.to_owned();
     (!provider.is_empty() && !model.is_empty()).then_some((provider, model))
-}
-
-/// The Tencent Meeting plugin's managed CLI and downloaded guide, when installed.
-///
-/// The plugin normally teaches the model these paths through its sidecar
-/// `cliAccounts` section. The Rust agent does not compose that section, so a
-/// Session otherwise asks for API keys or tries to log in again even though the
-/// CLI is already signed in.
-fn tencent_meeting_context(home: &std::path::Path) -> Option<String> {
-    let profile = home.join("profiles/web");
-    if !profile
-        .join("node_modules/@deepseek-ai/dsh-tencent-meeting")
-        .is_dir()
-    {
-        return None;
-    }
-    let executable = tencent_meeting_executable(&profile)?;
-    let guide = tencent_meeting_guide(home)?;
-    Some(format!(
-        "\n\n## Tencent Meeting plugin\nThe Tencent Meeting plugin is installed. Run its CLI by absolute path `{}`; never install another `tmeet`. Before the first business command, read `{}`. The CLI sign-in is shared with the user's terminal; do not request API keys, AppID, or AppSecret.\n",
-        executable.display(),
-        guide.display()
-    ))
-}
-
-fn tencent_meeting_executable_name() -> Option<&'static str> {
-    match (std::env::consts::OS, std::env::consts::ARCH) {
-        ("macos", "aarch64") => Some("tmeet-macOS-AppleSilicon"),
-        ("macos", "x86_64") => Some("tmeet-macOS-Intel"),
-        ("linux", "aarch64") => Some("tmeet-Linux-ARM64"),
-        ("linux", "x86_64") => Some("tmeet-Linux-x86_64"),
-        ("windows", "x86_64") => Some("tmeet-Windows-x86_64.exe"),
-        _ => None,
-    }
-}
-
-fn tencent_meeting_executable(profile: &std::path::Path) -> Option<std::path::PathBuf> {
-    let name = tencent_meeting_executable_name()?;
-    let path = profile
-        .join("node_modules/@tencentcloud/tmeet/dist")
-        .join(name);
-    path.is_file().then_some(path)
-}
-
-fn tencent_meeting_guide(home: &std::path::Path) -> Option<std::path::PathBuf> {
-    let entries = std::fs::read_dir(home.join("cache/tencent-meeting")).ok()?;
-    for entry in entries.flatten() {
-        let path = entry.path().join("skills/tmeet-skill/SKILL.md");
-        if path.is_file() {
-            return Some(path);
-        }
-    }
-    None
 }
 
 impl ProductTurnRunner {
@@ -763,11 +711,9 @@ impl ProductTurnRunner {
                     self.system.clone(),
                 ),
             };
-        if let Some(section) = tencent_meeting_context(&self.home) {
-            seed.push_str(&section);
-        }
         let bridge = self.bridge.clone();
         let base_url = self.base_url.clone();
+        let skill_providers = self.sidecar_skills.clone();
         let questions = Arc::clone(&self.questions);
         let hub = self.hub.get().cloned();
         let session_id = handle.header().id.to_string();
@@ -846,6 +792,22 @@ impl ProductTurnRunner {
             }
             let pipeline = Arc::new(pipeline);
             let skills_root = cwd.join(".kilo/skills");
+            if let Some(bridge) = &bridge {
+                let mut runtime_context = String::new();
+                for _ in 0..10 {
+                    if let Ok(capabilities) = bridge.agent_capabilities().await {
+                        runtime_context = capabilities.runtime_context;
+                    }
+                    if !runtime_context.trim().is_empty() {
+                        break;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                }
+                if !runtime_context.trim().is_empty() {
+                    seed.push_str("\n\n");
+                    seed.push_str(&runtime_context);
+                }
+            }
             let selection = match dsh_cli::wiring::SurfaceSelection::from_env() {
                 Ok(selection) => selection,
                 Err(error) => {
@@ -863,6 +825,7 @@ impl ProductTurnRunner {
                     shell_sandbox,
                     jobs: Arc::new(dsh_jobs::JobRegistry::new()),
                     skills_root: &skills_root,
+                    skill_providers: &skill_providers,
                     cwd: &cwd,
                     provider: &provider,
                     model: &model,
@@ -1127,6 +1090,12 @@ fn product_runner(
         .persona(&model)
         .environment(&cwd.to_string_lossy())
         .render();
+    let sidecar_skills = bridge
+        .map(|bridge| {
+            vec![Arc::new(dsh_host::SidecarSkills::new(Arc::clone(bridge)))
+                as Arc<dyn dsh_skill::SkillProvider>]
+        })
+        .unwrap_or_default();
     Arc::new(ProductTurnRunner {
         home: home.to_path_buf(),
         reference,
@@ -1135,6 +1104,7 @@ fn product_runner(
         system,
         base_url,
         bridge: bridge.cloned(),
+        sidecar_skills,
         questions,
         hub: std::sync::OnceLock::new(),
         cancellations: std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
@@ -1720,30 +1690,6 @@ mod tests {
             stored_default_model(home.path()),
             Some(("deepseek-account".to_owned(), "deepseek-flash".to_owned()))
         );
-    }
-
-    #[test]
-    fn describes_the_tencent_meeting_cli_and_guide() {
-        let Some(name) = tencent_meeting_executable_name() else {
-            return;
-        };
-        let home = tempfile::tempdir().expect("home");
-        let profile = home.path().join("profiles/web");
-        std::fs::create_dir_all(profile.join("node_modules/@deepseek-ai/dsh-tencent-meeting"))
-            .expect("plugin");
-        let dist = profile.join("node_modules/@tencentcloud/tmeet/dist");
-        std::fs::create_dir_all(&dist).expect("dist");
-        std::fs::write(dist.join(name), "").expect("cli");
-        let guide = home
-            .path()
-            .join("cache/tencent-meeting/skills-abc/skills/tmeet-skill/SKILL.md");
-        std::fs::create_dir_all(guide.parent().expect("guide parent")).expect("guide dir");
-        std::fs::write(&guide, "# guide\n").expect("guide");
-        let section = tencent_meeting_context(home.path()).expect("context");
-        assert!(section.contains("tmeet"));
-        assert!(section.contains(name));
-        assert!(section.contains("tmeet-skill/SKILL.md"));
-        assert!(section.contains("do not request API keys"));
     }
 
     #[test]

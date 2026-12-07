@@ -170,6 +170,17 @@ class Sidecar {
             case "index/injections":
                 this.requireInitialized();
                 return this.host.indexInjections();
+            case "capabilities/list":
+                this.requireInitialized();
+                return this.host.capabilities();
+            case "capabilities/skill": {
+                this.requireInitialized();
+                const name = isRecord(params) ? params["name"] : undefined;
+                if (typeof name !== "string" || name === "") {
+                    throw new RpcError(ErrorCodes.invalidParams, "capabilities/skill needs a name");
+                }
+                return this.host.skill(name);
+            }
             case "remote/invoke":
                 this.requireInitialized();
                 return this.host.invokeRemote(params);

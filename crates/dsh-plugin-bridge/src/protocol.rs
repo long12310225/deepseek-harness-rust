@@ -230,6 +230,18 @@ pub struct InstalledProfilePackage {
     pub plugin: bool,
 }
 
+/// Agent-facing capabilities the loaded plugins expose.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentCapabilities {
+    /// Skill summaries from the sidecar's `skills` service.
+    #[serde(default)]
+    pub skills: Vec<Value>,
+    /// Required runtime context assembled by the sidecar's `systemPrompt` service.
+    #[serde(default)]
+    pub runtime_context: String,
+}
+
 /// Capabilities the sidecar advertises.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

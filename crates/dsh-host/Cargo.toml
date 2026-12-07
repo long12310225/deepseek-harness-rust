@@ -9,6 +9,7 @@ authors.workspace = true
 repository.workspace = true
 
 [dependencies]
+dsh-skill = { path = "../dsh-skill", version = "1.0.0" }
 dsh-interaction = { path = "../dsh-interaction", version = "1.0.0" }
 async-trait.workspace = true
 base64 = "0.22"

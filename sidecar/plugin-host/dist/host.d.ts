@@ -123,6 +123,17 @@ export declare class PluginHost {
      * The Rust host owns the browser transport; this bridge lets a plugin's Host
      * half serve namespaces the Rust gateway does not implement itself.
      */
+    /**
+     * Agent-facing capabilities the loaded plugins registered: skill summaries
+     * from `ctx.skills` and the required runtime context assembled by
+     * `ctx.systemPrompt` (for example a CLI account's absolute executable).
+     */
+    capabilities(): Promise<{
+        skills: unknown[];
+        runtimeContext: string;
+    }>;
+    /** One complete skill body by name, or `null` when no provider owns it. */
+    skill(name: string): Promise<unknown>;
     invokeRemote(params: unknown): Promise<unknown>;
     /**
      * Open one streaming Remote method and forward its values as notifications.
