@@ -431,13 +431,19 @@ fn create_window(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         boot::release_prompt_dismiss_script(),
     );
     let parsed = url::Url::parse(&entry)?;
-    let window = WebviewWindowBuilder::new(app, MAIN_WINDOW, WebviewUrl::External(parsed))
+    let mut builder = WebviewWindowBuilder::new(app, MAIN_WINDOW, WebviewUrl::External(parsed))
         .title(WINDOW_TITLE)
         .inner_size(f64::from(geometry.width), f64::from(geometry.height))
         .min_inner_size(f64::from(minimum.width), f64::from(minimum.height))
         .visible(false)
-        .initialization_script(&script)
-        .build()?;
+        .initialization_script(&script);
+    // The window is created programmatically, so Tauri does not apply the
+    // bundle icon automatically; without this the taskbar/minimized window has
+    // no icon.
+    if let Some(icon) = app.default_window_icon() {
+        builder = builder.icon(icon.clone())?;
+    }
+    let window = builder.build()?;
     restore_position(app, &window, geometry);
     let handle = window.clone();
     let app_for_events = app.clone();

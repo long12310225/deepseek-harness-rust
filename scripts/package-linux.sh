@@ -69,7 +69,7 @@ test -f "$STAGE/dist/index.js" || {
 printf 'package-linux.sh: building the Tauri deb\n'
 cargo tauri build --bundles deb --config desktop/src-tauri/tauri.sidecar.conf.json
 
-src=$(find target/release/bundle/deb -maxdepth 1 -name '*.deb' -print -quit)
+src=$(find target/release/bundle/deb -maxdepth 1 -name "DeepSeek Harness_${VERSION}_*.deb" -print -quit)
 test -n "$src" || {
   printf 'package-linux.sh: cargo tauri produced no .deb\n' >&2
   exit 1
@@ -86,6 +86,16 @@ test "$package_version" = "$VERSION" || {
 }
 listing=$(mktemp)
 dpkg-deb -c "$out" > "$listing"
+grep -q 'usr/share/icons/hicolor/512x512/apps/deepseek-harness.png' "$listing" || {
+  rm -f "$listing"
+  printf 'package-linux.sh: the deb does not carry the 512px application icon\n' >&2
+  exit 1
+}
+grep -q 'usr/share/applications/DeepSeek Harness.desktop' "$listing" || {
+  rm -f "$listing"
+  printf 'package-linux.sh: the deb does not carry the desktop entry\n' >&2
+  exit 1
+}
 grep -q 'sidecar/plugin-host/dist/index.js' "$listing" || {
   rm -f "$listing"
   printf 'package-linux.sh: the deb does not carry the plugin sidecar\n' >&2
