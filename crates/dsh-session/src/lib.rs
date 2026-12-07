@@ -562,6 +562,18 @@ fn decode_source_event_ranges(
     Ok(output)
 }
 
+/// Event types that can join the model-visible surface.
+fn surface_eligible(event_type: &str) -> bool {
+    matches!(
+        event_type,
+        "system/message"
+            | "developer/message"
+            | "user/message"
+            | "assistant/message"
+            | "tool/result"
+    )
+}
+
 fn encode_source_event_ranges(values: &[u64]) -> Value {
     let strictly_increasing = values.windows(2).all(|window| window[1] > window[0]);
     if !strictly_increasing {
@@ -1113,6 +1125,24 @@ impl SessionStore {
                 "event data must be a JSON object".to_owned(),
             ));
         }
+        if !surface_eligible(&event_type) {
+            if surface_op.is_some() {
+                return Err(SessionFormatError::Malformed(format!(
+                    "session event \"{event_type}\" is not surface-eligible and cannot carry surfaceOp"
+                )));
+            }
+            if !source_event_seqs.is_empty() {
+                return Err(SessionFormatError::Malformed(format!(
+                    "session event \"{event_type}\" is not surface-eligible and cannot carry sourceEventSeqs"
+                )));
+            }
+        }
+        if event_type == "assistant/message" && !source_event_seqs.is_empty() {
+            return Err(SessionFormatError::Malformed(
+                "assistant/message embeds its source stream and cannot carry sourceEventSeqs"
+                    .to_owned(),
+            ));
+        }
         let seq = self.next_seq();
         let seq_value = seq.get();
         let mut seen = std::collections::HashSet::new();
@@ -1184,6 +1214,61 @@ pub fn now_millis() -> u64 {
 mod store_tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn rejects_surface_metadata_on_a_log_only_event() {
+        let mut store = SessionStore::new(SessionHeader::new(SessionId::new("s1"), 1));
+        let user = store
+            .append_user_message(
+                "m1",
+                vec![json!({"type": "text", "text": "hi"})],
+                json!({"kind": "user"}),
+            )
+            .expect("user");
+        let source = store
+            .append(
+                "tool/call",
+                json!({"turn": 1, "step": 1, "callId": "c1", "name": "read", "arguments": "{}"}),
+                None,
+                vec![user.seq.get()],
+            )
+            .expect_err("sourceEventSeqs");
+        assert!(source.to_string().contains("not surface-eligible"));
+
+        let marker = store
+            .append(
+                "tool/call",
+                json!({"turn": 1, "step": 1, "callId": "c2", "name": "read", "arguments": "{}"}),
+                Some(SurfaceOp::Append),
+                Vec::new(),
+            )
+            .expect_err("surfaceOp");
+        assert!(marker.to_string().contains("not surface-eligible"));
+
+        let assistant = store
+            .append(
+                "assistant/message",
+                json!({
+                    "turn": 1,
+                    "step": 1,
+                    "message": {
+                        "role": "assistant",
+                        "id": "m2",
+                        "content": [],
+                        "source": {"kind": "model", "provider": "p", "model": "m"},
+                    },
+                    "stream": [],
+                }),
+                Some(SurfaceOp::Append),
+                vec![user.seq.get()],
+            )
+            .expect_err("assistant source");
+        assert!(
+            assistant
+                .to_string()
+                .contains("cannot carry sourceEventSeqs")
+        );
+    }
 
     #[test]
     fn appends_and_round_trips() {

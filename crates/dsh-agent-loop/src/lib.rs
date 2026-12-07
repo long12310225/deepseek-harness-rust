@@ -457,7 +457,7 @@ impl<'a> AgentLoop<'a> {
             }
 
             let assistant_id = uuid::Uuid::new_v4().to_string();
-            let assistant_seq = agent.session.append(
+            agent.session.append(
                 "assistant/message",
                 json!({
                     "turn": turn,
@@ -496,7 +496,7 @@ impl<'a> AgentLoop<'a> {
                         "arguments": arguments,
                     }),
                     None,
-                    vec![assistant_seq.seq.get()],
+                    Vec::new(),
                 )?;
                 let parsed = serde_json::from_str::<Value>(arguments).unwrap_or(Value::Null);
                 let context = ToolContext {
@@ -1447,6 +1447,14 @@ mod tests {
             .position(|event| event.event_type == "tool/result")
             .expect("tool/result");
         assert!(call_index < result_index);
+        assert!(
+            events[call_index].source_event_seqs.is_empty(),
+            "tool/call is log-only and must not carry sourceEventSeqs"
+        );
+        assert_eq!(
+            events[result_index].source_event_seqs,
+            vec![events[call_index].seq.get()]
+        );
         assert_eq!(
             events[call_index].data["callId"],
             events[result_index].data["message"]["toolCallId"]

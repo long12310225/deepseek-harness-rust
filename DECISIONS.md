@@ -4739,3 +4739,23 @@ view remains flat (`GoalSnapshot` fields + rounds/timestamps/activation).
   `gateway/internal: session "5bb59662-…" not found` from the history route
   before the change; after the backfill the same request returns the events.
   `dsh-host` 82 tests (including the new backfill case) and crate clippy pass.
+
+## D-232 - `tool/call` is log-only and carries no surface metadata
+
+- **Failure.** The agent loop recorded `tool/call` with the assistant message's
+  sequence in `sourceEventSeqs`. The V4 surface permits that field only on
+  `system/message`, `developer/message`, `user/message`, `assistant/message`,
+  and `tool/result`, so the sidecar rejected every session that had run a tool:
+  `session event "tool/call" is not surface-eligible and cannot carry
+  sourceEventSeqs`. An automation task then failed with "历史加载失败".
+- **Producer.** `dsh-agent-loop` appends `tool/call` with no surface metadata;
+  only its `tool/result` cites the call sequence, as the oracle does.
+  `SessionStore::append` now rejects surface fields on log-only event types and
+  `sourceEventSeqs` on `assistant/message`, matching the oracle's validator.
+- **Repair.** `dsh_host::repair_session_store` strips the forbidden fields from
+  existing flat logs and official mirrors. The desktop calls it before starting
+  the sidecar, and `LiveSessions::persistent` calls it for other hosts, so the
+  sidecar never reads a log the old writer produced.
+- **Evidence.** A session log with 21 bad `tool/call` events loaded after the
+  repair; `dsh-session`, `dsh-agent-loop`, and `dsh-host` tests plus crate
+  clippy pass.
