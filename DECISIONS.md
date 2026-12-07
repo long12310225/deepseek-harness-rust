@@ -4719,3 +4719,23 @@ view remains flat (`GoalSnapshot` fields + rounds/timestamps/activation).
   `@furongjun1999/dsh-memory`. The sidecar then booted 181 active plugins, 86
   client modules, and zero failures. `dsh-desktop` 190, `dsh-desktop-app` 7,
   shared picker 21, web e2e 52/52, and workspace clippy pass.
+
+## D-231 - Backfill the sidecar mirror after the sessions/rust split
+
+- **Failure.** D-228 moved the sidecar's `session-persistence-jsonl` root to
+  `$DSH_HOME/sessions/rust`, but the Rust host only wrote that project layout
+  for Sessions that appended after the update. Sessions already in the flat
+  catalog kept their mirror under the old `$DSH_HOME/sessions/<project>` root,
+  so plugin history routes (for example dsh-context's `/api/dsh-context/history`
+  and the fleet detail) answered `session "<id>" not found` and the UI showed
+  "历史数据加载失败，点击重试".
+- **Backfill.** `LiveSessions::persistent` now derives a missing `rust` mirror
+  from each root-level flat catalog log before the directory opens, skipping
+  header-only Sessions and leaving the official app's `.jsonl.zstd` projects
+  alone. A Session whose mirror is missing when the next event appends also
+  copies the already-complete flat log instead of writing a header plus one
+  event, so the mirror cannot regress to a truncated log.
+- **Evidence.** A seeded `$DSH_HOME` with the pre-split layout returned
+  `gateway/internal: session "5bb59662-…" not found` from the history route
+  before the change; after the backfill the same request returns the events.
+  `dsh-host` 82 tests (including the new backfill case) and crate clippy pass.
