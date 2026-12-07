@@ -6,6 +6,8 @@
 
 <div align="center">
 
+<img src="desktop/src-tauri/icons/icon.png" alt="DeepSeek Harness icon" width="128" height="128">
+
 # DeepSeek Harness · Rust
 
 **用 Rust 重写的智能体框架 —— 一个宿主，三端一致，与固定上游逐字节对齐。**
