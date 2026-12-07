@@ -1083,7 +1083,7 @@ async fn rpc_or_plugin(
         )
         .await;
     }
-    if state.plugin_http_port.is_some() {
+    if state.plugin_http_port.is_some() && request.method() != axum::http::Method::POST {
         return plugin_http_proxy(AxumState(state), request).await;
     }
     if request.method() == axum::http::Method::POST {
@@ -1091,16 +1091,66 @@ async fn rpc_or_plugin(
         let Ok(body) = axum::body::to_bytes(body, usize::MAX).await else {
             return StatusCode::BAD_REQUEST.into_response();
         };
-        return rpc(
-            AxumState(state),
+        let response = rpc(
+            AxumState(Arc::clone(&state)),
             AxumPath((namespace, method)),
-            parts.headers,
-            parts.uri,
-            body,
+            parts.headers.clone(),
+            parts.uri.clone(),
+            body.clone(),
         )
         .await;
+        if state.plugin_http_port.is_none() {
+            return response;
+        }
+        let (unavailable, response) = invocation_unavailable(response).await;
+        if unavailable {
+            return plugin_http_proxy(
+                AxumState(state),
+                AxumRequest::from_parts(parts, Body::from(body)),
+            )
+            .await;
+        }
+        return response;
+    }
+    if state.plugin_http_port.is_some() {
+        return plugin_http_proxy(AxumState(state), request).await;
     }
     (StatusCode::METHOD_NOT_ALLOWED, [(header::ALLOW, "POST")]).into_response()
+}
+
+/// Whether an RPC envelope reports that no Remote method owns the endpoint.
+///
+/// The dispatcher answers an unknown endpoint with
+/// `gateway/invocation-unavailable`; only then may the same POST be a plugin
+/// web-server route and go on to the sidecar's plugin route table.
+async fn invocation_unavailable(response: Response) -> (bool, Response) {
+    if response.status() != StatusCode::OK {
+        return (false, response);
+    }
+    let json = response
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|value| value.starts_with("application/json"));
+    if !json {
+        return (false, response);
+    }
+    let (parts, body) = response.into_parts();
+    let Ok(bytes) = axum::body::to_bytes(body, usize::MAX).await else {
+        return (false, Response::from_parts(parts, Body::empty()));
+    };
+    let unavailable = serde_json::from_slice::<Value>(&bytes)
+        .ok()
+        .and_then(|value| {
+            value
+                .get("result")
+                .and_then(|result| result.get("error"))
+                .and_then(|error| error.get("code"))
+                .and_then(Value::as_str)
+                .map(|code| code == "gateway/invocation-unavailable")
+        })
+        .unwrap_or(false);
+    (unavailable, Response::from_parts(parts, Body::from(bytes)))
 }
 
 /// The raw-byte upload route.
@@ -2251,10 +2301,42 @@ fn apply_frame(
                 return Ok(true);
             }
             if endpoint == "userQuestions/attachWait" {
-                let _ = frame_sender.send(json!({
-                    "type": "end",
-                    "streamId": stream_id,
-                }));
+                if let Some(remote) = &state.remote_streams {
+                    let args = match crate::rpc::decode_payload(payload.as_ref()) {
+                        Ok(args) => Value::Object(args),
+                        Err(failure) => {
+                            let _ = frame_sender.send(json!({
+                                "type": "error",
+                                "streamId": stream_id,
+                                "error": failure.to_wire(),
+                            }));
+                            return Ok(true);
+                        }
+                    };
+                    match remote.open(
+                        &stream_id,
+                        "userQuestions",
+                        "attachWait",
+                        &args,
+                        frame_sender.clone(),
+                    ) {
+                        Ok(cancellation) => {
+                            streams.insert(stream_id, StreamState::Plugin { cancellation });
+                        }
+                        Err(failure) => {
+                            let _ = frame_sender.send(json!({
+                                "type": "error",
+                                "streamId": stream_id,
+                                "error": failure.to_wire(),
+                            }));
+                        }
+                    }
+                } else {
+                    let _ = frame_sender.send(json!({
+                        "type": "end",
+                        "streamId": stream_id,
+                    }));
+                }
                 return Ok(true);
             }
             if endpoint == "connectorAccounts/watch" {

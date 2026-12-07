@@ -4880,3 +4880,37 @@ view remains flat (`GoalSnapshot` fields + rounds/timestamps/activation).
 - **Evidence.** A headless desktop reports `dshDesktop.windowOpen === true`;
   stubbing `openExternal` captures the authorization URL and `window.open`
   returns `null`. The desktop boot-script test asserts the bridge is present.
+
+## D-240 - Try a POST RPC before a plugin HTTP route
+
+- **Regression.** D-238 sent every undeclared two-segment namespace to the
+  sidecar plugin route table. `forgePanel/revisit` is an undeclared RPC served
+  by the local fallback, so the plugin proxy answered 404 and the code-review
+  panel toasted "刷新失败" on every focus refresh.
+- **Ordering.** An undeclared POST now goes through the RPC dispatcher first.
+  Only when the envelope says `gateway/invocation-unavailable` does the same
+  request continue to the sidecar plugin route table. GET/HEAD still go
+  straight to the plugin table, and declared RPC methods stay POST-only.
+- **Evidence.** `forgePanel/revisit`, `refresh`, and `hostReadiness` return
+  `ok`; `GET /api/skill-center/list` still returns 200; RPC GET stays 405 and
+  POST stays 200; `dsh-web` tests and clippy pass.
+
+## D-241 - Bridge the browser answerer for `ask_user_question`
+
+- **Failure.** The desktop composed `QuestionService::new()` with no channel,
+  so the `ask_user_question` tool failed closed with
+  `no user-questions answerer accepted the request`; the client also lacked the
+  `userQuestions` projection that renders the answer card, so the model's
+  question only appeared in the thinking text.
+- **Channel.** `BrowserQuestionChannel` implements `QuestionChannel`, keys each
+  pending request by its tool call, and waits for a browser answer; it validates
+  the batch with `answer_batch_problem`. The desktop registers the timed ask
+  tool with `-1` (wait indefinitely) over this channel instead of the legacy
+  no-channel tool.
+- **Projection and answer.** `session/projections` now folds pending
+  `ask_user_question` calls into `userQuestions.active`, and
+  `userQuestions/answer` is handled locally by `CompositeRemoteFallback`,
+  settling the waiting tool call.
+- **Tests.** Channel answer/validation tests, the projection test, and the
+  existing RPC tests pass; `dsh-host`, `dsh-interaction`, `dsh-web`,
+  `dsh-desktop` and `dsh-cli` clippy pass.
