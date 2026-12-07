@@ -36,14 +36,15 @@ pub const WEB_PROFILE_INSTALL: &[&str] = &["@deepseek-ai/dsh", "@deepseek-ai/dsh
 pub const PROFILE_ROOT_CONFIG: &str = "# dsh profile root - an empty entry list. The tree is composed as patches:\n# each bundle in package.json's dsh.profile.bundles, then cordis.patch.yml, then any\n# --patch overlays. Edit cordis.patch.yml, not this file.\n[]\n";
 
 /// The user patch layer the oracle writes beside the root config.
-pub const PROFILE_PATCH_CONFIG: &str = "# Your patch layer for this dsh profile, applied after every bundle layer:\n# a top-level YAML array of loader patch entries (id-targeted config\n# overrides, disables, and insert lists; `!!js` expressions allowed).\n#\n# The Rust host owns tools and slash commands; the sidecar installs their\n# shim services, so the profile must not mount the real service providers or\n# the two registrations collide.\n- id: tools\n  disabled: true\n- id: commands\n  disabled: true\n";
+pub const PROFILE_PATCH_CONFIG: &str = "# Your patch layer for this dsh profile, applied after every bundle layer:\n# a top-level YAML array of loader patch entries (id-targeted config\n# overrides, disables, and insert lists; `!!js` expressions allowed).\n#\n# The Rust host owns tools, slash commands, and authentication; the sidecar\n# installs their shim services, so the profile must not mount the real service\n# providers or the registrations collide (authentication-token also calls a\n# Node-only `connection.createPeer`).\n- id: tools\n  disabled: true\n- id: commands\n  disabled: true\n- id: authentication-token\n  disabled: true\n";
 
 /// The web profile patch that makes the sidecar read raw JSONL sessions.
 ///
-/// The Rust host mirrors every session into the official project/session
-/// directory under `$DSH_HOME/sessions`; the sidecar's persistence provider must
-/// use the same raw `.jsonl` encoding (its default is zstd) to see them.
-pub const SESSION_PERSISTENCE_PATCH: &str = "- id: session-persistence-jsonl\n  config:\n    root: !!js dshHomePath('sessions')\n    compression: none\n";
+/// The Rust host mirrors every session under `$DSH_HOME/sessions/rust` in raw
+/// `.jsonl`; the sidecar's persistence provider must read that separate root
+/// because the official app's own `$DSH_HOME/sessions` tree contains
+/// `.jsonl.zstd` artifacts this backend cannot decode.
+pub const SESSION_PERSISTENCE_PATCH: &str = "- id: session-persistence-jsonl\n  config:\n    root: !!js dshHomePath('sessions/rust')\n    compression: none\n";
 
 /// Ensure the sidecar reads the same raw session files as the Rust host.
 fn ensure_session_persistence_patch(path: &Path) -> Result<(), String> {
@@ -55,6 +56,15 @@ fn ensure_session_persistence_patch(path: &Path) -> Result<(), String> {
         .filter(|line| !line.is_empty() && !line.starts_with('#'))
         .any(|line| line.trim_start_matches('-').trim() == "id: session-persistence-jsonl");
     if has_row {
+        // Upgrade the port's earlier `sessions` root, which collided with the
+        // official app's zstd artifacts. A user-customized row is left alone.
+        let old = "root: !!js dshHomePath('sessions')\n    compression: none";
+        let new = "root: !!js dshHomePath('sessions/rust')\n    compression: none";
+        let upgraded = text.replace(old, new);
+        if upgraded != text {
+            std::fs::write(path, upgraded)
+                .map_err(|error| format!("cannot write {}: {error}", path.display()))?;
+        }
         return Ok(());
     }
     let mut next = text;
@@ -65,11 +75,32 @@ fn ensure_session_persistence_patch(path: &Path) -> Result<(), String> {
     std::fs::write(path, next).map_err(|error| format!("cannot write {}: {error}", path.display()))
 }
 
+/// Append one host-owned disable row when the patch does not already name it.
+fn ensure_patch_row(path: &Path, id: &str) -> Result<(), String> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
+    let wanted = format!("id: {id}");
+    let present = text
+        .lines()
+        .map(str::trim)
+        .map(|line| line.trim_start_matches('-').trim())
+        .any(|line| line == wanted);
+    if present {
+        return Ok(());
+    }
+    let mut next = text;
+    if !next.is_empty() && !next.ends_with('\n') {
+        next.push('\n');
+    }
+    next.push_str(&format!("- id: {id}\n  disabled: true\n"));
+    std::fs::write(path, next).map_err(|error| format!("cannot write {}: {error}", path.display()))
+}
+
 /// The pnpm workspace file the oracle writes into every profile.
 // The oracle template sets `autoInstallPeers: false` because its profile
 // resolves bundles from the installation's node_modules; this profile hosts the
 // installation itself, so pnpm must auto-install the peer closure (D-107).
-pub const PROFILE_WORKSPACE_CONFIG: &str = "packages:\n  - .\n\nnodeLinker: hoisted\nautoInstallPeers: true\n\nallowBuilds:\n  '@deepseek-ai/dsh-subprocess-local': true\n  koffi: true\n  node-pty: true\n  protobufjs: true\n";
+pub const PROFILE_WORKSPACE_CONFIG: &str = "packages:\n  - .\n\nnodeLinker: hoisted\nautoInstallPeers: true\n\nallowBuilds:\n  '@deepseek-ai/dsh-subprocess-local': true\n  koffi: true\n  node-pty: true\n  protobufjs: true\n\noverrides:\n  '@deepseek-ai/cordis': 4.2.0-alpha.3\n\npeerDependencyRules:\n  allowedVersions:\n    '@deepseek-ai/cordis': 4.2.0-alpha.3\n";
 
 /// One profile bootstrap result.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -136,10 +167,63 @@ pub fn ensure_profile(home: &Path, name: &str, bundles: &[&str]) -> Result<PathB
         upgrade_manifest(&manifest_path, bundles)?;
     }
     write_if_absent(&dir.join("pnpm-workspace.yaml"), PROFILE_WORKSPACE_CONFIG)?;
+    upgrade_workspace_config(&dir.join("pnpm-workspace.yaml"))?;
     write_if_absent(&dir.join("cordis.yml"), PROFILE_ROOT_CONFIG)?;
     write_if_absent(&dir.join("cordis.patch.yml"), PROFILE_PATCH_CONFIG)?;
     upgrade_default_patch(&dir.join("cordis.patch.yml"))?;
+    ensure_patch_row(&dir.join("cordis.patch.yml"), "authentication-token")?;
     Ok(dir)
+}
+
+/// Upgrade a workspace written by an older profile to the self-hosted settings.
+///
+/// The official app writes `autoInstallPeers: false` and resolves the peer
+/// closure from its own installation. This port hosts the profile itself, so it
+/// enables peer installation, adds the native build allowlist, and pins the
+/// published cordis alpha that older plugin peer ranges still accept.
+fn upgrade_workspace_config(path: &Path) -> Result<(), String> {
+    let text = std::fs::read_to_string(path)
+        .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
+    let mut next = text.clone();
+    if next.contains("autoInstallPeers: false") {
+        next = next.replace("autoInstallPeers: false", "autoInstallPeers: true");
+    } else if !next.contains("autoInstallPeers:") {
+        append_workspace_block(&mut next, "autoInstallPeers: true");
+    }
+    if !next.contains("allowBuilds:") {
+        append_workspace_block(
+            &mut next,
+            "allowBuilds:\n  '@deepseek-ai/dsh-subprocess-local': true\n  koffi: true\n  node-pty: true\n  protobufjs: true",
+        );
+    }
+    if !next.contains("overrides:") {
+        append_workspace_block(
+            &mut next,
+            "overrides:\n  '@deepseek-ai/cordis': 4.2.0-alpha.3",
+        );
+    }
+    if !next.contains("peerDependencyRules:") {
+        append_workspace_block(
+            &mut next,
+            "peerDependencyRules:\n  allowedVersions:\n    '@deepseek-ai/cordis': 4.2.0-alpha.3",
+        );
+    }
+    if next != text {
+        std::fs::write(path, next)
+            .map_err(|error| format!("cannot write {}: {error}", path.display()))?;
+    }
+    Ok(())
+}
+
+fn append_workspace_block(text: &mut String, block: &str) {
+    if !text.is_empty() && !text.ends_with('\n') {
+        text.push('\n');
+    }
+    if !text.is_empty() {
+        text.push('\n');
+    }
+    text.push_str(block);
+    text.push('\n');
 }
 
 fn upgrade_manifest(manifest_path: &Path, bundles: &[&str]) -> Result<(), String> {
@@ -219,10 +303,35 @@ pub fn web_profile_prerequisites() -> Vec<&'static str> {
     packages
 }
 
+/// Peer packages the self-hosted profile needs although pnpm lists them only
+/// as peers. The official app resolves these from its installation.
+pub const WEB_PROFILE_PEERS: &[&str] = &[
+    "@deepseek-ai/dsh-error",
+    "@deepseek-ai/dsh-scope",
+    "@deepseek-ai/cordis-plugin-group",
+];
+
+/// Peer packages missing from the profile's hoisted `node_modules`.
+#[must_use]
+pub fn missing_peers(dir: &Path) -> Vec<&'static str> {
+    WEB_PROFILE_PEERS
+        .iter()
+        .copied()
+        .filter(|package| {
+            !dir.join("node_modules")
+                .join(package)
+                .join("package.json")
+                .is_file()
+        })
+        .collect()
+}
+
 /// Run pnpm's `add --save-exact` for `bundles@version` in `dir`.
 ///
-/// The caller supplies the pnpm program and, when pnpm is a Node script, the
-/// Node bin directory placed first on the child's `PATH`.
+/// `pnpm` may be a native executable or a `pnpm.cjs`/`pnpm.mjs` Node entry
+/// script (the Harness runtime ships the latter); a script is run through the
+/// Node executable in `node_bin`. `node_bin` is also placed first on the
+/// child's `PATH` for a shebang-based package manager.
 ///
 /// # Errors
 ///
@@ -237,12 +346,45 @@ pub fn install_bundles(
     if bundles.is_empty() {
         return Ok(());
     }
-    let mut command = Command::new(pnpm);
-    command
-        .current_dir(dir)
-        .arg("add")
-        .arg("--save-exact")
-        .args(bundles.iter().map(|bundle| format!("{bundle}@{version}")));
+    let mut args = vec!["add".to_owned(), "--save-exact".to_owned()];
+    args.extend(bundles.iter().map(|bundle| format!("{bundle}@{version}")));
+    run_pnpm(dir, pnpm, node_bin, &args, "pnpm add")
+}
+
+/// Reconcile an existing profile's dependency graph (including its peer
+/// closure) with its manifest.
+///
+/// The caller removes a stale `pnpm-lock.yaml` first when the profile was
+/// written with a different `autoInstallPeers` setting.
+///
+/// # Errors
+///
+/// A spawn failure or a non-zero pnpm exit, carrying the tail of its output.
+pub fn install_profile(dir: &Path, pnpm: &Path, node_bin: Option<&Path>) -> Result<(), String> {
+    run_pnpm(dir, pnpm, node_bin, &["install".to_owned()], "pnpm install")
+}
+
+fn pnpm_command(pnpm: &Path, node_bin: Option<&Path>) -> Result<Command, String> {
+    // A Harness runtime ships pnpm as a Node script (`pnpm.cjs`); invoke it
+    // through the runtime's own Node instead of relying on a `.cjs` shell
+    // association.
+    let node = node_bin.map(|bin| bin.join(if cfg!(windows) { "node.exe" } else { "node" }));
+    let script = pnpm
+        .extension()
+        .is_some_and(|extension| extension == "cjs" || extension == "mjs");
+    let mut command = if script {
+        let Some(node) = node.as_deref() else {
+            return Err(format!(
+                "cannot run {} without a Node executable",
+                pnpm.display()
+            ));
+        };
+        let mut command = Command::new(node);
+        command.arg(pnpm);
+        command
+    } else {
+        Command::new(pnpm)
+    };
     if let Some(node_bin) = node_bin {
         let path = match std::env::var_os("PATH") {
             Some(existing) => {
@@ -255,6 +397,18 @@ pub fn install_bundles(
         };
         command.env("PATH", path);
     }
+    Ok(command)
+}
+
+fn run_pnpm(
+    dir: &Path,
+    pnpm: &Path,
+    node_bin: Option<&Path>,
+    args: &[String],
+    label: &str,
+) -> Result<(), String> {
+    let mut command = pnpm_command(pnpm, node_bin)?;
+    command.current_dir(dir).args(args);
     let output = command
         .output()
         .map_err(|error| format!("cannot run {}: {error}", pnpm.display()))?;
@@ -273,8 +427,8 @@ pub fn install_bundles(
         .collect::<Vec<_>>()
         .join("\n");
     Err(format!(
-        "pnpm add {} exited with {}:\n{tail}",
-        bundles.join(" "),
+        "{label} {} exited with {}:\n{tail}",
+        args.join(" "),
         output.status
     ))
 }
@@ -375,6 +529,31 @@ mod tests {
     }
 
     #[test]
+    fn upgrades_an_old_workspace_with_the_build_allowlist() {
+        let home = tempfile::tempdir().expect("home");
+        let profile = home.path().join("profiles/web");
+        std::fs::create_dir_all(&profile).expect("dir");
+        std::fs::write(
+            profile.join("pnpm-workspace.yaml"),
+            "packages:\n  - .\n\nnodeLinker: hoisted\nautoInstallPeers: false\n",
+        )
+        .expect("workspace");
+        ensure_profile(home.path(), WEB_PROFILE_NAME, WEB_PROFILE_BUNDLES).expect("ensure");
+        let workspace = read(&profile.join("pnpm-workspace.yaml"));
+        assert!(workspace.contains("autoInstallPeers: true"));
+        assert!(workspace.contains("allowBuilds:"));
+        assert!(workspace.contains("node-pty: true"));
+        assert!(workspace.contains("overrides:"));
+        assert!(workspace.contains("peerDependencyRules:"));
+        // Running again must not append a second block.
+        ensure_profile(home.path(), WEB_PROFILE_NAME, WEB_PROFILE_BUNDLES).expect("ensure again");
+        let upgraded = read(&profile.join("pnpm-workspace.yaml"));
+        assert_eq!(upgraded.matches("allowBuilds:").count(), 1);
+        assert_eq!(upgraded.matches("overrides:").count(), 1);
+        assert_eq!(upgraded.matches("peerDependencyRules:").count(), 1);
+    }
+
+    #[test]
     fn upgrades_an_old_manifest_without_dropping_user_fields() {
         let home = tempfile::tempdir().expect("home");
         let profile = home.path().join("profiles/web");
@@ -415,11 +594,14 @@ mod tests {
         let upgraded = read(&profile.join("cordis.patch.yml"));
         assert!(upgraded.contains("- id: tools"));
         assert!(upgraded.contains("- id: commands"));
+        assert!(upgraded.contains("- id: authentication-token"));
 
         let custom = "- id: custom\n  disabled: true\n";
         std::fs::write(profile.join("cordis.patch.yml"), custom).expect("custom patch");
         ensure_profile(home.path(), WEB_PROFILE_NAME, WEB_PROFILE_BUNDLES).expect("ensure again");
-        assert_eq!(read(&profile.join("cordis.patch.yml")), custom);
+        let kept = read(&profile.join("cordis.patch.yml"));
+        assert!(kept.starts_with(custom));
+        assert!(kept.contains("id: authentication-token"));
     }
 
     #[test]
@@ -431,8 +613,36 @@ mod tests {
         let once = read(&patch);
         assert!(once.contains("id: session-persistence-jsonl"));
         assert!(once.contains("compression: none"));
+        assert!(once.contains("sessions/rust"));
         ensure_session_persistence_patch(&patch).expect("second");
         assert_eq!(read(&patch), once);
+    }
+
+    #[test]
+    fn upgrades_the_old_session_store_root() {
+        let dir = tempfile::tempdir().expect("profile");
+        let patch = dir.path().join("cordis.patch.yml");
+        std::fs::write(
+            &patch,
+            "- id: session-persistence-jsonl\n  config:\n    root: !!js dshHomePath('sessions')\n    compression: none\n",
+        )
+        .expect("patch");
+        ensure_session_persistence_patch(&patch).expect("ensure");
+        let upgraded = read(&patch);
+        assert!(upgraded.contains("sessions/rust"));
+        assert!(!upgraded.contains("dshHomePath('sessions')\n"));
+    }
+
+    #[test]
+    fn adds_the_authentication_disable_once() {
+        let dir = tempfile::tempdir().expect("profile");
+        let patch = dir.path().join("cordis.patch.yml");
+        std::fs::write(&patch, "- id: tools\n  disabled: true\n").expect("patch");
+        ensure_patch_row(&patch, "authentication-token").expect("first");
+        ensure_patch_row(&patch, "authentication-token").expect("second");
+        let text = read(&patch);
+        assert!(text.contains("id: authentication-token"));
+        assert_eq!(text.matches("id: authentication-token").count(), 1);
     }
 
     #[test]

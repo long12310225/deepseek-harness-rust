@@ -89,6 +89,177 @@ impl DesktopSidecar {
             version: PRODUCT_VERSION.to_owned(),
         }
     }
+
+    /// Use the Harness-installed Node/pnpm runtime when the environment did
+    /// not name one.
+    ///
+    /// The official installer drops a portable Node and pnpm under
+    /// `$DSH_HOME/dsh-runtimes`; a PATH `node` may be absent or a version-manager
+    /// shim, so the desktop prefers the runtime for the sidecar and for the
+    /// profile bootstrap.
+    #[must_use]
+    pub fn with_harness_runtime(mut self) -> Self {
+        if let Some(runtime) = harness_runtime(&self.home) {
+            if self.node.is_none() {
+                self.node = Some(runtime.node);
+            }
+            if self.pnpm.is_none() {
+                self.pnpm = Some(runtime.pnpm);
+            }
+        }
+        self
+    }
+
+    /// Ensure the owned web profile carries the product bundles before the host
+    /// starts.
+    ///
+    /// Failures are logged and leave the profile as-is; the host's normal
+    /// `missing packages` degradation still applies, so a network failure never
+    /// replaces the shell with the recovery page.
+    pub fn provision(&self) {
+        if std::env::var_os(dsh_plugin_bridge::startup::SIDECAR_ENTRY_ENV).is_some()
+            || std::env::var_os(dsh_plugin_bridge::startup::PROFILE_DIR_ENV).is_some()
+        {
+            return;
+        }
+        let Some(runtime) = harness_runtime(&self.home) else {
+            return;
+        };
+        let profile = match dsh_host::profile::ensure_profile(
+            &self.home,
+            dsh_host::profile::WEB_PROFILE_NAME,
+            dsh_host::profile::WEB_PROFILE_BUNDLES,
+        ) {
+            Ok(profile) => profile,
+            Err(error) => {
+                eprintln!("dsh desktop: web profile bootstrap failed: {error}");
+                return;
+            }
+        };
+        let missing = dsh_host::profile::missing_packages(
+            &profile,
+            &dsh_host::profile::web_profile_prerequisites(),
+        );
+        let peers = dsh_host::profile::missing_peers(&profile);
+        if missing.is_empty() && peers.is_empty() {
+            return;
+        }
+        let pnpm = self.pnpm.as_deref().unwrap_or(&runtime.pnpm);
+        let node_bin = self
+            .node
+            .as_deref()
+            .and_then(Path::parent)
+            .map_or_else(|| runtime.node_bin.clone(), Path::to_path_buf);
+        if !peers.is_empty() {
+            // A lock written with `autoInstallPeers: false` keeps the peer
+            // closure out; drop it so the install re-resolves against the
+            // upgraded workspace.
+            let _ = std::fs::remove_file(profile.join("pnpm-lock.yaml"));
+        }
+        let result = if missing.is_empty() {
+            eprintln!(
+                "dsh desktop: reconciling web profile peers {}",
+                peers.join(", ")
+            );
+            dsh_host::profile::install_profile(&profile, pnpm, Some(&node_bin))
+        } else {
+            eprintln!(
+                "dsh desktop: installing web profile packages {}",
+                missing.join(", ")
+            );
+            let specs: Vec<String> = dsh_host::profile::WEB_PROFILE_INSTALL
+                .iter()
+                .map(|package| (*package).to_owned())
+                .collect();
+            dsh_host::profile::install_bundles(
+                &profile,
+                &specs,
+                &self.version,
+                pnpm,
+                Some(&node_bin),
+            )
+        };
+        if let Err(error) = result {
+            eprintln!("dsh desktop: web profile install failed: {error}");
+        }
+    }
+
+    /// Write a `pnpm` launcher that runs the Harness runtime's package manager.
+    ///
+    /// The profile's own plugin-manager package (and pnpm's build scripts) call
+    /// a bare `pnpm`; on Windows that name often resolves to a version-manager
+    /// shim or nothing at all. This directory is prepended to the sidecar's
+    /// `PATH`, so the same runtime Node and pnpm entry script serve every
+    /// install. Returns the directory to add to `PATH`.
+    #[must_use]
+    pub fn ensure_pnpm_wrapper(&self) -> Option<PathBuf> {
+        let node = self.node.as_deref()?;
+        let pnpm = self.pnpm.as_deref()?;
+        let script = pnpm
+            .extension()
+            .is_some_and(|extension| extension == "cjs" || extension == "mjs" || extension == "js");
+        if !script {
+            return None;
+        }
+        let bin = self.home.join(".dsh-desktop").join("bin");
+        std::fs::create_dir_all(&bin).ok()?;
+        let path = bin.join(if cfg!(windows) { "pnpm.cmd" } else { "pnpm" });
+        let content = if cfg!(windows) {
+            format!(
+                "@echo off\r\n\"{}\" \"{}\" %*\r\n",
+                node.display(),
+                pnpm.display()
+            )
+        } else {
+            format!(
+                "#!/bin/sh\nexec \"{}\" \"{}\" \"$@\"\n",
+                node.display(),
+                pnpm.display()
+            )
+        };
+        if std::fs::read_to_string(&path).ok().as_deref() != Some(content.as_str()) {
+            std::fs::write(&path, content).ok()?;
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755));
+        }
+        Some(bin)
+    }
+}
+
+/// The portable Node/pnpm runtime the Harness installer drops under a home.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HarnessRuntime {
+    /// Node executable.
+    pub node: PathBuf,
+    /// Directory containing the Node executable.
+    pub node_bin: PathBuf,
+    /// pnpm's Node entry script (`pnpm.cjs`).
+    pub pnpm: PathBuf,
+}
+
+/// Find the Harness-installed runtime under `$DSH_HOME/dsh-runtimes`.
+#[must_use]
+pub fn harness_runtime(home: &Path) -> Option<HarnessRuntime> {
+    let mut runtimes: Vec<PathBuf> = std::fs::read_dir(home.join("dsh-runtimes"))
+        .ok()?
+        .flatten()
+        .map(|entry| entry.path())
+        .collect();
+    runtimes.sort();
+    runtimes.into_iter().find_map(|runtime| {
+        let deps = runtime.join("dependencies");
+        let node_bin = deps.join("node").join("bin");
+        let node = node_bin.join(if cfg!(windows) { "node.exe" } else { "node" });
+        let pnpm = deps.join("pnpm").join("bin").join("pnpm.cjs");
+        (node.is_file() && pnpm.is_file()).then_some(HarnessRuntime {
+            node,
+            node_bin,
+            pnpm,
+        })
+    })
 }
 
 fn bootstrap_is_fatal(message: &str) -> bool {
@@ -129,6 +300,19 @@ async fn start_bridge(
     config.harness_version = sidecar.version.clone();
     config = config.with_home(sidecar.home.clone());
     prepend_profile_bin(&mut config, &profile.dir);
+    if let Some(pnpm) = &sidecar.pnpm {
+        config
+            .env
+            .push(("DSH_PNPM".to_owned(), pnpm.to_string_lossy().into_owned()));
+    }
+    if let Some(node) = &sidecar.node
+        && let Some(bin) = node.parent()
+    {
+        prepend_env_path(&mut config, bin);
+    }
+    if let Some(bin) = sidecar.ensure_pnpm_wrapper() {
+        prepend_env_path(&mut config, &bin);
+    }
     let reference = dsh_plugin_bridge::ProfileRef {
         name: dsh_host::profile::WEB_PROFILE_NAME.to_owned(),
         home: Some(sidecar.home.to_string_lossy().into_owned()),
@@ -177,13 +361,21 @@ fn prepend_profile_bin(
     let has_cli = ["dsh", "dsh.cmd", "dsh.ps1", "dsh.exe"]
         .iter()
         .any(|name| bin_dir.join(name).is_file());
-    if !has_cli {
-        return;
+    if has_cli {
+        prepend_env_path(config, &bin_dir);
     }
-    let existing = std::env::var_os("PATH").unwrap_or_default();
-    let joined =
-        std::env::join_paths(std::iter::once(bin_dir).chain(std::env::split_paths(&existing)));
-    if let Ok(path) = joined {
+}
+
+/// Prepend `dir` to the sidecar's `PATH`, keeping an entry already set here.
+fn prepend_env_path(config: &mut dsh_plugin_bridge::SidecarConfig, dir: &std::path::Path) {
+    let mut paths = vec![dir.to_path_buf()];
+    if let Some((_, existing)) = config.env.iter().find(|(key, _)| key == "PATH") {
+        paths.extend(std::env::split_paths(existing));
+    } else if let Some(existing) = std::env::var_os("PATH") {
+        paths.extend(std::env::split_paths(&existing));
+    }
+    if let Ok(path) = std::env::join_paths(paths) {
+        config.env.retain(|(key, _)| key != "PATH");
         config
             .env
             .push(("PATH".to_owned(), path.to_string_lossy().into_owned()));
@@ -1407,6 +1599,44 @@ mod tests {
     use super::*;
     use crate::backend::StateSink;
     use std::sync::atomic::AtomicUsize;
+
+    #[test]
+    fn finds_the_harness_portable_runtime() {
+        let home = tempfile::tempdir().expect("home");
+        let runtime = home
+            .path()
+            .join("dsh-runtimes/dsh-primary-runtime/dependencies");
+        let node_bin = runtime.join("node/bin");
+        std::fs::create_dir_all(&node_bin).expect("node dir");
+        std::fs::write(
+            node_bin.join(if cfg!(windows) { "node.exe" } else { "node" }),
+            "",
+        )
+        .expect("node");
+        let pnpm = runtime.join("pnpm/bin/pnpm.cjs");
+        std::fs::create_dir_all(pnpm.parent().expect("pnpm parent")).expect("pnpm dir");
+        std::fs::write(&pnpm, "").expect("pnpm");
+        let found = harness_runtime(home.path()).expect("runtime");
+        assert!(found.node.is_file());
+        assert_eq!(found.node_bin, node_bin);
+        assert_eq!(found.pnpm, pnpm);
+        let sidecar = DesktopSidecar {
+            entry: PathBuf::from("entry.js"),
+            node: None,
+            pnpm: None,
+            home: home.path().to_path_buf(),
+            install: false,
+            version: "0.0.0".to_owned(),
+        }
+        .with_harness_runtime();
+        assert_eq!(sidecar.node.as_deref(), Some(found.node.as_path()));
+        assert_eq!(sidecar.pnpm.as_deref(), Some(found.pnpm.as_path()));
+        let wrapper = sidecar.ensure_pnpm_wrapper().expect("wrapper");
+        let launcher = wrapper.join(if cfg!(windows) { "pnpm.cmd" } else { "pnpm" });
+        let text = std::fs::read_to_string(&launcher).expect("launcher");
+        assert!(text.contains(&found.node.to_string_lossy().into_owned()));
+        assert!(text.contains(&found.pnpm.to_string_lossy().into_owned()));
+    }
 
     #[test]
     fn reads_the_profile_model_route() {

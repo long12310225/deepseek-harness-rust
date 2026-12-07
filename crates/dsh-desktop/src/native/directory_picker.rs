@@ -30,12 +30,6 @@ pub fn unsupported_platform(platform: &str) -> String {
     format!("native directory picker is unsupported on {platform}")
 }
 
-/// The Windows refusal: the oracle uses an in-process `IFileOpenDialog`
-/// binding, which this port has not ported yet (D-007 puts Windows last).
-///
-/// The refusal is explicit rather than a silent fallback, per RULES 10.
-pub const WINDOWS_UNSUPPORTED: &str = "native directory picker is unsupported on win32 (W11.1 owns the in-process IFileOpenDialog binding)";
-
 /// One native command a chooser tier runs.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PickerCommand {
@@ -83,7 +77,15 @@ pub fn plan(platform: &str) -> Result<Vec<PickerCommand>, String> {
                 ],
             },
         ]),
-        "win32" => Err(WINDOWS_UNSUPPORTED.to_owned()),
+        "win32" => dsh_directory_picker::native::plan("win32").map(|tiers| {
+            tiers
+                .into_iter()
+                .map(|tier| PickerCommand {
+                    program: tier.program,
+                    arguments: tier.arguments,
+                })
+                .collect()
+        }),
         other => Err(unsupported_platform(other)),
     }
 }
@@ -152,6 +154,9 @@ pub fn pick(platform: &str, runner: &dyn CommandRunner) -> Result<Picked, String
     }
     if platform == "linux" {
         return Err(MISSING_CHOOSER.to_owned());
+    }
+    if platform == "win32" {
+        return Err(dsh_directory_picker::native::MISSING_WINDOWS_CHOOSER.to_owned());
     }
     Err(missing.unwrap_or_else(|| MISSING_CHOOSER.to_owned()))
 }
@@ -271,11 +276,20 @@ mod tests {
     }
 
     #[test]
-    fn refuses_platforms_it_cannot_present_a_chooser_on() {
-        assert_eq!(
-            plan("win32").unwrap_err(),
-            "native directory picker is unsupported on win32 (W11.1 owns the in-process IFileOpenDialog binding)"
+    fn plans_the_windows_chooser_from_the_shared_binding() {
+        let windows = plan("win32").expect("Windows chooser");
+        assert_eq!(windows[0].program, "powershell.exe");
+        assert!(windows[0].arguments.contains(&"-STA".to_owned()));
+        assert!(
+            windows[0]
+                .arguments
+                .iter()
+                .any(|argument| argument.contains("FolderBrowserDialog"))
         );
+    }
+
+    #[test]
+    fn refuses_platforms_it_cannot_present_a_chooser_on() {
         assert_eq!(
             plan("freebsd").unwrap_err(),
             "native directory picker is unsupported on freebsd"

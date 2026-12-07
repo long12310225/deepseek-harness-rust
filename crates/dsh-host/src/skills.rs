@@ -192,7 +192,7 @@ impl SkillsSource for LiveSkills {
                     .unwrap_or(true);
                 let mut value = json!({
                     "name": name,
-                    "path": file.to_string_lossy(),
+                    "path": crate::paths::slash(&file.to_string_lossy()),
                     "description": description,
                     "modelInvocable": model_invocable,
                 });

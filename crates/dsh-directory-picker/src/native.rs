@@ -2,9 +2,9 @@
 //!
 //! Ports `packages/host/directory-picker-native/src/native-picker.ts`: Zenity
 //! with a KDialog fallback on Linux, the JXA `NSOpenPanel` source on macOS, and
-//! the documented per-platform refusals. The Win32 in-process `IFileOpenDialog`
-//! binding is the Windows platform gate (D-007), so Windows answers an explicit
-//! refusal rather than a silent approximation.
+//! Windows PowerShell's WinForms folder chooser for the host path. The desktop
+//! shell renders the same chooser through the Tauri dialog plugin (the
+//! in-process `IFileOpenDialog` binding) with the window as its parent.
 
 use std::io;
 use std::process::Command;
@@ -18,9 +18,24 @@ pub const DIALOG_TITLE: &str = "Select Workspace Directory";
 pub const MISSING_CHOOSER: &str =
     "no supported native directory picker found (install zenity or kdialog)";
 
-/// The Windows refusal: the oracle uses an in-process `IFileOpenDialog`
-/// binding, which this port has not ported yet.
-pub const WINDOWS_UNSUPPORTED: &str = "native directory picker is unsupported on win32 (W11.1 owns the in-process IFileOpenDialog binding)";
+/// Windows refusal when Windows PowerShell is unavailable.
+pub const MISSING_WINDOWS_CHOOSER: &str =
+    "no supported native directory picker found (Windows PowerShell is unavailable)";
+
+/// The Windows PowerShell folder source.
+///
+/// `FolderBrowserDialog` must run on an STA thread, which `-STA` guarantees;
+/// the hidden console keeps the dialog as the only visible window. A cancel
+/// exits 1, which the common picker mapping treats as "no directory".
+pub const WINDOWS_PANEL: &str = r#"Add-Type -AssemblyName System.Windows.Forms
+$dialog = New-Object System.Windows.Forms.FolderBrowserDialog
+$dialog.Description = 'Select Workspace Directory'
+$dialog.ShowNewFolderButton = $true
+if ($dialog.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) {
+  [Console]::Out.Write($dialog.SelectedPath)
+} else {
+  exit 1
+}"#;
 
 /// The macOS panel source the native chooser runs (`MAC_PANEL`).
 ///
@@ -111,7 +126,18 @@ pub fn plan(platform: &str) -> Result<Vec<PickerCommand>, String> {
                 ],
             },
         ]),
-        "win32" => Err(WINDOWS_UNSUPPORTED.to_owned()),
+        "win32" => Ok(vec![PickerCommand {
+            program: "powershell.exe",
+            arguments: vec![
+                "-NoProfile".to_owned(),
+                "-NonInteractive".to_owned(),
+                "-STA".to_owned(),
+                "-WindowStyle".to_owned(),
+                "Hidden".to_owned(),
+                "-Command".to_owned(),
+                WINDOWS_PANEL.to_owned(),
+            ],
+        }]),
         other => Err(unsupported_platform(other)),
     }
 }
@@ -178,6 +204,9 @@ pub fn pick(platform: &str, runner: &dyn CommandRunner) -> Result<Picked, String
     }
     if platform == "linux" {
         return Err(MISSING_CHOOSER.to_owned());
+    }
+    if platform == "win32" {
+        return Err(MISSING_WINDOWS_CHOOSER.to_owned());
     }
     Err(missing.unwrap_or_else(|| MISSING_CHOOSER.to_owned()))
 }
@@ -302,15 +331,44 @@ mod tests {
                 "Select Workspace Directory"
             ]
         );
+
+        let windows = plan("win32").expect("Windows chooser");
+        assert_eq!(windows.len(), 1);
+        assert_eq!(windows[0].program, "powershell.exe");
+        assert!(windows[0].arguments.contains(&"-STA".to_owned()));
+        assert!(windows[0].arguments.contains(&"-Command".to_owned()));
+        assert!(windows[0].arguments.iter().any(|arg| arg == WINDOWS_PANEL));
+        assert!(WINDOWS_PANEL.contains("FolderBrowserDialog"));
+        assert!(WINDOWS_PANEL.contains("Select Workspace Directory"));
     }
 
     #[test]
     fn refuses_platforms_it_cannot_present_a_chooser_on() {
-        assert_eq!(plan("win32").unwrap_err(), WINDOWS_UNSUPPORTED);
         assert_eq!(
             plan("freebsd").unwrap_err(),
             "native directory picker is unsupported on freebsd"
         );
+    }
+
+    #[test]
+    fn windows_reports_a_missing_powershell() {
+        let runner = ScriptedRunner::new(vec![Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "powershell.exe",
+        ))]);
+        assert_eq!(pick("win32", &runner).unwrap_err(), MISSING_WINDOWS_CHOOSER);
+        assert_eq!(runner.calls()[0].0, "powershell.exe");
+    }
+
+    #[test]
+    fn windows_maps_the_panel_output_and_cancel() {
+        let runner = ScriptedRunner::new(vec![output(0, "C:\\Work Space\r\n")]);
+        assert_eq!(
+            pick("win32", &runner),
+            Ok(Some("C:\\Work Space".to_owned()))
+        );
+        let cancel = ScriptedRunner::new(vec![output(1, "")]);
+        assert_eq!(pick("win32", &cancel), Ok(None));
     }
 
     #[test]

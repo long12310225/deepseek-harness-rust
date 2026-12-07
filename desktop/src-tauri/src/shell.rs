@@ -195,6 +195,7 @@ pub fn run() {
     }
 
     let builder = tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
             crate::commands::directory_pick,
             crate::commands::open_external,
@@ -212,6 +213,8 @@ pub fn run() {
             crate::commands::read_url_bytes,
             crate::commands::shortcuts_get,
             crate::commands::shortcuts_edit,
+            crate::commands::shortcuts_recording,
+            crate::commands::shortcuts_close_window,
             crate::commands::window_minimize,
             crate::commands::window_toggle_maximize,
             crate::commands::window_set_fullscreen,
@@ -343,7 +346,9 @@ fn vendored_client_dir() -> std::path::PathBuf {
 fn desktop_sidecar(app: &AppHandle, home: Option<std::path::PathBuf>) -> Option<DesktopSidecar> {
     let home = home?;
     let entry = sidecar_entry(app)?;
-    Some(DesktopSidecar::new(entry, home))
+    let sidecar = DesktopSidecar::new(entry, home).with_harness_runtime();
+    sidecar.provision();
+    Some(sidecar)
 }
 
 /// Locate the built sidecar entry script.
@@ -405,13 +410,17 @@ fn create_window(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     let geometry = window_state.geometry();
     let minimum = window_state.minimum_size();
     // Linux dispatches gestures through the client's DOM adapter, so the
-    // capability only needs a no-op native subscription. macOS and Windows
-    // still require the deferred native keyboard collector, so they keep the
-    // documented startup refusal until it is ported.
-    let desktop_api = if state.platform == Platform::Linux {
-        boot::desktop_api_script()
-    } else {
-        String::new()
+    // capability only needs a no-op native subscription. Windows also installs
+    // the native collector and its renderer fallback; macOS keeps the
+    // documented startup refusal until its own native bridge is ported.
+    let desktop_api = match state.platform {
+        Platform::Linux => boot::desktop_api_script(),
+        Platform::Windows => format!(
+            "{}\n{}",
+            boot::desktop_api_script(),
+            boot::windows_keyboard_script()
+        ),
+        Platform::MacOs | Platform::Other => String::new(),
     };
     let custom_titlebar = if state.platform == Platform::Linux {
         boot::custom_titlebar_script()
@@ -451,14 +460,19 @@ fn create_window(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         builder = builder.icon(icon.clone())?;
     }
     let window = builder.build()?;
+    // The COM hook belongs to the controller, so a rebuilt window must install
+    // a new one; installing here covers the first window and every recreation.
+    #[cfg(windows)]
+    crate::keyboard::install(&window, app.clone());
     restore_position(app, &window, geometry);
     let handle = window.clone();
     let app_for_events = app.clone();
     window.on_window_event(move |event| match event {
         WindowEvent::CloseRequested { api, .. } => {
-            // Windows keeps the tray as the way back; Linux has no tray in
-            // this shell, so hiding would leave no visible way to quit.
-            if shell().platform == Platform::Linux {
+            // Linux and Windows quit when their only window closes: a
+            // terminal-launched build must not linger hidden with no visible
+            // way back. macOS keeps the hide-until-reopened behavior.
+            if matches!(shell().platform, Platform::Linux | Platform::Windows) {
                 app_for_events.exit(0);
                 return;
             }
@@ -490,7 +504,11 @@ fn create_window(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
                 height: state.geometry().height,
             });
         }
-        WindowEvent::Destroyed => save_window_state(&app_for_events),
+        WindowEvent::Focused(false) => crate::keyboard::reset(),
+        WindowEvent::Destroyed => {
+            crate::keyboard::reset();
+            save_window_state(&app_for_events);
+        }
         _ => {}
     });
     window.show()?;

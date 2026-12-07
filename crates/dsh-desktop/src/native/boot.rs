@@ -87,11 +87,18 @@ pub fn boot_failure(message: Option<&Value>, main_frame: bool) -> Result<String,
 /// The Linux shell has no native shortcut collector, so its keyboard capability
 /// is a no-op subscription; the client's DOM adapter still dispatches Linux
 /// gestures. The presence of the capability is required for the desktop
-/// runtime to mount its shortcuts service.
+/// runtime to mount its shortcuts service. Windows replaces `api.keyboard`
+/// with [`windows_keyboard_script`] after this script runs.
+///
+/// The shortcut commands return a wrapper (`{snapshot, keys}` /
+/// `{result, keys}`); this bridge hands the client the unwrapped value and
+/// publishes the revision and effective key set to the shared router state the
+/// renderer fallback reads.
 #[must_use]
 pub fn desktop_api_script() -> String {
     "(() => { const api = globalThis.dshDesktop ?? (globalThis.dshDesktop = {}); \
 api.protocolVersion = 1; \
+const shared = globalThis.__DSH_DESKTOP_SHORTCUT_STATE__ ?? (globalThis.__DSH_DESKTOP_SHORTCUT_STATE__ = { revision: null, keys: [], recording: false }); \
 if (!api.keyboard) api.keyboard = { subscribe: () => () => {}, closeWindow: () => Promise.resolve() }; \
 const tauri = globalThis.__TAURI__; \
 if (tauri && tauri.core && typeof tauri.core.invoke === 'function') { \
@@ -102,21 +109,138 @@ if (tauri && tauri.core && typeof tauri.core.invoke === 'function') { \
   if (!api.window) api.window = { state: () => invoke('window_state'), quit: () => invoke('app_quit'), minimize: () => invoke('window_minimize'), toggleMaximize: () => invoke('window_toggle_maximize'), setFullscreen: (fullscreen) => invoke('window_set_fullscreen', { fullscreen }), close: () => invoke('window_close') }; \
   if (!api.fileActions) api.fileActions = { save: (request) => invoke('file_save', { request }), readClipboardImage: (url) => invoke('read_url_bytes', { url }).then((r) => ({ bytes: new Uint8Array(r.bytes), mediaType: r.mediaType })) }; \
   if (!api.shortcuts) api.shortcuts = (() => { \
-    let state = null; let definitions = []; \
+    let definitions = []; \
     return { \
       get: (catalog) => { definitions = Array.isArray(catalog) ? catalog : []; \
-        return invoke('shortcuts_get', { definitions }).then((snapshot) => { state = snapshot; return snapshot; }); }, \
+        return invoke('shortcuts_get', { definitions }).then((reply) => { \
+          shared.revision = reply.snapshot.revision; \
+          shared.keys = Array.isArray(reply.keys) ? reply.keys : []; \
+          return reply.snapshot; }); }, \
       edit: async (edit, expected) => { \
-        const result = await invoke('shortcuts_edit', { definitions, edit, revision: expected }); \
-        state = result.snapshot; \
-        return result; \
-      }, \
-      recording: () => Promise.resolve(), \
+        const reply = await invoke('shortcuts_edit', { definitions, edit, revision: expected }); \
+        shared.revision = reply.result.snapshot.revision; \
+        shared.keys = Array.isArray(reply.keys) ? reply.keys : []; \
+        return reply.result; }, \
+      recording: (active) => { const value = active === true; shared.recording = value; \
+        return invoke('shortcuts_recording', { active: value }); }, \
       subscribe: () => () => {}, \
     }; \
   })(); \
 } })();"
         .to_owned()
+}
+
+/// The script that installs the Windows native keyboard bridge.
+///
+/// WebView2's `AcceleratorKeyPressed` only reports Ctrl/Alt chords and keys that
+/// do not map to a character, so the preload also installs a capture-phase DOM
+/// fallback for plain printable keys and two-key chords. Both paths read the
+/// same `__DSH_DESKTOP_SHORTCUT_STATE__` revision and key set, dispatch through
+/// the client's `installNativeKeyboard` subscription, and never intercept while
+/// the shortcut recorder is active.
+#[must_use]
+pub fn windows_keyboard_script() -> String {
+    r#"(() => {
+  const api = globalThis.dshDesktop;
+  if (!api) return;
+  const shared = globalThis.__DSH_DESKTOP_SHORTCUT_STATE__ ?? (globalThis.__DSH_DESKTOP_SHORTCUT_STATE__ = { revision: null, keys: [], recording: false });
+  const listeners = new Set();
+  let listening = false;
+  const dispatch = (input) => {
+    for (const listener of Array.from(listeners)) {
+      try { listener(input); } catch (error) { console.error('desktop shortcut listener failed', error); }
+    }
+  };
+  const listen = () => {
+    if (listening) return;
+    listening = true;
+    const tauri = globalThis.__TAURI__;
+    if (!tauri || !tauri.event || typeof tauri.event.listen !== 'function') return;
+    tauri.event.listen('dsh-desktop:shortcuts-input', (event) => {
+      const input = event && event.payload;
+      if (input) dispatch(input);
+    }).catch((error) => console.error('desktop shortcut listener unavailable', error));
+  };
+  api.keyboard = {
+    subscribe: (listener) => {
+      if (typeof listener !== 'function') return () => {};
+      listeners.add(listener);
+      listen();
+      return () => { listeners.delete(listener); };
+    },
+    closeWindow: (revision) => {
+      const tauri = globalThis.__TAURI__;
+      return tauri && tauri.core && typeof tauri.core.invoke === 'function'
+        ? tauri.core.invoke('shortcuts_close_window', { revision })
+        : Promise.resolve();
+    },
+  };
+
+  const modifierOrder = ['control', 'alt', 'shift', 'meta'];
+  const held = new Set();
+  const consumed = new Map();
+  let dead = false;
+  const isModifier = (code) => /^(Control|Alt|Shift|Meta)(Left|Right)$/.test(code);
+  const bindingKey = (event, codes) => {
+    const parts = modifierOrder.filter((name) =>
+      name === 'control' ? event.ctrlKey
+        : name === 'alt' ? event.altKey
+        : name === 'shift' ? event.shiftKey
+        : event.metaKey);
+    return parts.concat(codes.slice().sort()).join('+');
+  };
+  const reset = () => { dead = false; held.clear(); consumed.clear(); };
+  window.addEventListener('blur', reset, true);
+  const onKey = (event) => {
+    if (!event.code) return;
+    const composing = event.isComposing || event.key === 'Dead' || event.key === 'Process' || dead;
+    if (event.type === 'keydown') dead = event.key === 'Dead';
+    if (composing) { reset(); return; }
+    if (shared.recording || typeof shared.revision !== 'string') { reset(); return; }
+    const keys = Array.isArray(shared.keys) ? shared.keys : [];
+    const code = event.code;
+    const modifierKey = isModifier(code);
+    if (event.type === 'keyup') {
+      if (consumed.get(code) === 'press') event.preventDefault();
+      consumed.delete(code);
+      held.delete(code);
+      if (modifierKey) held.clear();
+      return;
+    }
+    if (modifierKey) { held.clear(); return; }
+    // Ctrl/Alt chords and non-character keys are owned by the native collector.
+    if (event.ctrlKey || event.altKey) return;
+    if (typeof event.key !== 'string' || event.key.length !== 1) return;
+    const match = keys.indexOf(bindingKey(event, [code])) !== -1;
+    const repeat = event.repeat === true;
+    if (!repeat) consumed.delete(code);
+    if (repeat && consumed.has(code) && !match) { event.preventDefault(); return; }
+    if (repeat && !held.has(code) && !match) return;
+    held.add(code);
+    const codes = Array.from(held).sort();
+    let bindingCode = code;
+    let secondCode = null;
+    let priority = match;
+    if (codes.length === 2 && keys.indexOf(bindingKey(event, codes)) !== -1) {
+      bindingCode = codes[0];
+      secondCode = codes[1];
+      priority = true;
+    }
+    if (!priority) return;
+    event.preventDefault();
+    if (!repeat) {
+      if (secondCode !== null) { consumed.set(bindingCode, 'repeat'); consumed.set(secondCode, 'repeat'); }
+      consumed.set(code, 'press');
+    }
+    held.clear();
+    const input = { revision: shared.revision, kind: 'keyboard', frameName: '', code: bindingCode, control: event.ctrlKey, alt: event.altKey, shift: event.shiftKey, meta: event.metaKey, repeat };
+    if (secondCode !== null) input.secondCode = secondCode;
+    dispatch(input);
+  };
+  window.addEventListener('keydown', onKey, true);
+  window.addEventListener('keyup', onKey, true);
+})();"#
+    .to_owned()
 }
 
 /// The script that installs the onboarding bridge (`dshOnboarding`).
@@ -461,6 +585,27 @@ mod tests {
         assert!(script.contains("window_state"));
         assert!(script.contains("window_toggle_maximize"));
         assert!(script.contains("window_set_fullscreen"));
+        assert!(script.contains("shortcuts_get"));
+        assert!(script.contains("shortcuts_edit"));
+        assert!(script.contains("shortcuts_recording"));
+        assert!(script.contains("__DSH_DESKTOP_SHORTCUT_STATE__"));
+        assert!(script.contains("reply.snapshot"));
+        assert!(script.contains("reply.result"));
+        assert!(script.contains("shared.keys"));
+        assert!(!script.contains("tauri.event.listen"));
+    }
+
+    #[test]
+    fn the_windows_keyboard_bridge_uses_the_native_event_and_a_dom_fallback() {
+        let script = windows_keyboard_script();
+        assert!(script.contains("tauri.event.listen"));
+        assert!(script.contains("dsh-desktop:shortcuts-input"));
+        assert!(script.contains("shortcuts_close_window"));
+        assert!(script.contains("addEventListener('keydown'"));
+        assert!(script.contains("addEventListener('keyup'"));
+        assert!(script.contains("__DSH_DESKTOP_SHORTCUT_STATE__"));
+        assert!(script.contains("secondCode"));
+        assert!(script.contains("consumed.get(code) === 'press'"));
     }
 
     #[test]

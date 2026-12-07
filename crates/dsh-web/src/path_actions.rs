@@ -35,7 +35,7 @@ pub enum PathAction {
 /// Whether this host can hand a path to a native desktop.
 #[must_use]
 pub fn can_open(platform: &str) -> bool {
-    matches!(platform, "linux" | "darwin" | "win32")
+    matches!(platform, "linux" | "darwin" | "macos" | "win32" | "windows")
 }
 
 /// Plan one native open/reveal command.
@@ -56,7 +56,7 @@ pub fn plan_open(path: &Path, platform: &str, action: PathAction) -> Result<Open
                 arguments: vec![target.to_string_lossy().into_owned()],
             })
         }
-        "darwin" => {
+        "darwin" | "macos" => {
             let mut arguments = Vec::new();
             if action == PathAction::Reveal {
                 arguments.push("-R".to_owned());
@@ -67,7 +67,7 @@ pub fn plan_open(path: &Path, platform: &str, action: PathAction) -> Result<Open
                 arguments,
             })
         }
-        "win32" => match action {
+        "win32" | "windows" => match action {
             PathAction::Reveal => Ok(OpenPlan {
                 program: "explorer".to_owned(),
                 arguments: vec![format!("/select,{display}")],
@@ -298,7 +298,9 @@ mod tests {
         assert_eq!(workspace_path_applications(), json!([]));
         assert!(can_open("linux"));
         assert!(can_open("darwin"));
+        assert!(can_open("macos"));
         assert!(can_open("win32"));
+        assert!(can_open("windows"));
         assert!(!can_open("freebsd"));
     }
 }

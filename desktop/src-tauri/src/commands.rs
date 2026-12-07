@@ -16,90 +16,38 @@ use std::io::Write;
 use std::process::{Command, Stdio};
 
 use dsh_desktop::native::clipboard;
-use dsh_desktop::native::directory_picker::{self, CommandOutput, CommandRunner};
 use dsh_desktop::native::notification;
 use dsh_desktop::native::open_external;
 use dsh_desktop::native::theme::ThemeSource;
 use tauri::{AppHandle, Manager, WebviewWindow};
+use tauri_plugin_dialog::DialogExt;
 
 use crate::shell::shell as shell_state;
 
-/// The macOS panel source the native chooser runs
-/// (`MAC_PANEL` in `native-picker.ts`).
-///
-/// It installs the standard Edit menu before opening `NSOpenPanel`, because a
-/// native panel resolves the main menu's key equivalents instead of handling
-/// them in its focused field; a cancel prints an empty line.
-const MAC_PANEL: &str = r#"
-ObjC.import('AppKit');
-function run(argv) {
-  var app = $.NSApplication.sharedApplication;
-  app.setActivationPolicy($.NSApplicationActivationPolicyAccessory);
-  var mainMenu = $.NSMenu.alloc.init;
-  mainMenu.addItem($.NSMenuItem.alloc.init);
-  var editMenu = $.NSMenu.alloc.initWithTitle('Edit');
-  var editItem = $.NSMenuItem.alloc.init;
-  editItem.submenu = editMenu;
-  mainMenu.addItem(editItem);
-  editMenu.addItemWithTitleActionKeyEquivalent('Undo', 'undo:', 'z');
-  editMenu.addItemWithTitleActionKeyEquivalent('Redo', 'redo:', 'Z');
-  editMenu.addItemWithTitleActionKeyEquivalent('Cut', 'cut:', 'x');
-  editMenu.addItemWithTitleActionKeyEquivalent('Copy', 'copy:', 'c');
-  editMenu.addItemWithTitleActionKeyEquivalent('Paste', 'paste:', 'v');
-  editMenu.addItemWithTitleActionKeyEquivalent('Select All', 'selectAll:', 'a');
-  app.mainMenu = mainMenu;
-  var panel = $.NSOpenPanel.openPanel;
-  panel.canChooseFiles = false;
-  panel.canChooseDirectories = true;
-  panel.canCreateDirectories = true;
-  panel.allowsMultipleSelection = false;
-  panel.message = argv[0];
-  $.NSOperationQueue.mainQueue.addOperationWithBlock(function() {
-    app.activateIgnoringOtherApps(true);
-  });
-  if (panel.runModal !== $.NSModalResponseOK) return '';
-  var urls = panel.URLs;
-  if (urls.count < 1) return '';
-  return ObjC.unwrap(urls.objectAtIndex(0).path);
-}"#;
-
-/// Runs the platform chooser commands the shell plans.
-struct SystemRunner;
-
-impl CommandRunner for SystemRunner {
-    fn run(&self, program: &str, arguments: &[String]) -> std::io::Result<CommandOutput> {
-        let arguments: Vec<String> = arguments
-            .iter()
-            .map(|argument| {
-                if argument == "$MAC_PANEL" {
-                    MAC_PANEL.to_owned()
-                } else {
-                    argument.clone()
-                }
-            })
-            .collect();
-        let output = Command::new(program)
-            .args(&arguments)
-            .stdin(Stdio::null())
-            .output()?;
-        Ok(CommandOutput {
-            code: output.status.code().unwrap_or(1),
-            stdout: String::from_utf8_lossy(&output.stdout).into_owned(),
-        })
-    }
-}
-
-/// `directory-pick`: the window-owned OS chooser.
+/// `directory-pick`: the window-owned native OS chooser.
 ///
 /// Returns the selected directory, or `null` when the operator cancelled.
 ///
 /// # Errors
 ///
-/// The platform refusal when no chooser binding exists, or the chooser failure.
+/// The native dialog failure.
 #[tauri::command]
-pub fn directory_pick() -> Result<Option<String>, String> {
-    let platform = shell_state().platform.as_str();
-    directory_picker::pick(platform, &SystemRunner)
+pub async fn directory_pick(
+    app: AppHandle,
+    window: WebviewWindow,
+) -> Result<Option<String>, String> {
+    let picked = tauri::async_runtime::spawn_blocking(move || {
+        app.dialog()
+            .file()
+            .set_title(dsh_desktop::native::directory_picker::DIALOG_TITLE)
+            .set_parent(&window)
+            .blocking_pick_folder()
+    })
+    .await
+    .map_err(|error| format!("directory picker failed: {error}"))?;
+    Ok(picked
+        .and_then(|path| path.simplified().into_path().ok())
+        .map(|path| path.to_string_lossy().into_owned()))
 }
 
 /// Open one link with the operating system.
@@ -307,35 +255,15 @@ fn spawn(program: &str, arguments: &[String], input: Option<&str>) -> Result<(),
 
 #[cfg(test)]
 mod tests {
-    use super::*;
     use dsh_desktop::native::clipboard::DID_NOT_RETAIN;
     use dsh_desktop::native::directory_picker::DIALOG_TITLE;
     use dsh_desktop::native::files;
 
     #[test]
-    fn the_macos_panel_keeps_its_contract() {
-        // The panel source is executed by `osascript -l JavaScript`; the title
-        // arrives as argv and a cancel prints an empty line.
-        assert!(MAC_PANEL.contains("ObjC.import('AppKit')"));
-        assert!(MAC_PANEL.contains("panel.canChooseDirectories = true"));
-        assert!(MAC_PANEL.contains("panel.canCreateDirectories = true"));
-        assert!(MAC_PANEL.contains("if (panel.runModal !== $.NSModalResponseOK) return ''"));
-        assert!(MAC_PANEL.contains("panel.message = argv[0]"));
+    fn the_native_directory_dialog_uses_the_workspace_title() {
+        // The Tauri dialog plugin renders the OS folder chooser; the shell
+        // keeps the oracle's exact title.
         assert_eq!(DIALOG_TITLE, "Select Workspace Directory");
-    }
-
-    #[test]
-    fn the_system_runner_replaces_the_panel_placeholder() {
-        // A nonexistent program exercises the runner's spawn path without the
-        // dialog itself; the placeholder substitution happens before spawning.
-        let runner = SystemRunner;
-        let error = runner
-            .run(
-                "dsh-desktop-nonexistent-chooser",
-                &["$MAC_PANEL".to_owned()],
-            )
-            .expect_err("the chooser is missing");
-        assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
     }
 
     #[test]
@@ -519,15 +447,19 @@ fn save_dialog(default_path: &std::path::Path) -> Option<std::path::PathBuf> {
 }
 
 /// Read the device-local shortcut snapshot, creating the initial revision.
+///
+/// Also installs the effective key set the native collector routes against and
+/// returns it beside the snapshot; the preload unwraps the envelope.
 #[tauri::command]
 pub fn shortcuts_get(
     app: AppHandle,
     definitions: serde_json::Value,
 ) -> Result<serde_json::Value, String> {
-    Ok(dsh_desktop::native::shortcuts::get(
-        &shortcuts_path(&app)?,
-        &definitions,
-    ))
+    let platform = shell_state().platform;
+    let (snapshot, keys) =
+        dsh_desktop::native::shortcuts::get(&shortcuts_path(&app)?, &definitions, platform);
+    crate::keyboard::set_active(&snapshot, &keys);
+    Ok(serde_json::json!({ "snapshot": snapshot, "keys": keys }))
 }
 
 /// Apply one revision-checked shortcut edit and persist the accepted document.
@@ -538,12 +470,33 @@ pub fn shortcuts_edit(
     edit: serde_json::Value,
     revision: String,
 ) -> Result<serde_json::Value, String> {
-    Ok(dsh_desktop::native::shortcuts::edit(
+    let platform = shell_state().platform;
+    let (result, keys) = dsh_desktop::native::shortcuts::edit(
         &shortcuts_path(&app)?,
         &definitions,
         &edit,
         &revision,
-    ))
+        platform,
+    );
+    if let Some(snapshot) = result.get("snapshot") {
+        crate::keyboard::set_active(snapshot, &keys);
+    }
+    Ok(serde_json::json!({ "result": result, "keys": keys }))
+}
+
+/// `shortcuts.recording`: the shortcut editor owns the keyboard while active.
+#[tauri::command]
+pub fn shortcuts_recording(active: bool) {
+    crate::keyboard::set_recording(active);
+}
+
+/// `shortcuts.closeWindow`: close only for the accepted revision and an active
+/// window; every other request is silently ignored, like the oracle.
+#[tauri::command]
+pub fn shortcuts_close_window(window: WebviewWindow, revision: String) {
+    if crate::keyboard::allows_close(&revision) && window.is_focused().unwrap_or(false) {
+        let _ = window.close();
+    }
 }
 
 fn shortcuts_path(app: &AppHandle) -> Result<std::path::PathBuf, String> {

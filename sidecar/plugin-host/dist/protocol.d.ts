@@ -115,6 +115,8 @@ export interface PluginRow {
     state: "disabled" | "active" | "pending" | "failed" | "disposed" | "loading" | "unloading";
     source: string;
     missing: string[];
+    /** The contained load/apply failure for a `failed` row. */
+    error?: string;
 }
 /** One composition layer in application order. */
 export interface PatchLayer {
