@@ -635,6 +635,19 @@ fn selected_model(handle: &dsh_session::SessionHandle) -> Option<(String, String
         })
 }
 
+/// The model the Models page saved for new Sessions.
+///
+/// A fresh Session has no `model/selection` event; the first turn has to use
+/// the same default the selector displayed, or its `request/header` records a
+/// route the catalog does not offer and the selector appears cleared.
+fn stored_default_model(home: &std::path::Path) -> Option<(String, String)> {
+    let text = std::fs::read_to_string(home.join("storages/model-default.json")).ok()?;
+    let value = serde_json::from_str::<serde_json::Value>(&text).ok()?;
+    let provider = value.get("provider")?.as_str()?.to_owned();
+    let model = value.get("model")?.as_str()?.to_owned();
+    (!provider.is_empty() && !model.is_empty()).then_some((provider, model))
+}
+
 impl ProductTurnRunner {
     fn spawn_inner(
         &self,
@@ -682,20 +695,21 @@ impl ProductTurnRunner {
             .as_deref()
             .map(std::path::PathBuf::from)
             .unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
-        let (provider, model, seed) = match selected_model(&handle) {
-            Some((provider, model)) => {
-                let seed = dsh_system_prompt::SystemPromptBuilder::new()
-                    .persona(&model)
-                    .environment(&cwd.to_string_lossy())
-                    .render();
-                (provider, model, seed)
-            }
-            None => (
-                self.provider.clone(),
-                self.model.clone(),
-                self.system.clone(),
-            ),
-        };
+        let (provider, model, seed) =
+            match selected_model(&handle).or_else(|| stored_default_model(&self.home)) {
+                Some((provider, model)) => {
+                    let seed = dsh_system_prompt::SystemPromptBuilder::new()
+                        .persona(&model)
+                        .environment(&cwd.to_string_lossy())
+                        .render();
+                    (provider, model, seed)
+                }
+                None => (
+                    self.provider.clone(),
+                    self.model.clone(),
+                    self.system.clone(),
+                ),
+            };
         let bridge = self.bridge.clone();
         let base_url = self.base_url.clone();
         let questions = Arc::clone(&self.questions);
@@ -1636,6 +1650,21 @@ mod tests {
     use super::*;
     use crate::backend::StateSink;
     use std::sync::atomic::AtomicUsize;
+
+    #[test]
+    fn reads_the_saved_default_model() {
+        let home = tempfile::tempdir().expect("home");
+        std::fs::create_dir_all(home.path().join("storages")).expect("storages");
+        std::fs::write(
+            home.path().join("storages/model-default.json"),
+            r#"{"provider":"deepseek-account","model":"deepseek-flash"}"#,
+        )
+        .expect("default");
+        assert_eq!(
+            stored_default_model(home.path()),
+            Some(("deepseek-account".to_owned(), "deepseek-flash".to_owned()))
+        );
+    }
 
     #[test]
     fn finds_the_harness_portable_runtime() {
