@@ -26,14 +26,75 @@ pub struct ForgePanelRemotes {
 pub struct CompositeRemoteFallback {
     pub(crate) forge: ForgePanelRemotes,
     pub(crate) bridge: crate::remote_fallback::BridgeRemotes,
+    pub(crate) questions: Arc<crate::question_channel::BrowserQuestionChannel>,
 }
 
 impl CompositeRemoteFallback {
     /// Combine the local Forge panel with the sidecar Remote bridge.
     #[must_use]
-    pub fn new(forge: ForgePanelRemotes, bridge: crate::remote_fallback::BridgeRemotes) -> Self {
-        Self { forge, bridge }
+    pub fn new(
+        forge: ForgePanelRemotes,
+        bridge: crate::remote_fallback::BridgeRemotes,
+        questions: Arc<crate::question_channel::BrowserQuestionChannel>,
+    ) -> Self {
+        Self {
+            forge,
+            bridge,
+            questions,
+        }
     }
+
+    fn answer_question(&self, args: &Value) -> Result<Value, dsh_web::RpcFailure> {
+        let session_id = args
+            .get("agentId")
+            .and_then(Value::as_str)
+            .unwrap_or_default();
+        let call_id = args.get("callId").and_then(Value::as_str).ok_or_else(|| {
+            dsh_web::RpcFailure::gateway(
+                "userQuestions/bad-answer",
+                "userQuestions/answer",
+                "the answer is missing its call id",
+            )
+        })?;
+        let answer = parse_answer(args.get("answer")).ok_or_else(|| {
+            dsh_web::RpcFailure::gateway(
+                "userQuestions/bad-answer",
+                "userQuestions/answer",
+                "the answer batch is malformed",
+            )
+        })?;
+        self.questions
+            .answer(session_id, call_id, answer)
+            .map(Value::Bool)
+            .map_err(|message| {
+                dsh_web::RpcFailure::gateway(
+                    "userQuestions/bad-answer",
+                    "userQuestions/answer",
+                    &message,
+                )
+            })
+    }
+}
+
+fn parse_answer(value: Option<&Value>) -> Option<dsh_interaction::Answer> {
+    let rows = value?.get("answers")?.as_array()?;
+    let mut answers = Vec::with_capacity(rows.len());
+    for row in rows {
+        let id = row.get("id")?.as_str()?.to_owned();
+        let selected = row
+            .get("selected")?
+            .as_array()?
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::to_owned)
+            .collect();
+        let mut item = dsh_interaction::AnswerItem::new(id, selected);
+        if let Some(custom) = row.get("custom").and_then(Value::as_str) {
+            item = item.with_custom(custom);
+        }
+        answers.push(item);
+    }
+    Some(dsh_interaction::Answer::new(answers))
 }
 
 #[async_trait::async_trait]
@@ -44,6 +105,9 @@ impl dsh_web::RemoteFallback for CompositeRemoteFallback {
         method: &str,
         args: &Value,
     ) -> Result<Value, dsh_web::RpcFailure> {
+        if namespace == "userQuestions" && method == "answer" {
+            return self.answer_question(args);
+        }
         if namespace == "forgePanel"
             && let Some(result) = self.forge.local(method, args).await
         {

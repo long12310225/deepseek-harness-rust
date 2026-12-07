@@ -647,7 +647,7 @@ impl Tool for TimedAskUserQuestionTool {
 
 /// Register the shipped blocking `ask_user_question` tool.
 pub fn register_tools(
-    registry: &mut ToolRegistry,
+    registry: &ToolRegistry,
     service: Arc<QuestionService>,
 ) -> Result<(), String> {
     register_tools_with(registry, service, AskUserConfig::default())
@@ -660,7 +660,7 @@ pub fn register_tools(
 /// A registration failure (a duplicate name or an unsupported schema) or an
 /// invalid configured timeout.
 pub fn register_tools_with(
-    registry: &mut ToolRegistry,
+    registry: &ToolRegistry,
     service: Arc<QuestionService>,
     config: AskUserConfig,
 ) -> Result<(), String> {
@@ -1437,15 +1437,15 @@ mod tests {
     #[test]
     fn registration_exposes_exactly_one_definition() {
         let service = Arc::new(QuestionService::new());
-        let mut registry = ToolRegistry::new();
-        register_tools(&mut registry, service.clone()).expect("legacy");
+        let registry = ToolRegistry::new();
+        register_tools(&registry, service.clone()).expect("legacy");
         assert_eq!(registry.names(), vec!["ask_user_question"]);
         let tool = registry.get("ask_user_question").expect("registered");
         assert_eq!(tool.description(), LEGACY_DESCRIPTION);
 
-        let mut timed = ToolRegistry::new();
+        let timed = ToolRegistry::new();
         register_tools_with(
-            &mut timed,
+            &timed,
             service,
             AskUserConfig {
                 mode: AskUserMode::Timed,
@@ -1466,8 +1466,8 @@ mod tests {
     #[tokio::test]
     async fn the_registry_rejects_malformed_arguments_before_execute() {
         let (service, channel) = bench(vec![item("x", &["ok"])]);
-        let mut registry = ToolRegistry::new();
-        register_tools(&mut registry, service.clone()).expect("legacy");
+        let registry = ToolRegistry::new();
+        register_tools(&registry, service.clone()).expect("legacy");
         let context = context(session("s1"));
         for arguments in [
             json!({"questions": "nope"}),
@@ -1489,9 +1489,9 @@ mod tests {
         }
         assert_eq!(channel.calls(), 0);
 
-        let mut timed = ToolRegistry::new();
+        let timed = ToolRegistry::new();
         register_tools_with(
-            &mut timed,
+            &timed,
             service,
             AskUserConfig {
                 mode: AskUserMode::Timed,

@@ -845,7 +845,59 @@ fn session_projection_values(artifact: &dsh_session::SessionArtifact) -> Map<Str
         "permissions".to_owned(),
         json!({ "currentValue": current_permission }),
     );
+    values.insert(
+        "userQuestions".to_owned(),
+        user_questions_projection(artifact),
+    );
     values
+}
+
+/// Fold pending `ask_user_question` calls into the `userQuestions` projection.
+///
+/// The browser renders its answer card from this projection; the tool call is
+/// in the log before the tool waits, and its result settles the card.
+fn user_questions_projection(artifact: &dsh_session::SessionArtifact) -> Value {
+    let settled: std::collections::HashSet<&str> = artifact
+        .events
+        .iter()
+        .filter(|event| event.event_type == "tool/result")
+        .filter_map(|event| {
+            event
+                .data
+                .get("message")
+                .and_then(|message| message.get("toolCallId"))
+                .and_then(Value::as_str)
+        })
+        .collect();
+    let mut active = Vec::new();
+    for event in &artifact.events {
+        if event.event_type != "tool/call"
+            || event.data.get("name").and_then(Value::as_str) != Some("ask_user_question")
+        {
+            continue;
+        }
+        let Some(call_id) = event.data.get("callId").and_then(Value::as_str) else {
+            continue;
+        };
+        if settled.contains(call_id) {
+            continue;
+        }
+        let Some(arguments) = event.data.get("arguments").and_then(Value::as_str) else {
+            continue;
+        };
+        let Ok(arguments) = serde_json::from_str::<Value>(arguments) else {
+            continue;
+        };
+        let Some(questions) = arguments.get("questions").cloned() else {
+            continue;
+        };
+        active.push(json!({
+            "callId": call_id,
+            "questions": questions,
+            "state": "open",
+        }));
+    }
+    json!({ "active": active, "settled": [] })
 }
 
 /// Fold the durable `model/selection` and `request/header` events into the
@@ -1930,9 +1982,17 @@ impl Dispatcher {
             "subagents/prompt" | "subagents/interruptByUser" | "subagents/selectModelByUser" => {
                 crate::unavailable_remotes::UnavailableRemotesApi.call(endpoint, &args)
             }
+            "userQuestions/answer" => {
+                if let Some(fallback) = &self.remote_fallback {
+                    fallback
+                        .invoke("userQuestions", "answer", &Value::Object(args.clone()))
+                        .await
+                } else {
+                    crate::unavailable_remotes::UnavailableRemotesApi.call(endpoint, &args)
+                }
+            }
             "officeKit/generation"
             | "officeKit/render"
-            | "userQuestions/answer"
             | "actionCards/act"
             | "pluginRecommendations/describe" => {
                 crate::unavailable_remotes::UnavailableRemotesApi.call(endpoint, &args)
@@ -2926,6 +2986,35 @@ mod tests {
         assert_eq!(value["namespace"], json!("forgePanel"));
         assert_eq!(value["method"], json!("changesLens"));
         assert_eq!(value["args"]["sessionId"], json!("s1"));
+    }
+
+    #[test]
+    fn projects_pending_ask_user_questions() {
+        let header = dsh_session::SessionHeader::new(dsh_types::SessionId::new("s1"), 1);
+        let call = dsh_session::SessionEvent {
+            seq: dsh_types::SessionSeq::new(0),
+            time: 1,
+            event_type: "tool/call".to_owned(),
+            data: json!({
+                "turn": 1,
+                "step": 1,
+                "callId": "call-1",
+                "name": "ask_user_question",
+                "arguments": "{\"questions\":[{\"id\":\"what\",\"header\":\"h\",\"question\":\"Which one?\",\"options\":[{\"label\":\"A\"}]}]}",
+            }),
+            ignorable: false,
+            source_event_seqs: Vec::new(),
+            surface_op: None,
+        };
+        let artifact = dsh_session::SessionArtifact {
+            header,
+            inherited_event_count: None,
+            events: vec![call],
+        };
+        let projection = user_questions_projection(&artifact);
+        assert_eq!(projection["active"][0]["callId"], json!("call-1"));
+        assert_eq!(projection["active"][0]["state"], json!("open"));
+        assert_eq!(projection["active"][0]["questions"][0]["id"], json!("what"));
     }
 
     #[test]
