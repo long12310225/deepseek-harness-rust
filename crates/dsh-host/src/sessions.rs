@@ -288,6 +288,105 @@ fn repair_legacy_tool_lifecycles(root: &std::path::Path) {
 /// `session not found` until its next append. Deriving the mirror from the flat
 /// catalog is safe for the official app's own `.jsonl.zstd` projects because
 /// only the Rust host's root-level raw `.jsonl` catalogs are read.
+/// Strip surface metadata that the V4 format forbids on log-only events.
+///
+/// The agent loop used to record `tool/call` with `sourceEventSeqs`; the
+/// sidecar's validator then refused the whole log with `session event
+/// "tool/call" is not surface-eligible and cannot carry sourceEventSeqs`.
+/// Repair the flat catalog and every official mirror before the sidecar reads
+/// them.
+fn repair_ineligible_surface_metadata(root: &std::path::Path) {
+    const SURFACE: [&str; 5] = [
+        "system/message",
+        "developer/message",
+        "user/message",
+        "assistant/message",
+        "tool/result",
+    ];
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(directory) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&directory) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+                continue;
+            }
+            let is_session = path
+                .file_name()
+                .is_some_and(|name| name == "session.v4.jsonl")
+                || (path
+                    .extension()
+                    .is_some_and(|extension| extension == "jsonl")
+                    && path.parent() == Some(root));
+            if !is_session {
+                continue;
+            }
+            let Ok(text) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            let mut changed = false;
+            let mut lines = Vec::new();
+            for line in text.lines() {
+                let Ok(mut value) = serde_json::from_str::<Value>(line) else {
+                    lines.push(line.to_owned());
+                    continue;
+                };
+                let Some(object) = value.as_object_mut() else {
+                    lines.push(line.to_owned());
+                    continue;
+                };
+                let Some(event_type) = object
+                    .get("type")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+                else {
+                    lines.push(line.to_owned());
+                    continue;
+                };
+                let mut line_changed = false;
+                if !SURFACE.contains(&event_type.as_str()) {
+                    if object.remove("sourceEventSeqs").is_some() {
+                        line_changed = true;
+                    }
+                    if object.remove("surfaceOp").is_some() {
+                        line_changed = true;
+                    }
+                }
+                if event_type == "assistant/message" && object.remove("sourceEventSeqs").is_some() {
+                    line_changed = true;
+                }
+                if line_changed {
+                    changed = true;
+                    lines.push(value.to_string());
+                } else {
+                    lines.push(line.to_owned());
+                }
+            }
+            if changed {
+                let mut output = lines.join("\n");
+                output.push('\n');
+                let _ = std::fs::write(&path, output);
+            }
+        }
+    }
+}
+
+/// Best-effort repair of one sessions root before a sidecar reads it.
+///
+/// The desktop starts the plugin sidecar before it opens `LiveSessions`, so the
+/// supervisor calls this first; `LiveSessions::persistent` calls it again for
+/// other hosts. Every step is idempotent.
+pub fn repair_session_store(root: &std::path::Path) {
+    let _ = std::fs::create_dir_all(root);
+    remove_legacy_empty_mirrors(root);
+    repair_legacy_tool_lifecycles(root);
+    repair_ineligible_surface_metadata(root);
+    backfill_official_mirrors(root);
+}
+
 fn backfill_official_mirrors(root: &std::path::Path) {
     let Ok(entries) = std::fs::read_dir(root) else {
         return;
@@ -467,9 +566,7 @@ impl LiveSessions {
         let root = root.into();
         std::fs::create_dir_all(&root)
             .map_err(|error| format!("cannot create {}: {error}", root.display()))?;
-        remove_legacy_empty_mirrors(&root);
-        repair_legacy_tool_lifecycles(&root);
-        backfill_official_mirrors(&root);
+        repair_session_store(&root);
         let directory = dsh_web::SessionDirectory::open(&root)
             .map_err(|error| format!("cannot open session directory: {}", error.message))?;
         Self::build(runner, seed, Some(Arc::new(directory)))
@@ -1160,6 +1257,43 @@ mod tests {
             .join("session.v4.jsonl");
         let text = std::fs::read_to_string(&path).expect("official session log");
         assert!(text.contains("mirror this"));
+    }
+
+    #[test]
+    fn strips_surface_metadata_from_log_only_events() {
+        let directory = tempfile::tempdir().expect("session root");
+        let root = directory.path();
+        let flat = root.join("bad.jsonl");
+        let mirror_dir = root
+            .join("rust")
+            .join(project_key("/tmp/example"))
+            .join(encode_session_segment("bad"));
+        std::fs::create_dir_all(&mirror_dir).expect("mirror dir");
+        let mirror = mirror_dir.join("session.v4.jsonl");
+        let log = concat!(
+            "{\"type\":\"session\",\"version\":4,\"id\":\"bad\",\"createdAt\":1,\"cwd\":\"/tmp/example\",\"isSeeded\":false,\"delegationDepth\":0}\n",
+            "{\"type\":\"tool/call\",\"seq\":0,\"time\":1,\"data\":{\"turn\":1,\"step\":1,\"callId\":\"c1\",\"name\":\"read\",\"arguments\":\"{}\"},\"sourceEventSeqs\":[0]}\n",
+            "{\"type\":\"step/end\",\"seq\":1,\"time\":2,\"data\":{\"turn\":1,\"step\":1},\"surfaceOp\":\"append\"}\n"
+        );
+        std::fs::write(&flat, log).expect("flat");
+        std::fs::write(&mirror, log).expect("mirror");
+
+        repair_ineligible_surface_metadata(root);
+
+        for path in [&flat, &mirror] {
+            let text = std::fs::read_to_string(path).expect("read");
+            assert!(
+                !text.contains("sourceEventSeqs"),
+                "{} still carries sourceEventSeqs",
+                path.display()
+            );
+            assert!(
+                !text.contains("surfaceOp"),
+                "{} still carries surfaceOp",
+                path.display()
+            );
+            assert!(text.contains("\"tool/call\""));
+        }
     }
 
     #[test]

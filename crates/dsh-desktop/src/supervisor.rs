@@ -1154,6 +1154,7 @@ impl BackendHost for WebHost {
         let mut live_sessions: Option<Arc<dsh_host::LiveSessions>> = None;
         if let Some(home) = &self.config.host_home {
             dsh_host::repair_sidecar_workspace_bootstrap(home);
+            dsh_host::repair_session_store(&home.join("sessions"));
             let bridge = match start_bridge(self.config.sidecar.as_ref()).await {
                 Ok(bridge) => bridge,
                 Err(message) => {
