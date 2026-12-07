@@ -13,6 +13,7 @@ pub mod forge_panel;
 mod paths;
 pub mod plugin_inventory;
 pub mod profile;
+pub mod question_channel;
 pub mod remote_fallback;
 pub mod runner;
 pub mod workspace;
@@ -44,6 +45,7 @@ pub use diagnostics::{
 pub use file_references::LiveFileReferences;
 pub use forge_panel::{CompositeRemoteFallback, ForgePanelRemotes};
 pub use plugin_inventory::BridgePluginInventory;
+pub use question_channel::BrowserQuestionChannel;
 pub use remote_fallback::{
     BridgeBootRevision, BridgeClientAssets, BridgeIndexInjections, BridgeRemoteStreams,
     BridgeRemotes, CompositeRemoteStreams, ForgePanelStreams, index_injections,

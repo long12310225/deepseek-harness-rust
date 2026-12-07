@@ -631,6 +631,7 @@ async fn a_follow_open_receives_the_opening_snapshot() {
                 "workingDirectory": "/work/old",
                 "modelSelection": { "lastUsed": null, "next": null },
                 "permissions": { "currentValue": "workspace-write" },
+                "userQuestions": { "active": [], "settled": [] },
             },
         })
     );

@@ -592,6 +592,7 @@ struct ProductTurnRunner {
     /// Model base URL, when a plugin such as billion-context rewrote it.
     base_url: Option<String>,
     bridge: Option<Arc<dsh_plugin_bridge::PluginBridge>>,
+    questions: Arc<dsh_host::BrowserQuestionChannel>,
     hub: std::sync::OnceLock<Arc<EventHub>>,
     cancellations: std::sync::Arc<
         std::sync::Mutex<std::collections::HashMap<String, tokio_util::sync::CancellationToken>>,
@@ -697,6 +698,7 @@ impl ProductTurnRunner {
         };
         let bridge = self.bridge.clone();
         let base_url = self.base_url.clone();
+        let questions = Arc::clone(&self.questions);
         let hub = self.hub.get().cloned();
         let session_id = handle.header().id.to_string();
         let cancel = tokio_util::sync::CancellationToken::new();
@@ -808,6 +810,23 @@ impl ProductTurnRunner {
                     return;
                 }
             };
+            surface
+                .registry
+                .remove(dsh_interaction::ASK_USER_QUESTION_TOOL);
+            let question_channel: Arc<dyn dsh_interaction::QuestionChannel> = questions.clone();
+            if let Err(error) = dsh_interaction::register_tools_with(
+                surface.registry.as_ref(),
+                Arc::new(dsh_interaction::QuestionService::with_channel(
+                    question_channel,
+                )),
+                dsh_interaction::AskUserConfig {
+                    mode: dsh_interaction::AskUserMode::Timed,
+                    timeout: -1,
+                },
+            ) {
+                eprintln!("[host] ask tool: {error}");
+                return;
+            }
             let is_prompt = prompt.is_some();
             let (input, source) = match prompt {
                 Some((input, source)) => (input, source),
@@ -1030,6 +1049,7 @@ fn product_runner(
     settings: &dsh_web::SettingsView,
     bridge: Option<&Arc<dsh_plugin_bridge::PluginBridge>>,
     base_url: Option<String>,
+    questions: Arc<dsh_host::BrowserQuestionChannel>,
 ) -> Arc<ProductTurnRunner> {
     let (provider, model, reference) = runner_route(&settings.describe());
     let cwd = std::env::current_dir().unwrap_or_default();
@@ -1045,6 +1065,7 @@ fn product_runner(
         system,
         base_url,
         bridge: bridge.cloned(),
+        questions,
         hub: std::sync::OnceLock::new(),
         cancellations: std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashMap::new())),
         active: std::sync::Arc::new(std::sync::Mutex::new(std::collections::HashSet::new())),
@@ -1187,8 +1208,14 @@ impl BackendHost for WebHost {
                 billion_context_base(bridge.index_injections())
                     .filter(|_| std::env::var_os("DEEPSEEK_BASE_URL").is_none())
             });
-            let runner: Arc<dyn dsh_host::TurnRunner> =
-                product_runner(home, &settings, bridge.as_ref(), base_url);
+            let questions = Arc::new(dsh_host::BrowserQuestionChannel::new());
+            let runner: Arc<dyn dsh_host::TurnRunner> = product_runner(
+                home,
+                &settings,
+                bridge.as_ref(),
+                base_url,
+                Arc::clone(&questions),
+            );
             let sessions = match dsh_host::LiveSessions::persistent(
                 Some(Arc::clone(&runner)),
                 None,
@@ -1271,6 +1298,7 @@ impl BackendHost for WebHost {
                     Some(sessions) => Arc::new(dsh_host::CompositeRemoteFallback::new(
                         dsh_host::ForgePanelRemotes::new(Arc::clone(sessions)),
                         dsh_host::BridgeRemotes::new(Arc::clone(bridge)),
+                        Arc::clone(&questions),
                     )),
                     None => Arc::new(dsh_host::BridgeRemotes::new(Arc::clone(bridge))),
                 };
