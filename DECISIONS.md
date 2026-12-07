@@ -4948,3 +4948,38 @@ view remains flat (`GoalSnapshot` fields + rounds/timestamps/activation).
 - **Evidence.** A unit test builds a fake profile/cache and asserts the section
   names the platform executable and guide. A live trace otherwise showed the
   agent asking for credentials.
+
+## D-244 - Agent capabilities come from the sidecar, not per-plugin host code
+
+- **Root cause.** The Rust host re-composed the agent surface while the sidecar
+  owned the plugin capability registries (`skills`, `upstreamSkills`,
+  `cliAccounts`, `systemPrompt`). Every plugin feature therefore needed a
+  bespoke Rust shim (the Tencent Meeting prompt was the latest example).
+- **Capability bridge.** The sidecar now answers `capabilities/list` with the
+  skill summaries from `ctx.skills` and the required runtime context assembled
+  by `ctx.systemPrompt`; `capabilities/skill` returns one skill body. The Rust
+  bridge exposes both, and the desktop registers a `SidecarSkills` provider in
+  the same `SkillRegistry` as the workspace providers. It also appends the
+  runtime context (for example the absolute `tmeet` path) to the system prompt,
+  retrying briefly while a CLI account check settles.
+- **Removed shim.** The Tencent-specific system-prompt builder is gone; plugin
+  skills such as `tencent-meeting` and `feishu` now appear through the shared
+  registry, and the CLI path comes from `cliAccounts` for every plugin.
+- **Evidence.** A live Session lists `tencent-meeting`/`feishu` in the `skill`
+  tool and its system prompt contains the generic
+  `Tencent Meeting CLI: run tmeet by its absolute path …` context. The mapping
+  test lives with `SidecarSkills`.
+
+## D-245 - Project pending questions as `continued`, not `open`
+
+- **Failure.** The Client only creates an `open` question card from a forwarded
+  `user-questions/request` waterfall. The Rust host's channel has no sidecar
+  waterfall, so the projection marked the call `open`; the Client rendered only
+  the collapsed tool row and the user could not answer.
+- **Fix.** `userQuestions.active` projects an unanswered `ask_user_question`
+  call as `state: "continued"`. The Client's continued path creates the card
+  with `userQuestions/answer`, which reaches `BrowserQuestionChannel`; the
+  answer settles the waiting tool.
+- **Evidence.** A headless desktop now renders the question text, options,
+  `跳过`/`提交` controls, and advances between questions; the live ask probe
+  settles a waiting tool call with `{"answers":[{"id":"what","selected":["A"]}]}`.

@@ -894,7 +894,11 @@ fn user_questions_projection(artifact: &dsh_session::SessionArtifact) -> Value {
         active.push(json!({
             "callId": call_id,
             "questions": questions,
-            "state": "open",
+            // The Rust host has no sidecar waterfall claim, so the Client
+            // cannot create an `open` card from a forwarded request. Mark the
+            // call continued so the projection path creates the answer card
+            // and routes the answer through userQuestions/answer.
+            "state": "continued",
         }));
     }
     json!({ "active": active, "settled": [] })
@@ -3013,7 +3017,7 @@ mod tests {
         };
         let projection = user_questions_projection(&artifact);
         assert_eq!(projection["active"][0]["callId"], json!("call-1"));
-        assert_eq!(projection["active"][0]["state"], json!("open"));
+        assert_eq!(projection["active"][0]["state"], json!("continued"));
         assert_eq!(projection["active"][0]["questions"][0]["id"], json!("what"));
     }
 
