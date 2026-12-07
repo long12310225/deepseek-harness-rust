@@ -386,6 +386,164 @@ fn repair_ineligible_surface_metadata(root: &std::path::Path) {
     }
 }
 
+/// Drop advertised tool calls that an aborted step never started.
+///
+/// The agent loop used to end an aborted step after streaming an assistant
+/// message with tool calls, without recording `tool/call` or `tool/result`.
+/// The V4 validator then rejected the whole Session with `step/end leaves
+/// unresolved tool call`. Calls that did start keep their recorded lifecycle;
+/// only calls with neither a call nor a result are removed from the message.
+fn repair_unstarted_tool_calls(root: &std::path::Path) {
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(directory) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&directory) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                stack.push(path);
+                continue;
+            }
+            let is_session = path
+                .file_name()
+                .is_some_and(|name| name == "session.v4.jsonl")
+                || (path
+                    .extension()
+                    .is_some_and(|extension| extension == "jsonl")
+                    && path.parent() == Some(root));
+            if !is_session {
+                continue;
+            }
+            let Ok(text) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            let original: Vec<String> = text.lines().map(str::to_owned).collect();
+            let mut parsed: Vec<Option<Value>> = original
+                .iter()
+                .map(|line| serde_json::from_str::<Value>(line).ok())
+                .collect();
+            let mut changed = false;
+            for index in 0..parsed.len() {
+                let Some(Value::Object(event)) = parsed[index].as_ref() else {
+                    continue;
+                };
+                if event.get("type").and_then(Value::as_str) != Some("assistant/message") {
+                    continue;
+                }
+                let Some(data) = event.get("data").and_then(Value::as_object) else {
+                    continue;
+                };
+                let Some(message) = data.get("message").and_then(Value::as_object) else {
+                    continue;
+                };
+                let Some(content) = message.get("content").and_then(Value::as_array) else {
+                    continue;
+                };
+                let advertised: Vec<String> = content
+                    .iter()
+                    .filter(|block| block.get("type").and_then(Value::as_str) == Some("tool-call"))
+                    .filter_map(|block| block.get("id").and_then(Value::as_str))
+                    .map(str::to_owned)
+                    .collect();
+                if advertised.is_empty() {
+                    continue;
+                }
+                let step_end = (index + 1..parsed.len()).find(|later| {
+                    parsed[*later]
+                        .as_ref()
+                        .and_then(|event| event.get("type"))
+                        .and_then(Value::as_str)
+                        == Some("step/end")
+                });
+                let Some(step_end) = step_end else {
+                    continue;
+                };
+                let mut calls = HashSet::new();
+                let mut results = HashSet::new();
+                for later in &parsed[index + 1..step_end] {
+                    let Some(Value::Object(event)) = later else {
+                        continue;
+                    };
+                    let Some(data) = event.get("data").and_then(Value::as_object) else {
+                        continue;
+                    };
+                    match event.get("type").and_then(Value::as_str) {
+                        Some("tool/call") => {
+                            if let Some(id) = data.get("callId").and_then(Value::as_str) {
+                                calls.insert(id.to_owned());
+                            }
+                        }
+                        Some("tool/result") => {
+                            if let Some(id) = data
+                                .get("message")
+                                .and_then(Value::as_object)
+                                .and_then(|message| message.get("toolCallId"))
+                                .and_then(Value::as_str)
+                            {
+                                results.insert(id.to_owned());
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                let unstarted: HashSet<&str> = advertised
+                    .iter()
+                    .map(String::as_str)
+                    .filter(|id| !calls.contains(*id) && !results.contains(*id))
+                    .collect();
+                if unstarted.is_empty() {
+                    continue;
+                }
+                let Some(Value::Object(event)) = parsed[index].as_mut() else {
+                    continue;
+                };
+                let Some(Value::Object(data)) = event.get_mut("data") else {
+                    continue;
+                };
+                let Some(Value::Object(message)) = data.get_mut("message") else {
+                    continue;
+                };
+                let Some(Value::Array(content)) = message.get_mut("content") else {
+                    continue;
+                };
+                let before = content.len();
+                content.retain(|block| {
+                    block.get("type").and_then(Value::as_str) != Some("tool-call")
+                        || block
+                            .get("id")
+                            .and_then(Value::as_str)
+                            .is_none_or(|id| !unstarted.contains(id))
+                });
+                if content.len() == before {
+                    continue;
+                }
+                if content.is_empty() {
+                    content.push(json!({
+                        "type": "text",
+                        "text": "The tool call was interrupted before the Harness recorded it as started. Retry it if it is still needed.",
+                    }));
+                }
+                changed = true;
+            }
+            if changed {
+                let mut output = parsed
+                    .iter()
+                    .zip(original.iter())
+                    .map(|(value, line)| {
+                        value
+                            .as_ref()
+                            .map_or_else(|| line.clone(), ToString::to_string)
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                output.push('\n');
+                let _ = std::fs::write(&path, output);
+            }
+        }
+    }
+}
+
 /// Best-effort repair of one sessions root before a sidecar reads it.
 ///
 /// The desktop starts the plugin sidecar before it opens `LiveSessions`, so the
@@ -396,6 +554,7 @@ pub fn repair_session_store(root: &std::path::Path) {
     remove_legacy_empty_mirrors(root);
     repair_legacy_tool_lifecycles(root);
     repair_ineligible_surface_metadata(root);
+    repair_unstarted_tool_calls(root);
     backfill_official_mirrors(root);
 }
 
@@ -1322,6 +1481,54 @@ mod tests {
             );
             assert!(text.contains("\"tool/call\""));
         }
+    }
+
+    #[test]
+    fn drops_advertised_tool_calls_that_never_started() {
+        let directory = tempfile::tempdir().expect("session root");
+        let root = directory.path();
+        let events = vec![
+            json!({"type":"session","version":4,"id":"bad","createdAt":1,"cwd":"/tmp/example","isSeeded":false,"delegationDepth":0}),
+            json!({"type":"turn/start","seq":0,"time":1,"data":{"turn":1}}),
+            json!({"type":"step/start","seq":1,"time":2,"data":{"turn":1,"step":1}}),
+            json!({"type":"assistant/message","seq":2,"time":3,"data":{"turn":1,"step":1,"message":{"role":"assistant","id":"a1","source":{"kind":"model","provider":"p","model":"m"},"content":[{"type":"reasoning","text":"think"},{"type":"tool-call","id":"call_1","name":"echo","arguments":"{}"},{"type":"tool-call","id":"call_2","name":"echo","arguments":"{}"}]}},"surfaceOp":"append"}),
+            json!({"type":"tool/call","seq":3,"time":4,"data":{"turn":1,"step":1,"callId":"call_1","name":"echo","arguments":"{}"}}),
+            json!({"type":"tool/result","seq":4,"time":5,"data":{"turn":1,"step":1,"message":{"role":"tool","toolCallId":"call_1","id":"r1","source":{"kind":"tool","callId":"call_1"},"content":[],"isError":false}},"surfaceOp":"append","sourceEventSeqs":[3]}),
+            json!({"type":"step/end","seq":5,"time":6,"data":{"turn":1,"step":1}}),
+            json!({"type":"turn/end","seq":6,"time":7,"data":{"turn":1,"reason":{"kind":"aborted"}}}),
+            json!({"type":"turn/start","seq":7,"time":8,"data":{"turn":2}}),
+            json!({"type":"step/start","seq":8,"time":9,"data":{"turn":2,"step":1}}),
+            json!({"type":"assistant/message","seq":9,"time":10,"data":{"turn":2,"step":1,"message":{"role":"assistant","id":"a2","source":{"kind":"model","provider":"p","model":"m"},"content":[{"type":"tool-call","id":"call_3","name":"echo","arguments":"{}"}]}},"surfaceOp":"append"}),
+            json!({"type":"step/end","seq":10,"time":11,"data":{"turn":2,"step":1}}),
+            json!({"type":"turn/end","seq":11,"time":12,"data":{"turn":2,"reason":{"kind":"aborted"}}}),
+        ];
+        let log = events
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("\n")
+            + "\n";
+        let flat = root.join("bad.jsonl");
+        std::fs::write(&flat, log).expect("flat");
+
+        repair_unstarted_tool_calls(root);
+
+        let events: Vec<Value> = std::fs::read_to_string(&flat)
+            .expect("read")
+            .lines()
+            .map(|line| serde_json::from_str(line).expect("event"))
+            .collect();
+        let first = events[3]["data"]["message"]["content"]
+            .as_array()
+            .expect("first content");
+        assert_eq!(first.len(), 2);
+        assert!(first.iter().any(|block| block["id"] == json!("call_1")));
+        assert!(!first.iter().any(|block| block["id"] == json!("call_2")));
+        let second = events[10]["data"]["message"]["content"]
+            .as_array()
+            .expect("second content");
+        assert_eq!(second.len(), 1);
+        assert_eq!(second[0]["type"], json!("text"));
     }
 
     #[test]
