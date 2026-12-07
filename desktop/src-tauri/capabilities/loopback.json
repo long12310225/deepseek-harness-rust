@@ -28,6 +28,8 @@
     "allow-read-url-bytes",
     "allow-shortcuts-get",
     "allow-shortcuts-edit",
+    "allow-shortcuts-recording",
+    "allow-shortcuts-close-window",
     "allow-window-minimize",
     "allow-window-toggle-maximize",
     "allow-window-set-fullscreen",

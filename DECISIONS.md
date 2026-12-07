@@ -4566,3 +4566,156 @@ view remains flat (`GoalSnapshot` fields + rounds/timestamps/activation).
   both sessions and opens the 46.4K-token `hello` conversation after repair;
   `/plugins/lingshu/meta` returns 200 JSON and the memory panel no longer shows
   a read failure; `/dsh-windows-mcp/state` returns 200.
+
+## D-226 - Windows uses WebView2 accelerators plus a renderer fallback
+
+- **Failure.** W6.4b injected `dshDesktop` only on Linux, so a Windows window
+  carried `<html data-platform="win32">` without `dshDesktop.keyboard`. The
+  client's `ShortcutsService` throws `Desktop keyboard bridge unavailable` for
+  that combination, which cascaded into `Failed to load plugins`.
+- **Native owner.** WebView2's `AcceleratorKeyPressed` reports Ctrl/Alt chords
+  and keys that do not map to a character (Escape, arrows, function keys, …),
+  but not plain printable keys. The Tauri shell registers the event with
+  `with_webview` on every window creation, maps `ScanCode`/`IsExtendedKey` to a
+  W3C `code` (virtual key only when the scan code is absent), and routes it
+  through `dsh_desktop::native::keyboard::Router` — a port of the oracle's
+  `beforeInput` (`held`/`consumed`, single and two-key match, repeat and key-up
+  rules). A handled event calls `SetHandled(true)` and emits
+  `dsh-desktop:shortcuts-input`; the preload forwards it to the client's
+  `installNativeKeyboard` subscription.
+- **Renderer fallback.** Because the client disables its DOM dispatcher when a
+  native keyboard bridge exists, `windows_keyboard_script` also installs a
+  capture-phase `keydown`/`keyup` handler for plain printable keys and two-key
+  chords. It reads the same `__DSH_DESKTOP_SHORTCUT_STATE__` revision/key set
+  the `shortcuts_get`/`shortcuts_edit` commands publish, and clears state on
+  blur, modifier keys, revision changes, and recording.
+- **Storage.** `shortcuts::get`/`edit` take the host `Platform` and use the
+  `desktop:windows` profile. Scoped desktop `binding_issue` returns `None`
+  (so Ctrl+C and two-key chords are accepted), and the first edit promotes the
+  document to schema version 2; Linux keeps its reserved-key rules and version
+  1. Both commands return `{snapshot, keys}` / `{result, keys}` for the preload,
+  and the client-visible result shape is unchanged.
+- **Unsafe boundary.** `desktop/src-tauri` moved from `forbid(unsafe_code)` to
+  `deny(unsafe_code)`; only `keyboard/com.rs` carries
+  `#[allow(unsafe_code)]`, and `dsh-desktop` remains `forbid`. macOS still gets
+  no `dshDesktop` and keeps the documented startup refusal.
+- **Known limits.** AltGr (Ctrl+Alt) input can match a binding and be consumed;
+  iframe/webview keys are routed as the main frame; native menu (`kind: 'menu'`)
+  input stays out of scope because Windows has no visible native menu.
+
+## D-227 - Windows quits on close and uses the Harness portable runtime
+
+- **Close quits.** The first Windows build hid the window to the tray on
+  `CloseRequested`; a terminal-launched `cargo run` then kept the process and
+  the terminal alive after the user closed the only window. Linux already
+  exited; Windows now does the same (`app.exit(0)`, which closes the host and
+  ends the process). macOS keeps the hide-until-reopened behavior.
+- **Runtime discovery.** The official installer drops a portable Node/pnpm
+  under `$DSH_HOME/dsh-runtimes/*/dependencies`. A PATH `node` can be absent or
+  a version-manager shim (the Windows host had a shim that refused to run), so
+  `DesktopSidecar` now prefers that runtime when `DSH_SIDECAR_ENTRY`/
+  `DSH_SIDECAR_NODE` do not name one. `install_bundles` also invokes a
+  `pnpm.cjs` through the runtime's Node instead of relying on a `.cjs` shell
+  association.
+- **Profile provisioning.** Before the host starts, the desktop ensures
+  `profiles/web` carries `@deepseek-ai/dsh` and `@deepseek-ai/dsh-shell-env`
+  (transitively the base/web-app bundles) using the runtime pnpm. The install is
+  one-shot: it runs only while a prerequisite package is missing, and a failure
+  is logged and leaves the profile as-is so the host's existing `missing
+  packages` degradation (not the recovery page) still applies.
+- **Build allowlist and peer closure.** An existing profile written by the
+  official app may carry `autoInstallPeers: false` and a stale lock; the
+  bootstrap upgrades it to the self-hosted settings, adds the build allowlist
+  and the published cordis override, drops the stale lock, and reconciles the
+  peer closure (D-228).
+
+## D-228 - Windows web-profile parity: peers, sessions, paths, and installs
+
+- **Profile migration.** An official-app `profiles/web` kept
+  `autoInstallPeers: false` and resolved the peer closure from its installation,
+  so the self-hosted profile failed most server plugins (`dsh-error`,
+  `dsh-scope`, `cordis-plugin-group`, and the rest of the peers were absent).
+  `ensure_profile` now upgrades the workspace to `autoInstallPeers: true`,
+  appends `allowBuilds`, pins `@deepseek-ai/cordis` to the published alpha via
+  `overrides`/`peerDependencyRules`, and the desktop bootstrap removes a stale
+  lock and runs `pnpm install` when the peer closure is missing. New profiles
+  install the closure through the same `pnpm add`.
+- **Session store split.** The sidecar's raw JSONL provider originally read
+  `$DSH_HOME/sessions`, which also holds the official app's `.jsonl.zstd`
+  artifacts; the provider rejected the mixed compression and failed
+  `@deepseek-ai/dsh-workspace` (`session artifact uses .jsonl.zstd`). The Rust
+  host now mirrors official raw logs under `$DSH_HOME/sessions/rust`, and the
+  profile points `session-persistence-jsonl` at that root. The flat Rust
+  catalog stays in `$DSH_HOME/sessions`.
+- **Auth shim.** The Node `authentication-token` plugin calls
+  `connection.createPeer`, which the Rust host's connection shim does not
+  implement. The profile disables it like `tools`/`commands`; the Rust host owns
+  authentication.
+- **Windows path wire format.** Host APIs now strip the `\\?\` verbatim prefix
+  from canonical workspace paths, return `/`-joined relative listing paths and
+  skills paths, join directory-picker entries and `createDirectory` with `/`,
+  and return `absolutePath` as the native root plus a `/`-joined relative
+  target. `can_open`/`plan_open` accept Rust's `windows`/`macos` platform names
+  in addition to the oracle's `win32`/`darwin` aliases, so workspace/settings
+  path opening works on Windows.
+- **Terminal teardown.** `PtySession::close` now drops the writer and master
+  before reaping the ConPTY child, and the terminal e2e test retries cleanup.
+  The attach-frame color assertion is scoped to non-Windows because ConPTY does
+  not settle the attach write into executed output reliably yet; shell
+  creation/listing/close still run on Windows.
+- **Evidence.** Windows web e2e 52/52 (real Rust host + headless Chromium),
+  sidecar 32/32, `dsh-desktop` 189, `dsh-host` 81+integration, full workspace
+  clippy `-D warnings`. A real-profile headless boot (official app's
+  `profiles/web` migrated in place) reports zero failed plugins, renders the
+  full shell (`New session`, workspaces, plugins), and answers
+  `workspace/initializeDefault`, `workspace/create`, `session/create`, and
+  `pluginManager/listBundles` successfully.
+
+## D-229 - Windows native directory picker
+
+- **Desktop.** `directory_pick` no longer calls the platform refusal table. It
+  uses `tauri-plugin-dialog` (2.7.3): an async command runs
+  `set_title(DIALOG_TITLE).set_parent(&window).blocking_pick_folder()` inside
+  `tauri::async_runtime::spawn_blocking`, so the Windows backend opens the
+  in-process `IFileOpenDialog` parented to the shell window without blocking the
+  main thread. The returned `FilePath` goes through `simplified().into_path()`
+  to strip a `\\?\` prefix before the JSON answer.
+- **Host path.** `dsh-directory-picker` now plans a Windows chooser for
+  `directoryPicker/pick` as well: `powershell.exe -NoProfile -NonInteractive
+  -STA -WindowStyle Hidden -Command` running a WinForms
+  `FolderBrowserDialog` with the oracle's title. A missing PowerShell reports
+  `MISSING_WINDOWS_CHOOSER`; the old `WINDOWS_UNSUPPORTED` refusal is gone.
+  The `dsh-desktop` decision table delegates its Windows tier to the shared
+  binding.
+- **Why a plugin.** W11.1 deferred the in-process `IFileOpenDialog` binding;
+  the official Tauri dialog plugin already owns that backend (and its
+  `tauri-plugin-fs` `FilePath` type), so the desktop no longer needs a
+  hand-written COM layer. The plugin's frontend commands are not exposed to the
+  loopback document; only the Rust API is called from `directory_pick`.
+- **Tests.** Shared picker plan/output/cancel/missing-PowerShell tests (21 in
+  `dsh-directory-picker`), the desktop decision-table Windows plan test
+  (`dsh-desktop` 190), `dsh-desktop-app` 7, web e2e 52/52, and full workspace
+  clippy `-D warnings`. The actual OS dialog is manual-only because it blocks on
+  a human choice.
+
+## D-230 - A runtime pnpm launcher for the sidecar's plugin manager
+
+- **Failure.** The profile's `@deepseek-ai/dsh-plugin-manager` package installs
+  bundles itself with `execa(options.command ?? "pnpm", …)`; it does not read
+  `DSH_PNPM`. On Windows the PATH `pnpm` is a version-manager shim, so the
+  install died in Node's CJS loader (`MODULE_NOT_FOUND`, `requireStack: []`)
+  and the profile's `.plugin-manager` log only held the command line.
+- **Launcher.** `DesktopSidecar::ensure_pnpm_wrapper` writes
+  `$DSH_HOME/.dsh-desktop/bin/pnpm.cmd` (or a `pnpm` shell script) that runs the
+  Harness runtime's Node and `pnpm.cjs`; `start_bridge` prepends that directory
+  to the sidecar's `PATH` after the runtime Node directory. `DSH_PNPM` still
+  serves the Rust bridge's own install path. The launcher is rewritten only when
+  its content changes, and on Unix it is marked executable.
+- **Evidence.** The launcher answers `pnpm 11.28.5` and
+  `pnpm view @furongjun1999/dsh-memory@0.11.4`. With the launcher on the
+  real-profile host PATH, `pluginManager/installBundle` for that package
+  returned `application: applied`, `version: 0.11.4`, and the profile's
+  `dependencies` and `dsh.profile.bundles` both gained
+  `@furongjun1999/dsh-memory`. The sidecar then booted 181 active plugins, 86
+  client modules, and zero failures. `dsh-desktop` 190, `dsh-desktop-app` 7,
+  shared picker 21, web e2e 52/52, and workspace clippy pass.

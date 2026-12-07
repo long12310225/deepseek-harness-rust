@@ -201,7 +201,7 @@ pub fn list(
         }
         entries.push(DirectoryEntry {
             name: candidate.name.clone(),
-            path: target.join(&candidate.name).to_string_lossy().into_owned(),
+            path: format!("{}/{}", target.to_string_lossy(), candidate.name),
             hidden: candidate.name.starts_with('.'),
         });
     }
@@ -242,7 +242,7 @@ pub fn create_directory(
         ));
     }
     match fs::create_dir(&target) {
-        Ok(()) => Ok(target.to_string_lossy().into_owned()),
+        Ok(()) => Ok(format!("{}/{}", path.trim_end_matches(['/', '\\']), name)),
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
             Err(DirectoryPickerError::new(
                 DirectoryPickerErrorCode::Exists,
@@ -414,12 +414,9 @@ mod tests {
                 .collect::<Vec<_>>(),
             vec![true, false, false]
         );
-        assert!(
-            listing
-                .entries
-                .iter()
-                .all(|row| { row.path == root.join(&row.name).to_string_lossy() })
-        );
+        assert!(listing.entries.iter().all(|row| {
+            row.path == format!("{}/{name}", root.to_string_lossy(), name = row.name)
+        }));
         assert!(!listing.truncated);
     }
 
@@ -480,7 +477,7 @@ mod tests {
         let directory = tempfile::tempdir().expect("temp");
         let root = directory.path().to_string_lossy().into_owned();
         let created = create_directory(&root, "fresh", host_platform()).expect("create");
-        assert_eq!(created, directory.path().join("fresh").to_string_lossy());
+        assert_eq!(created, format!("{root}/fresh"));
         assert!(directory.path().join("fresh").is_dir());
 
         let exists = create_directory(&root, "fresh", host_platform()).unwrap_err();

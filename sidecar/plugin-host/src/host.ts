@@ -511,12 +511,21 @@ export class PluginHost {
     const missing = state === "pending" && fiber !== undefined
       ? Object.keys(fiber.inject).filter(name => fiber.ctx.get(name) === undefined)
       : [];
+    // Cordis keeps the contained failure on the private fiber; surface it so a
+    // failed row explains itself instead of only naming the plugin.
+    const failure = fiber === undefined
+      ? undefined
+      : (fiber as unknown as { _error?: unknown })._error;
+    const error = state !== "failed" || failure === undefined
+      ? undefined
+      : failure instanceof Error ? failure.message : String(failure);
     return {
       id: entry.id,
       name: entry.options.name,
       state,
       source: entry.parent.tree.ctx.baseUrl ?? "unknown",
       missing,
+      ...(error === undefined ? {} : { error }),
     };
   }
 
@@ -922,7 +931,7 @@ export class PluginHost {
     for (const plugin of plugins) {
       if (plugin.state === "failed" && !this.reportedFailures.has(plugin.id)) {
         this.reportedFailures.add(plugin.id);
-        const message = `${plugin.id}: ${plugin.name} failed to load`;
+        const message = `${plugin.id}: ${plugin.name} failed to load${plugin.error === undefined ? "" : `: ${plugin.error}`}`;
         diagnostics.push(message);
         this.transport.notify("plugin/failed", {
           id: plugin.id,

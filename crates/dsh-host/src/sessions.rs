@@ -125,13 +125,16 @@ impl DirectoryPersist {
     }
 
     /// The official `session-persistence-jsonl` project path used by the
-    /// sidecar. The flat path above remains the Rust host's catalog.
+    /// sidecar. The flat path above remains the Rust host's catalog; the
+    /// `rust` root keeps these raw mirrors away from the official app's
+    /// `.jsonl.zstd` artifacts under the same sessions directory.
     fn official_path(&self, header: &SessionHeader) -> std::path::PathBuf {
         let project = header
             .cwd
             .as_deref()
             .map_or_else(|| "_no-cwd".to_owned(), project_key);
         self.root
+            .join("rust")
             .join(project)
             .join(encode_session_segment(&self.session_id))
             .join("session.v4.jsonl")
@@ -1093,6 +1096,7 @@ mod tests {
         .expect("prompt");
         let path = directory
             .path()
+            .join("rust")
             .join(project_key("/tmp/example"))
             .join(encode_session_segment("mirror-test"))
             .join("session.v4.jsonl");
@@ -1174,6 +1178,7 @@ mod tests {
         .expect("create");
         let path = directory
             .path()
+            .join("rust")
             .join(project_key("/tmp/example"))
             .join(encode_session_segment("empty-mirror"))
             .join("session.v4.jsonl");
