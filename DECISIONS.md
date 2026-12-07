@@ -4831,3 +4831,20 @@ view remains flat (`GoalSnapshot` fields + rounds/timestamps/activation).
 - **Evidence.** The existing `schedule-f1a9cee2-…` task is returned by
   `schedule/catalog` and `schedule/list`; the page only needed a refresh. The
   desktop crate compiles with the new listener.
+
+## D-237 - Forward connector account remotes to the sidecar
+
+- **Failure.** The Rust host declared `connectorAccounts` with an empty watch
+  stream and refused `start`/`cancel` (D-146's uncomposed namespace). The
+  Plugins page therefore showed no account section or Connect/Sign in button
+  for Feishu, Tencent Meeting, Notion, Linear, or Tencent Docs, even though the
+  sidecar's `ConnectorAccounts` service had registered them.
+- **Forwarding.** `connectorAccounts/watch` now opens the sidecar Remote stream
+  whenever a plugin bridge is present, and `connectorAccounts/start` and
+  `cancel` invoke the sidecar Remote. The empty stub stays as the fallback for
+  hosts without a sidecar. The method declarations remain so discovery and the
+  no-bridge behavior are unchanged.
+- **Evidence.** A headless desktop seeded with this profile returned an
+  operation id for the Feishu `check`; Tencent Meeting answered that another
+  account operation was in progress because the forwarded watch stream had
+  already started its check. Neither is the old `not registered` refusal.
