@@ -39,6 +39,8 @@ impl LiveSkills {
     /// Build the catalog for one Harness home.
     #[must_use]
     pub fn new(sessions: Arc<dyn SessionSource>, dsh_home: impl Into<PathBuf>) -> Self {
+        let dsh_home = dsh_home.into();
+        ensure_skill_directories(&dsh_home);
         let agents_home = std::env::var_os("HOME")
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from("."))
@@ -46,7 +48,7 @@ impl LiveSkills {
         let bundled = std::env::var_os("DSH_BUNDLED_SKILL_DIR").map(PathBuf::from);
         Self {
             sessions,
-            dsh_home: dsh_home.into(),
+            dsh_home,
             agents_home,
             bundled,
         }
@@ -62,6 +64,27 @@ impl LiveSkills {
         roots.push(self.dsh_home.join("skills"));
         roots.push(self.agents_home.join("skills"));
         roots
+    }
+}
+
+/// Create the conventional user skill roots so scanners see an empty store
+/// instead of `ENOENT`.
+///
+/// The Rust catalog tolerates a missing root, but third-party skill browsers
+/// call `scandir` and surface the error. `~/.workbuddy/skills` is the
+/// skill-center plugin's second default source; create it only when that
+/// plugin is installed.
+pub fn ensure_skill_directories(dsh_home: &std::path::Path) {
+    let _ = std::fs::create_dir_all(dsh_home.join("skills"));
+    let Some(user_home) = dsh_home.parent() else {
+        return;
+    };
+    let _ = std::fs::create_dir_all(user_home.join(".agents").join("skills"));
+    if dsh_home
+        .join("profiles/web/node_modules/dsh-skill-center")
+        .is_dir()
+    {
+        let _ = std::fs::create_dir_all(user_home.join(".workbuddy").join("skills"));
     }
 }
 
@@ -294,6 +317,18 @@ mod tests {
         let error = skills.list("missing").unwrap_err();
         assert_eq!(error.code, "session/not-found");
         assert_eq!(error.details, json!({ "sessionId": "missing" }));
+    }
+
+    #[test]
+    fn creates_the_conventional_skill_roots() {
+        let root = tempfile::tempdir().expect("root");
+        let dsh_home = root.path().join(".dsh");
+        std::fs::create_dir_all(dsh_home.join("profiles/web/node_modules/dsh-skill-center"))
+            .expect("plugin");
+        ensure_skill_directories(&dsh_home);
+        assert!(dsh_home.join("skills").is_dir());
+        assert!(root.path().join(".agents/skills").is_dir());
+        assert!(root.path().join(".workbuddy/skills").is_dir());
     }
 
     #[test]

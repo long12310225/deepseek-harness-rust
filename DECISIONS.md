@@ -4983,3 +4983,32 @@ view remains flat (`GoalSnapshot` fields + rounds/timestamps/activation).
 - **Evidence.** A headless desktop now renders the question text, options,
   `跳过`/`提交` controls, and advances between questions; the live ask probe
   settles a waiting tool call with `{"answers":[{"id":"what","selected":["A"]}]}`.
+
+## D-246 - Guarantee the conventional skill directories exist
+
+- **Failure.** The third-party skill center reads `~/.dsh/skills` and
+  `~/.workbuddy/skills` with `scandir`; a missing directory surfaced as
+  `目录不可用：ENOENT`, while the Rust catalog silently tolerated it.
+- **Guarantee.** `ensure_skill_directories` creates `$DSH_HOME/skills` and
+  `~/.agents/skills` before the sidecar starts, plus `~/.workbuddy/skills` when
+  the skill-center plugin is installed. `LiveSkills::new` calls it for other
+  hosts. Scanners now see an empty store instead of an error.
+- **Evidence.** The unit test creates a fake home/profile and asserts all three
+  roots; the user's existing directories were created immediately.
+
+## D-247 - The sidecar webServer implements the official callback contract
+
+- **Failure.** MCP OAuth failed with the generic `MCP OAuth request failed`.
+  The sidecar's `webServer` shim exposed only `register`, but the MCP client
+  calls `webServer.getOrigin()` to build its redirect URI and answers the
+  callback through the `webserver/request` waterfall. `getOrigin` was missing
+  and the waterfall was never dispatched, so every MCP authorization died
+  before producing an authorization URL.
+- **Fix.** The shim now takes the Cordis context, returns
+  `http://127.0.0.1:<port>` from `getOrigin()`, and runs
+  `ctx.waterfall('webserver/request', req, res, next)` before route dispatch;
+  `next` continues to the existing plugin route table.
+- **Evidence.** The Tencent Docs attempt now advances from `starting` to
+  `waiting-browser` with a `docs.qq.com/scenario/open-claw.html` authorization
+  URL whose redirect is `http://127.0.0.1:<sidecar>/mcp/oauth/callback/…`.
+  Notion/Linear/Tencent Docs share this MCP OAuth path.

@@ -8,6 +8,7 @@
  */
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
+import type { Context } from "@deepseek-ai/cordis";
 
 /** One plugin route, mirroring the oracle webServer `register` shape. */
 export interface PluginRoute {
@@ -28,6 +29,8 @@ export class WebServerService {
     void this.dispatch(request, response);
   });
 
+  constructor(private readonly ctx?: Context) {}
+
   /** Bind on an ephemeral loopback port once. */
   async start(): Promise<void> {
     if (this.port !== 0) return;
@@ -36,6 +39,20 @@ export class WebServerService {
       this.server.listen(0, this.host, () => resolve());
     });
     this.port = (this.server.address() as AddressInfo).port;
+  }
+
+  /**
+   * The loopback origin this route table listens on.
+   *
+   * MCP OAuth builds its redirect URI from this origin and answers the
+   * callback through the `webserver/request` waterfall, so a plugin server that
+   * only offered `register` failed every authorization attempt.
+   *
+   * @throws before the listener binds a port.
+   */
+  getOrigin(): string {
+    if (this.port === 0) throw new Error("webserver: origin read before the listener bound a port");
+    return `http://${this.host}:${String(this.port)}`;
   }
 
   /** Register one route and return its disposer. */
@@ -55,6 +72,24 @@ export class WebServerService {
   }
 
   private async dispatch(request: IncomingMessage, response: ServerResponse): Promise<void> {
+    const next = async (): Promise<void> => this.route(request, response);
+    if (this.ctx === undefined) {
+      await next();
+      return;
+    }
+    try {
+      await this.ctx.waterfall(this.ctx, "webserver/request", request, response, next);
+    } catch (error) {
+      if (!response.headersSent) {
+        response.writeHead(500, { "content-type": "application/json; charset=utf-8" });
+      }
+      if (!response.writableEnded) {
+        response.end(JSON.stringify({ error: error instanceof Error ? error.message : String(error) }));
+      }
+    }
+  }
+
+  private async route(request: IncomingMessage, response: ServerResponse): Promise<void> {
     let pathname = "/";
     try {
       pathname = new URL(request.url ?? "/", `http://${request.headers.host ?? this.host}`).pathname;
