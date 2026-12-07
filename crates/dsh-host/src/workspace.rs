@@ -153,7 +153,9 @@ impl WorkspaceStore {
     fn view(record: &WorkspaceRecord) -> WorkspaceView {
         WorkspaceView {
             workspace_id: record.workspace_id.clone(),
-            path: record.path.clone(),
+            path: crate::paths::strip_windows_verbatim(PathBuf::from(&record.path))
+                .to_string_lossy()
+                .into_owned(),
             title: record.title.clone(),
             session_ids: record.session_ids.clone(),
             created_at: record.created_at.clone(),
@@ -195,13 +197,15 @@ fn canonical_directory(path: &str) -> Result<String, WorkspaceFailure> {
             json!({ "path": path }),
         ));
     }
-    let canonical = std::fs::canonicalize(candidate).map_err(|error| {
-        WorkspaceFailure::new(
-            "workspace/invalid-path",
-            format!("cannot create a Workspace at \"{path}\": {error}"),
-            json!({ "path": path }),
-        )
-    })?;
+    let canonical = std::fs::canonicalize(candidate)
+        .map(crate::paths::strip_windows_verbatim)
+        .map_err(|error| {
+            WorkspaceFailure::new(
+                "workspace/invalid-path",
+                format!("cannot create a Workspace at \"{path}\": {error}"),
+                json!({ "path": path }),
+            )
+        })?;
     if !canonical.is_dir() {
         return Err(WorkspaceFailure::new(
             "workspace/invalid-path",
@@ -289,13 +293,13 @@ impl WorkspaceSource for WorkspaceStore {
                 documents.join("deepseek-harness").join("default-workspace")
             }
         };
-        let canonical = std::fs::canonicalize(&path).ok();
+        let canonical = crate::paths::canonical(&path);
         {
             let state = self.lock();
             if let Some(record) = state.items.iter().find(|record| {
-                canonical
-                    .as_ref()
-                    .is_some_and(|canonical| record.path == canonical.to_string_lossy())
+                canonical.as_ref().is_some_and(|canonical| {
+                    crate::paths::strip_windows_verbatim(PathBuf::from(&record.path)) == *canonical
+                })
             }) {
                 return Ok(Some(Self::view(record)));
             }
@@ -723,7 +727,9 @@ mod tests {
         assert_eq!(created.title, "project");
         assert_eq!(
             created.path,
-            project.canonicalize().unwrap().to_string_lossy()
+            crate::paths::canonical(&project)
+                .expect("canonical")
+                .to_string_lossy()
         );
         let (again, was_created) = store.create(&path).expect("again");
         assert!(!was_created);
@@ -746,10 +752,8 @@ mod tests {
         assert_eq!(first.title, "default-workspace");
         assert_eq!(
             first.path,
-            documents
-                .join("deepseek-harness/default-workspace")
-                .canonicalize()
-                .unwrap()
+            crate::paths::canonical(&documents.join("deepseek-harness/default-workspace"))
+                .expect("canonical")
                 .to_string_lossy()
         );
         let second = store

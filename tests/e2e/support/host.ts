@@ -3,8 +3,8 @@
 // Every test file owns its own host so Session logs, the settings document, and
 // the credential store never leak between assertions.
 import { spawn, type ChildProcess } from 'node:child_process'
-import { cpSync, mkdtempSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { cpSync, existsSync, mkdtempSync, readdirSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -60,6 +60,21 @@ export interface HostOptions {
 
 const HOST_START_TIMEOUT_MS = 30_000
 
+/** The Harness-installed pnpm script, when this machine has one. */
+function harnessPnpm(): string | undefined {
+  const home = process.env.DSH_HOME ?? join(homedir(), '.dsh')
+  const runtimes = join(home, 'dsh-runtimes')
+  try {
+    for (const name of readdirSync(runtimes)) {
+      const candidate = join(runtimes, name, 'dependencies/pnpm/bin/pnpm.cjs')
+      if (existsSync(candidate)) return candidate
+    }
+  } catch {
+    // No portable runtime; a CI image provides pnpm on PATH.
+  }
+  return undefined
+}
+
 /**
  * Start one host and wait until it prints its URLs.
  * @param options - fixture knobs; see {@link HostOptions}.
@@ -89,6 +104,8 @@ export async function startHost(options: HostOptions = {}): Promise<Host> {
     env.DSH_PROFILE_DIR = profile
     env.DSH_SIDECAR_NODE = process.execPath
     env.DSH_HOME = home
+    const pnpm = process.env.DSH_PNPM ?? harnessPnpm()
+    if (pnpm !== undefined) env.DSH_PNPM = pnpm
   }
 
   const child = spawn(HOST_BIN, args, { stdio: ['ignore', 'pipe', 'pipe'], env })

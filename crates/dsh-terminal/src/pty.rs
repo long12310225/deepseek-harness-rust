@@ -212,7 +212,7 @@ impl TerminalBackend for PtyBackend {
                 raw: RawTrace::new(self.scrollback_bytes),
                 status: TerminalSessionStatus::Running,
             }),
-            writer: Mutex::new(writer),
+            writer: Mutex::new(Some(writer)),
             child: Mutex::new(child),
             master: Mutex::new(Some(pair.master)),
             closed: AtomicBool::new(false),
@@ -260,7 +260,7 @@ impl TerminalBackend for PtyBackend {
 
 struct PtySession {
     state: Mutex<SessionState>,
-    writer: Mutex<Box<dyn Write + Send>>,
+    writer: Mutex<Option<Box<dyn Write + Send>>>,
     child: Mutex<Box<dyn portable_pty::Child + Send + Sync>>,
     master: Mutex<Option<Box<dyn MasterPty + Send>>>,
     closed: AtomicBool,
@@ -278,7 +278,9 @@ impl PtySession {
         if replies.is_empty() {
             return;
         }
-        if let Ok(mut writer) = self.writer.lock() {
+        if let Ok(mut writer) = self.writer.lock()
+            && let Some(writer) = writer.as_mut()
+        {
             for reply in replies {
                 let _ = writer.write_all(reply.as_bytes());
             }
@@ -328,6 +330,12 @@ impl TerminalBackendSession for PtySession {
             return Err(TerminalError::new(
                 "PTY_WRITE_FAILED",
                 "the terminal writer is unavailable",
+            ));
+        };
+        let Some(writer) = writer.as_mut() else {
+            return Err(TerminalError::new(
+                "PTY_SESSION_EXITED",
+                "the terminal session already exited",
             ));
         };
         writer.write_all(payload.as_bytes()).map_err(|error| {
@@ -439,13 +447,19 @@ impl TerminalBackendSession for PtySession {
 
     fn close(&self, _reason: &str) {
         self.closed.store(true, Ordering::Release);
+        // Release both ConPTY handles before reaping: the reader thread blocks
+        // on the master, so the pseudoconsole must close for it to unwind (and
+        // for Windows to release the shell's working-directory handle).
+        if let Ok(mut writer) = self.writer.lock() {
+            writer.take();
+        }
+        if let Ok(mut master) = self.master.lock() {
+            master.take();
+        }
         if let Ok(mut child) = self.child.lock() {
             let _ = child.kill();
             // Reap the child so the session leaves no zombie.
             let _ = child.wait();
-        }
-        if let Ok(mut master) = self.master.lock() {
-            master.take();
         }
         if let Ok(mut state) = self.state.lock() {
             if !state.status.is_exited() {

@@ -13,6 +13,7 @@ tauri-build.workspace = true
 
 [dependencies]
 tauri = { workspace = true, features = ["tray-icon", "image-ico", "image-png"] }
+tauri-plugin-dialog = "2"
 dsh-web = { path = "../../crates/dsh-web", version = "1.0.0" }
 dsh-desktop = { path = "../../crates/dsh-desktop", version = "1.0.0" }
 serde.workspace = true
@@ -28,3 +29,7 @@ custom-protocol = ["tauri/custom-protocol"]
 
 [dev-dependencies]
 tempfile.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+webview2-com = "0.38"
+windows = { version = "0.61", features = ["Win32_Foundation", "Win32_UI_Input_KeyboardAndMouse"] }

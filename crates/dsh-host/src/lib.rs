@@ -10,6 +10,7 @@ pub mod commands;
 pub mod diagnostics;
 pub mod file_references;
 pub mod forge_panel;
+mod paths;
 pub mod plugin_inventory;
 pub mod profile;
 pub mod remote_fallback;

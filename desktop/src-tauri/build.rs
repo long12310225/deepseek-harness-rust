@@ -17,6 +17,8 @@ fn main() {
             "read_url_bytes",
             "shortcuts_get",
             "shortcuts_edit",
+            "shortcuts_recording",
+            "shortcuts_close_window",
             "window_minimize",
             "window_toggle_maximize",
             "window_set_fullscreen",

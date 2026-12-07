@@ -112,15 +112,7 @@ impl LiveWorkspaceFiles {
     }
 
     fn workspace_path(root: &Path, target: &Path) -> String {
-        match target.strip_prefix(root) {
-            Ok(relative) if relative.as_os_str().is_empty() => String::new(),
-            Ok(relative) => relative
-                .components()
-                .map(|component| component.as_os_str().to_string_lossy().into_owned())
-                .collect::<Vec<_>>()
-                .join("/"),
-            Err(_) => target.to_string_lossy().into_owned(),
-        }
+        crate::paths::relative_slash(root, target)
     }
 }
 
@@ -154,13 +146,17 @@ fn metadata_version(metadata: &std::fs::Metadata) -> String {
 }
 
 fn absolute_path(path: &Path) -> String {
-    std::fs::canonicalize(path)
-        .unwrap_or_else(|_| path.to_path_buf())
+    crate::paths::canonical(path)
+        .unwrap_or_else(|| crate::paths::strip_windows_verbatim(path.to_path_buf()))
         .to_string_lossy()
         .into_owned()
 }
 
-fn stat_of(path: &Path, display: &str) -> Result<WorkspaceFileStat, WorkspaceFileFailure> {
+fn stat_of(
+    path: &Path,
+    display: &str,
+    absolute: String,
+) -> Result<WorkspaceFileStat, WorkspaceFileFailure> {
     let metadata = std::fs::metadata(path).map_err(|error| {
         if error.kind() == std::io::ErrorKind::NotFound {
             not_found(display)
@@ -173,10 +169,28 @@ fn stat_of(path: &Path, display: &str) -> Result<WorkspaceFileStat, WorkspaceFil
         }
     })?;
     Ok(WorkspaceFileStat {
-        absolute_path: absolute_path(path),
+        absolute_path: absolute,
         version: metadata_version(&metadata),
         bytes: Some(metadata.len()),
     })
+}
+
+/// The browser-facing absolute path: the native root plus a `/`-joined
+/// workspace-relative target, or the native absolute request unchanged.
+fn host_absolute(root: &Path, target: &Path, request: &str) -> String {
+    if Path::new(request).is_absolute() {
+        return absolute_path(target);
+    }
+    let root_display = crate::paths::canonical(root)
+        .unwrap_or_else(|| crate::paths::strip_windows_verbatim(root.to_path_buf()))
+        .to_string_lossy()
+        .into_owned();
+    let relative = crate::paths::relative_slash(root, target);
+    if relative.is_empty() {
+        root_display
+    } else {
+        format!("{root_display}/{relative}")
+    }
 }
 
 /// Split complete lines with the oracle's final-newline rule.
@@ -252,7 +266,8 @@ impl WorkspaceFilesSource for LiveWorkspaceFiles {
     fn stat(&self, scope_id: &str, path: &str) -> Result<WorkspaceFileStat, WorkspaceFileFailure> {
         let root = self.scope_root(scope_id)?;
         let target = Self::target(&root, path)?;
-        stat_of(&target, path)
+        let absolute = host_absolute(&root, &target, path);
+        stat_of(&target, path, absolute)
     }
 
     fn read(
@@ -263,7 +278,8 @@ impl WorkspaceFilesSource for LiveWorkspaceFiles {
     ) -> Result<WorkspaceFileText, WorkspaceFileFailure> {
         let root = self.scope_root(scope_id)?;
         let target = Self::target(&root, path)?;
-        let stat = stat_of(&target, path)?;
+        let absolute = host_absolute(&root, &target, path);
+        let stat = stat_of(&target, path, absolute)?;
         let size = stat.bytes.unwrap_or(0);
         if size > self.max_file_bytes {
             return Err(WorkspaceFileFailure::new(

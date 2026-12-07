@@ -127,9 +127,23 @@ function readRegistry(value) {
     }
     return value;
 }
+/**
+ * Resolve the package-manager program and its argument prefix.
+ *
+ * The Harness runtime ships pnpm as a Node entry script; on Windows (and any
+ * host without a `pnpm` shim) that script must run through `process.execPath`
+ * rather than being spawned directly.
+ */
+function resolvePackageManager(manager) {
+    const configured = manager.command ?? process.env["DSH_PNPM"] ?? "pnpm";
+    if (/\.(?:c|m)?js$/i.test(configured)) {
+        return { command: process.execPath, prefix: [configured] };
+    }
+    return { command: configured, prefix: [] };
+}
 function runPackageManager(profileDir, manager, tail) {
-    const command = manager.command ?? process.env["DSH_PNPM"] ?? "pnpm";
-    const args = [...(manager.args ?? []), ...tail];
+    const { command, prefix } = resolvePackageManager(manager);
+    const args = [...prefix, ...(manager.args ?? []), ...tail];
     const rendered = `${command} ${args.join(" ")}`;
     return new Promise((resolve, reject) => {
         const child = spawn(command, args, {
@@ -362,8 +376,8 @@ export async function installPlugin(profileDir, params) {
         }
         return {
             packageName: target,
-            command: manager.command ?? process.env["DSH_PNPM"] ?? "pnpm",
-            args: [...(manager.args ?? []), ...tail],
+            command: resolvePackageManager(manager).command,
+            args: [...resolvePackageManager(manager).prefix, ...(manager.args ?? []), ...tail],
             exitCode: run.exitCode,
             output: run.output,
             truncated: run.truncated,
@@ -653,8 +667,8 @@ export async function readPackageVersionFacts(profileDir, params) {
 }
 /** Capture stdout and stderr separately for a structured query. */
 async function runPackageManagerQuery(profileDir, manager, tail) {
-    const command = manager.command ?? process.env["DSH_PNPM"] ?? "pnpm";
-    const args = [...(manager.args ?? []), ...tail];
+    const { command, prefix } = resolvePackageManager(manager);
+    const args = [...prefix, ...(manager.args ?? []), ...tail];
     const rendered = `${command} ${args.join(" ")}`;
     return new Promise((resolve, reject) => {
         const child = spawn(command, args, {
