@@ -4798,3 +4798,22 @@ view remains flat (`GoalSnapshot` fields + rounds/timestamps/activation).
   `@larksuite/cli@1.0.97`; the approved retry installed the bundle, left
   `pnpm-workspace.yaml` with `"@larksuite/cli@1.0.97": true`, produced the
   `lark-cli` binary, and `pnpm install` then exited 0.
+
+## D-235 - Close advertised tool calls when a step aborts
+
+- **Failure.** The agent loop streamed an assistant message with tool calls,
+  then observed cancellation and ended the step without recording `tool/call`
+  or `tool/result`. The V4 validator rejected the Session with `step/end leaves
+  unresolved tool call`, so the automation task could not load its history
+  even after D-232 removed the surface-metadata error.
+- **Producer.** On cancellation, every call still pending from the assistant
+  message now receives its `tool/call` and an error `tool/result`
+  (`ABORTED_BEFORE_DISPATCH`) before `step/end`, matching the oracle's skipped
+  batch settlement.
+- **Repair.** Existing logs get a conservative repair: an advertised call with
+  neither a recorded start nor a result is removed from its assistant message
+  (a text block keeps an otherwise empty message valid). Calls that started
+  are left to their recorded lifecycle.
+- **Evidence.** The automation Session with two unstarted calls now answers
+  history requests with 200 and 12 request rows; the agent-loop cancellation
+  test and the dsh-host repair test pass.
