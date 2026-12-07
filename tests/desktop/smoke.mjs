@@ -52,6 +52,10 @@ try {
     session,
     'return Array.from(document.querySelectorAll("button,[role=button]")).map((element) => ((element.getAttribute("aria-label") || "") + " " + (element.textContent || "")).trim()).filter(Boolean);',
   )
+  const titlebar = await read(
+    session,
+    'return { bar: document.getElementById("dsh-custom-titlebar") !== null, actions: Array.from(document.querySelectorAll("#dsh-custom-titlebar button")).map((element) => element.dataset.action), padding: getComputedStyle(document.body).paddingTop };',
+  )
 
   assert(title === 'DeepSeek Harness', `unexpected document title ${JSON.stringify(title)}`)
   assert(!text.includes('Failed to load plugins'), `the shell reported a plugin failure: ${text.slice(0, 800)}`)
@@ -60,6 +64,12 @@ try {
   assert(native.tauri === 'object', `Tauri IPC global missing: ${JSON.stringify(native)}`)
   assert(native.picker === 'object', `native picker global missing: ${JSON.stringify(native)}`)
   assert(native.deviceInfo === 'function', `deviceInfo bridge missing: ${JSON.stringify(native)}`)
+  assert(titlebar.bar === true, `custom titlebar missing: ${JSON.stringify(titlebar)}`)
+  assert(
+    ['minimize', 'maximize', 'close'].every((action) => titlebar.actions.includes(action)),
+    `custom window controls missing: ${JSON.stringify(titlebar)}`,
+  )
+  assert(titlebar.padding === '36px', `custom titlebar clearance missing: ${JSON.stringify(titlebar)}`)
   await session.execute(
     'globalThis.dshDesktop.deviceInfo().then((value) => { globalThis.__dshDeviceInfo = value })',
   )

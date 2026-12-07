@@ -37,7 +37,7 @@ check('update feed script parses', nodeCheck.status === 0, nodeCheck.stderr)
 const plist = readFileSync(join(REPO_ROOT, 'desktop/src-tauri/Info.plist'), 'utf8')
 check('Info.plist declares CFBundleURLTypes', plist.includes('CFBundleURLTypes') && plist.includes('dsh'))
 const desktopFile = readFileSync(join(REPO_ROOT, 'desktop/src-tauri/linux/deepseek-harness.desktop.hbs'), 'utf8')
-for (const token of ['{{categories}}', '{{exec}}', '{{icon}}', '{{name}}', 'Icon={{icon}}', 'StartupWMClass={{exec}}', 'MimeType=x-scheme-handler/dsh;', 'Exec={{exec}} %U']) {
+for (const token of ['{{categories}}', '{{exec}}', '{{icon}}', '{{name}}', 'Icon={{icon}}', 'StartupWMClass=dsh-desktop-app', 'MimeType=x-scheme-handler/dsh;', 'Exec={{exec}} %U']) {
   check(`linux desktop entry ${token}`, desktopFile.includes(token))
 }
 const hooks = readFileSync(join(REPO_ROOT, 'desktop/src-tauri/windows/installer-hooks.nsh'), 'utf8')
@@ -68,6 +68,7 @@ for (const [file, size] of [
 }
 const shellSource = readFileSync(join(REPO_ROOT, 'desktop/src-tauri/src/shell.rs'), 'utf8')
 check('the window applies the bundle icon', shellSource.includes('builder.icon(icon.clone())'))
+check('Linux uses the custom titlebar', shellSource.includes('custom_titlebar_script') && shellSource.includes('.decorations(state.platform != Platform::Linux)'))
 
 const base = JSON.parse(readFileSync(join(REPO_ROOT, 'desktop/src-tauri/tauri.conf.json'), 'utf8'))
 const sidecarConfig = JSON.parse(readFileSync(join(REPO_ROOT, 'desktop/src-tauri/tauri.sidecar.conf.json'), 'utf8'))
