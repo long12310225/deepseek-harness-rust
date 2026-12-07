@@ -479,6 +479,51 @@ export class PluginHost {
      * The Rust host owns the browser transport; this bridge lets a plugin's Host
      * half serve namespaces the Rust gateway does not implement itself.
      */
+    /**
+     * Agent-facing capabilities the loaded plugins registered: skill summaries
+     * from `ctx.skills` and the required runtime context assembled by
+     * `ctx.systemPrompt` (for example a CLI account's absolute executable).
+     */
+    async capabilities() {
+        const ctx = this.ctx;
+        if (ctx === undefined)
+            return { skills: [], runtimeContext: "" };
+        let skills = [];
+        const registry = ctx.get("skills");
+        if (registry?.list !== undefined) {
+            try {
+                skills = await registry.list({});
+            }
+            catch {
+                skills = [];
+            }
+        }
+        let runtimeContext = "";
+        const prompt = ctx.get("systemPrompt");
+        if (prompt?.assemble !== undefined) {
+            try {
+                const assembly = await prompt.assemble({});
+                runtimeContext = (assembly.contexts ?? [])
+                    .map((context) => context.text ?? "")
+                    .filter((text) => text.trim() !== "")
+                    .join("\n\n");
+            }
+            catch {
+                runtimeContext = "";
+            }
+        }
+        return { skills, runtimeContext };
+    }
+    /** One complete skill body by name, or `null` when no provider owns it. */
+    async skill(name) {
+        const ctx = this.ctx;
+        if (ctx === undefined)
+            return null;
+        const registry = ctx.get("skills");
+        if (registry?.get === undefined)
+            return null;
+        return registry.get(name, {});
+    }
     async invokeRemote(params) {
         const namespace = isRecord(params) ? params["namespace"] : undefined;
         const method = isRecord(params) ? params["method"] : undefined;

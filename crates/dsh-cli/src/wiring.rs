@@ -127,6 +127,8 @@ pub struct SurfaceRequest<'a> {
     pub jobs: Arc<dsh_jobs::JobRegistry>,
     /// Directory searched for `SKILL.md`.
     pub skills_root: &'a Path,
+    /// Additional skill providers, composed after the filesystem root.
+    pub skill_providers: &'a [Arc<dyn dsh_skill::SkillProvider>],
     /// Working directory the loop runs in.
     pub cwd: &'a Path,
     /// Provider route of the root agent.
@@ -328,6 +330,7 @@ pub async fn compose_selected(
         request.fs,
         request.jobs,
         request.skills_root,
+        request.skill_providers,
         &request.shell_sandbox,
     )?;
     if let Some(mcp) = &mcp {
@@ -445,6 +448,7 @@ pub fn register_base_tools(
     fs: Fs,
     jobs: Arc<dsh_jobs::JobRegistry>,
     skills_root: &Path,
+    skill_providers: &[Arc<dyn dsh_skill::SkillProvider>],
     shell_sandbox: &ShellSandbox,
 ) -> Result<(), String> {
     dsh_fs::register_tools(registry, Arc::new(fs))?;
@@ -463,6 +467,10 @@ pub fn register_base_tools(
     registry.register(Arc::new(dsh_jobs::JobOutputTool::new(Arc::clone(&jobs))))?;
     registry.register(Arc::new(dsh_jobs::JobKillTool::new(jobs)))?;
     let skills = dsh_skill::SkillRegistry::discover(skills_root);
+    for provider in skill_providers {
+        let provider = Arc::clone(provider);
+        drop(skills.register_provider(move |_control| provider));
+    }
     registry.register(Arc::new(dsh_skill::SkillTool::new(skills)))?;
     registry.register(Arc::new(dsh_tools::TodoWriteTool::new()))?;
     dsh_goal::register_goal_tools(registry, Arc::new(dsh_goal::GoalDomain::default()))?;
@@ -939,6 +947,7 @@ mod tests {
             shell_sandbox: ShellSandbox::default(),
             jobs: Arc::new(dsh_jobs::JobRegistry::new()),
             skills_root,
+            skill_providers: &[],
             cwd,
             provider: "replay",
             model: "model",

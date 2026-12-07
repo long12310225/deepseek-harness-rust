@@ -104,7 +104,7 @@ pub use preflight::{
     set_version_exemption, validate_version_exemption, verdict,
 };
 pub use protocol::{
-    BundleChange, Capabilities, ClientModuleRow, CommandDescriptor, EventFrame,
+    AgentCapabilities, BundleChange, Capabilities, ClientModuleRow, CommandDescriptor, EventFrame,
     IndexInjectionPlacement, IndexInjectionRow, InitializeParams, InitializeResult, InstallParams,
     InstalledProfilePackage, PatchLayer, PluginChange, PluginFailure, PluginNotification,
     PluginRow, ProfileInfo, ProfileRef, RepairParams, RepairReport, ServerInfo, SettingsNamespace,

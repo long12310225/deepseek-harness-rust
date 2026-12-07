@@ -26,6 +26,7 @@ pub use workspace::{
 pub use workspace_files::LiveWorkspaceFiles;
 pub mod schedule;
 pub mod sessions;
+pub mod sidecar_skills;
 pub mod skills;
 pub use account::{compose_account, resolve_account_token};
 pub use attachments::{
@@ -53,6 +54,7 @@ pub use remote_fallback::{
 pub use runner::{run_continuation, run_turn};
 pub use schedule::{LiveScheduleSink, schedule_runtime, schedule_service, spawn_schedule_loop};
 pub use sessions::{LiveSessions, TurnRunner, cursor_of, repair_session_store};
+pub use sidecar_skills::SidecarSkills;
 pub use skills::{LiveSkills, live_skills};
 
 /// Resolve one credential reference from the Harness home's credentials store

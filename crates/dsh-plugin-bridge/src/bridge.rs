@@ -986,6 +986,34 @@ impl PluginBridge {
     /// # Errors
     /// Returns [`BridgeError::Install`] for a coded package failure, or another
     /// [`BridgeError`] for transport and framing problems.
+    /// Skills and required runtime context registered by the loaded plugins.
+    ///
+    /// # Errors
+    ///
+    /// Transport failures or an unexpected payload shape.
+    pub async fn agent_capabilities(
+        &self,
+    ) -> Result<crate::protocol::AgentCapabilities, BridgeError> {
+        let result = self
+            .client
+            .request("capabilities/list", serde_json::json!({}))
+            .await?;
+        serde_json::from_value(result).map_err(|error| BridgeError::Protocol {
+            message: format!("capabilities/list returned an unexpected payload: {error}"),
+        })
+    }
+
+    /// One complete skill body by name, or JSON `null` when no provider owns it.
+    ///
+    /// # Errors
+    ///
+    /// Transport failures.
+    pub async fn skill(&self, name: &str) -> Result<Value, BridgeError> {
+        self.client
+            .request("capabilities/skill", serde_json::json!({ "name": name }))
+            .await
+    }
+
     pub async fn versions(
         &self,
         name: &str,
