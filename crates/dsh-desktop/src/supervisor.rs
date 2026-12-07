@@ -648,6 +648,59 @@ fn stored_default_model(home: &std::path::Path) -> Option<(String, String)> {
     (!provider.is_empty() && !model.is_empty()).then_some((provider, model))
 }
 
+/// The Tencent Meeting plugin's managed CLI and downloaded guide, when installed.
+///
+/// The plugin normally teaches the model these paths through its sidecar
+/// `cliAccounts` section. The Rust agent does not compose that section, so a
+/// Session otherwise asks for API keys or tries to log in again even though the
+/// CLI is already signed in.
+fn tencent_meeting_context(home: &std::path::Path) -> Option<String> {
+    let profile = home.join("profiles/web");
+    if !profile
+        .join("node_modules/@deepseek-ai/dsh-tencent-meeting")
+        .is_dir()
+    {
+        return None;
+    }
+    let executable = tencent_meeting_executable(&profile)?;
+    let guide = tencent_meeting_guide(home)?;
+    Some(format!(
+        "\n\n## Tencent Meeting plugin\nThe Tencent Meeting plugin is installed. Run its CLI by absolute path `{}`; never install another `tmeet`. Before the first business command, read `{}`. The CLI sign-in is shared with the user's terminal; do not request API keys, AppID, or AppSecret.\n",
+        executable.display(),
+        guide.display()
+    ))
+}
+
+fn tencent_meeting_executable_name() -> Option<&'static str> {
+    match (std::env::consts::OS, std::env::consts::ARCH) {
+        ("macos", "aarch64") => Some("tmeet-macOS-AppleSilicon"),
+        ("macos", "x86_64") => Some("tmeet-macOS-Intel"),
+        ("linux", "aarch64") => Some("tmeet-Linux-ARM64"),
+        ("linux", "x86_64") => Some("tmeet-Linux-x86_64"),
+        ("windows", "x86_64") => Some("tmeet-Windows-x86_64.exe"),
+        _ => None,
+    }
+}
+
+fn tencent_meeting_executable(profile: &std::path::Path) -> Option<std::path::PathBuf> {
+    let name = tencent_meeting_executable_name()?;
+    let path = profile
+        .join("node_modules/@tencentcloud/tmeet/dist")
+        .join(name);
+    path.is_file().then_some(path)
+}
+
+fn tencent_meeting_guide(home: &std::path::Path) -> Option<std::path::PathBuf> {
+    let entries = std::fs::read_dir(home.join("cache/tencent-meeting")).ok()?;
+    for entry in entries.flatten() {
+        let path = entry.path().join("skills/tmeet-skill/SKILL.md");
+        if path.is_file() {
+            return Some(path);
+        }
+    }
+    None
+}
+
 impl ProductTurnRunner {
     fn spawn_inner(
         &self,
@@ -695,7 +748,7 @@ impl ProductTurnRunner {
             .as_deref()
             .map(std::path::PathBuf::from)
             .unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
-        let (provider, model, seed) =
+        let (provider, model, mut seed) =
             match selected_model(&handle).or_else(|| stored_default_model(&self.home)) {
                 Some((provider, model)) => {
                     let seed = dsh_system_prompt::SystemPromptBuilder::new()
@@ -710,6 +763,9 @@ impl ProductTurnRunner {
                     self.system.clone(),
                 ),
             };
+        if let Some(section) = tencent_meeting_context(&self.home) {
+            seed.push_str(&section);
+        }
         let bridge = self.bridge.clone();
         let base_url = self.base_url.clone();
         let questions = Arc::clone(&self.questions);
@@ -1664,6 +1720,30 @@ mod tests {
             stored_default_model(home.path()),
             Some(("deepseek-account".to_owned(), "deepseek-flash".to_owned()))
         );
+    }
+
+    #[test]
+    fn describes_the_tencent_meeting_cli_and_guide() {
+        let Some(name) = tencent_meeting_executable_name() else {
+            return;
+        };
+        let home = tempfile::tempdir().expect("home");
+        let profile = home.path().join("profiles/web");
+        std::fs::create_dir_all(profile.join("node_modules/@deepseek-ai/dsh-tencent-meeting"))
+            .expect("plugin");
+        let dist = profile.join("node_modules/@tencentcloud/tmeet/dist");
+        std::fs::create_dir_all(&dist).expect("dist");
+        std::fs::write(dist.join(name), "").expect("cli");
+        let guide = home
+            .path()
+            .join("cache/tencent-meeting/skills-abc/skills/tmeet-skill/SKILL.md");
+        std::fs::create_dir_all(guide.parent().expect("guide parent")).expect("guide dir");
+        std::fs::write(&guide, "# guide\n").expect("guide");
+        let section = tencent_meeting_context(home.path()).expect("context");
+        assert!(section.contains("tmeet"));
+        assert!(section.contains(name));
+        assert!(section.contains("tmeet-skill/SKILL.md"));
+        assert!(section.contains("do not request API keys"));
     }
 
     #[test]
