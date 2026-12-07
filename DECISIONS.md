@@ -4914,3 +4914,19 @@ view remains flat (`GoalSnapshot` fields + rounds/timestamps/activation).
 - **Tests.** Channel answer/validation tests, the projection test, and the
   existing RPC tests pass; `dsh-host`, `dsh-interaction`, `dsh-web`,
   `dsh-desktop` and `dsh-cli` clippy pass.
+
+## D-242 - Use the saved default model for a fresh Session's first turn
+
+- **Failure.** A new Session carries no `model/selection` event. The selector
+  displayed the catalog default from `storages/model-default.json`
+  (`deepseek-account/deepseek-flash`), but the first turn fell back to the
+  runner route (`settings`' first `llm-*` model, `deepseek/deepseek-chat`).
+  Its `request/header` then recorded a model the catalog does not offer, so the
+  selector looked cleared after sending.
+- **Fallback.** `ProductTurnRunner` now falls back to
+  `stored_default_model(home)` when the Session has no selection, so the first
+  `request/header` and the `modelSelection` projection agree with the model the
+  selector showed. An explicit `model/selection` still wins.
+- **Evidence.** A fresh Session's first prompt records
+  `{"provider":"deepseek-account","model":"deepseek-flash"}` instead of
+  `deepseek/deepseek-chat`; the new unit test reads the saved default.
