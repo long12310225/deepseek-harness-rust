@@ -104,6 +104,11 @@ const tauri = globalThis.__TAURI__; \
 if (tauri && tauri.core && typeof tauri.core.invoke === 'function') { \
   const invoke = tauri.core.invoke; \
   if (!api.openExternal) api.openExternal = (url) => invoke('open_external', { url }); \
+  if (!api.windowOpen && api.openExternal) { api.windowOpen = true; \
+    const nativeOpen = globalThis.open; \
+    globalThis.open = (url, target, features) => { \
+      if (typeof url === 'string' && /^https?:\\/\\//i.test(url)) { void api.openExternal(url); return null; } \
+      return typeof nativeOpen === 'function' ? nativeOpen.call(globalThis, url, target, features) : null; }; } \
   if (!api.deviceInfo) api.deviceInfo = () => invoke('device_info'); \
   if (!api.clipboard) api.clipboard = { read: () => invoke('clipboard_read'), write: (text) => invoke('clipboard_write', { text }) }; \
   if (!api.window) api.window = { state: () => invoke('window_state'), quit: () => invoke('app_quit'), minimize: () => invoke('window_minimize'), toggleMaximize: () => invoke('window_toggle_maximize'), setFullscreen: (fullscreen) => invoke('window_set_fullscreen', { fullscreen }), close: () => invoke('window_close') }; \
@@ -580,6 +585,8 @@ mod tests {
         assert!(script.contains("closeWindow"));
         assert!(script.contains("globalThis.__TAURI__"));
         assert!(script.contains("open_external"));
+        assert!(script.contains("api.windowOpen"));
+        assert!(script.contains("globalThis.open"));
         assert!(script.contains("device_info"));
         assert!(script.contains("clipboard_read"));
         assert!(script.contains("window_state"));
