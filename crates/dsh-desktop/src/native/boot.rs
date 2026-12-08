@@ -111,7 +111,7 @@ if (tauri && tauri.core && typeof tauri.core.invoke === 'function') { \
       return typeof nativeOpen === 'function' ? nativeOpen.call(globalThis, url, target, features) : null; }; } \
   if (!api.deviceInfo) api.deviceInfo = () => invoke('device_info'); \
   if (!api.clipboard) api.clipboard = { read: () => invoke('clipboard_read'), write: (text) => invoke('clipboard_write', { text }) }; \
-  if (!api.window) api.window = { state: () => invoke('window_state'), quit: () => invoke('app_quit'), minimize: () => invoke('window_minimize'), toggleMaximize: () => invoke('window_toggle_maximize'), startDragging: () => invoke('window_start_dragging'), setFullscreen: (fullscreen) => invoke('window_set_fullscreen', { fullscreen }), close: () => invoke('window_close') }; \
+  if (!api.window) api.window = { state: () => invoke('window_state'), quit: () => invoke('app_quit'), minimize: () => invoke('window_minimize'), toggleMaximize: () => invoke('window_toggle_maximize'), isMaximized: () => invoke('window_is_maximized'), startDragging: () => invoke('window_start_dragging'), setFullscreen: (fullscreen) => invoke('window_set_fullscreen', { fullscreen }), close: () => invoke('window_close') }; \
   if (!api.fileActions) api.fileActions = { save: (request) => invoke('file_save', { request }), readClipboardImage: (url) => invoke('read_url_bytes', { url }).then((r) => ({ bytes: new Uint8Array(r.bytes), mediaType: r.mediaType })) }; \
   if (!api.shortcuts) api.shortcuts = (() => { \
     let definitions = []; \
@@ -487,7 +487,8 @@ pub fn custom_titlebar_script() -> String {
       :root { --dsh-linux-titlebar-height: 36px; }
       body { padding-top: var(--dsh-linux-titlebar-height) !important; box-sizing: border-box !important; }
       #dsh-custom-titlebar { position: fixed; top: 0; left: 0; right: 0; height: var(--dsh-linux-titlebar-height); display: flex; align-items: stretch; z-index: 2147483647; box-sizing: border-box; background: var(--dsw-alias-bg-layer-1, rgba(18, 22, 32, 0.94)); color: var(--dsw-alias-label-primary, #e5e7eb); border-bottom: 1px solid var(--dsw-alias-border-l2, rgba(128, 128, 128, 0.25)); user-select: none; -webkit-user-select: none; font: 12px/1 system-ui, sans-serif; }
-      #dsh-custom-titlebar .dsh-titlebar-drag { flex: 1; height: 100%; }
+      #dsh-custom-titlebar .dsh-titlebar-drag { flex: 1; height: 100%; -webkit-app-region: drag; }
+      #dsh-custom-titlebar button { -webkit-app-region: no-drag; }
       #dsh-custom-titlebar .dsh-titlebar-buttons { display: flex; align-items: center; height: 100%; padding-right: 6px; gap: 2px; }
       #dsh-custom-titlebar button { width: 36px; height: 26px; border: 0; border-radius: 6px; background: transparent; color: inherit; display: grid; place-items: center; padding: 0; font-size: 15px; line-height: 1; cursor: default; }
       #dsh-custom-titlebar button:hover { background: rgba(128, 128, 128, 0.18); }
@@ -496,8 +497,10 @@ pub fn custom_titlebar_script() -> String {
     document.head.appendChild(style);
     const bar = document.createElement('div');
     bar.id = 'dsh-custom-titlebar';
+    bar.setAttribute('data-tauri-drag-region', '');
     const drag = document.createElement('div');
     drag.className = 'dsh-titlebar-drag';
+    drag.setAttribute('data-tauri-drag-region', '');
     const buttons = document.createElement('div');
     buttons.className = 'dsh-titlebar-buttons';
     const make = (action, label, glyph) => {
@@ -535,14 +538,14 @@ pub fn custom_titlebar_script() -> String {
     close.addEventListener('click', (event) => { event.stopPropagation(); call('close'); });
     drag.addEventListener('mousedown', (event) => {
       if (event.button !== 0 || event.detail > 1) return;
-      event.preventDefault();
-      void (async () => {
-        const windowState = await callAsync('state');
-        // A maximized window cannot be moved by the compositor; restore it
-        // first so the same drag continues on the normal window.
-        if (windowState && windowState.maximized === true) await callAsync('toggleMaximize');
-        await callAsync('startDragging');
-      })();
+      // The native data-tauri-drag-region handler moves the window. A
+      // maximized window cannot be moved by the compositor, so restore it and
+      // let the next drag move the now-normal window.
+      if (windowApi && typeof windowApi.isMaximized === 'function') {
+        void Promise.resolve(windowApi.isMaximized()).then((maximized) => {
+          if (maximized === true) call('toggleMaximize');
+        }).catch(() => {});
+      }
     });
     drag.addEventListener('dblclick', () => call('toggleMaximize'));
   };
@@ -607,6 +610,7 @@ mod tests {
         assert!(script.contains("clipboard_read"));
         assert!(script.contains("window_state"));
         assert!(script.contains("window_toggle_maximize"));
+        assert!(script.contains("window_is_maximized"));
         assert!(script.contains("window_start_dragging"));
         assert!(script.contains("window_set_fullscreen"));
         assert!(script.contains("shortcuts_get"));
@@ -709,7 +713,8 @@ mod tests {
     fn installs_the_linux_custom_titlebar() {
         let script = custom_titlebar_script();
         assert!(script.contains("dsh-custom-titlebar"));
-        assert!(script.contains("startDragging"));
+        assert!(script.contains("data-tauri-drag-region"));
+        assert!(script.contains("isMaximized"));
         assert!(script.contains("mousedown"));
         assert!(script.contains("minimize"));
         assert!(script.contains("toggleMaximize"));
