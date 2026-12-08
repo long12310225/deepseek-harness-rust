@@ -219,6 +219,7 @@ pub fn run() {
             crate::commands::shortcuts_close_window,
             crate::commands::window_minimize,
             crate::commands::window_toggle_maximize,
+            crate::commands::window_is_maximized,
             crate::commands::window_start_dragging,
             crate::commands::window_set_fullscreen,
             crate::commands::window_close,
@@ -771,7 +772,10 @@ fn restore_window_state(shell: &Shell, directory: &std::path::Path) {
     };
     let restored = WindowState::from_json(&value);
     shell.set_geometry(restored.geometry());
-    shell.set_maximized(restored.maximized());
+    // The Linux custom titlebar cannot move a window the window manager
+    // restored as maximized; start unmaximized and let the maximize button
+    // opt in for this run.
+    shell.set_maximized(false);
 }
 
 /// Render one recovery outcome.

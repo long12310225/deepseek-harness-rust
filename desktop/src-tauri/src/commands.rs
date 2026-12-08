@@ -155,6 +155,11 @@ pub fn window_toggle_maximize(window: tauri::WebviewWindow) -> bool {
 }
 
 #[tauri::command]
+pub fn window_is_maximized(window: tauri::WebviewWindow) -> bool {
+    window.is_maximized().unwrap_or(false)
+}
+
+#[tauri::command]
 pub fn window_start_dragging(window: tauri::WebviewWindow) {
     let _ = window.start_dragging();
 }

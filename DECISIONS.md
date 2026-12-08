@@ -5076,3 +5076,21 @@ view remains flat (`GoalSnapshot` fields + rounds/timestamps/activation).
 - **Evidence.** The desktop boot-script tests assert the drag handler and
   command registration; the binary test suite (8) and the build pass. The
   window can also still be restored with the built-in maximize button.
+## D-252 - Start unmaximized and let the native titlebar drag move the window
+
+- **Regression.** D-251's mousedown handler trusted the shell's persisted
+  `maximized` flag and awaited `window_state` before `startDragging`. The flag
+  was true while the window itself was not actually maximized, so the handler
+  first maximized it and then started a drag the compositor ignored; removing
+  `data-tauri-drag-region` also removed the synchronous native move that had
+  worked for a normal window.
+- **Fix.** The shell ignores a persisted `maximized` flag at startup, so a
+  restart produces a movable window. The titlebar restores
+  `data-tauri-drag-region` together with `-webkit-app-region: drag` (buttons
+  stay `no-drag`), and on mousedown only asks the actual
+  `window_is_maximized` command; it unmaximizes a maximized window and leaves
+  the native handler to move the window. `startDragging` remains available as
+  a command but is no longer awaited before the move.
+- **Evidence.** The boot-script tests (8) pass and the desktop build succeeds;
+  the next restart starts a normal window, and the persisted state is written
+  back from the actual window on exit.
