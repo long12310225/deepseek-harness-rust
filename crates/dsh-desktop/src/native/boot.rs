@@ -111,7 +111,7 @@ if (tauri && tauri.core && typeof tauri.core.invoke === 'function') { \
       return typeof nativeOpen === 'function' ? nativeOpen.call(globalThis, url, target, features) : null; }; } \
   if (!api.deviceInfo) api.deviceInfo = () => invoke('device_info'); \
   if (!api.clipboard) api.clipboard = { read: () => invoke('clipboard_read'), write: (text) => invoke('clipboard_write', { text }) }; \
-  if (!api.window) api.window = { state: () => invoke('window_state'), quit: () => invoke('app_quit'), minimize: () => invoke('window_minimize'), toggleMaximize: () => invoke('window_toggle_maximize'), setFullscreen: (fullscreen) => invoke('window_set_fullscreen', { fullscreen }), close: () => invoke('window_close') }; \
+  if (!api.window) api.window = { state: () => invoke('window_state'), quit: () => invoke('app_quit'), minimize: () => invoke('window_minimize'), toggleMaximize: () => invoke('window_toggle_maximize'), startDragging: () => invoke('window_start_dragging'), setFullscreen: (fullscreen) => invoke('window_set_fullscreen', { fullscreen }), close: () => invoke('window_close') }; \
   if (!api.fileActions) api.fileActions = { save: (request) => invoke('file_save', { request }), readClipboardImage: (url) => invoke('read_url_bytes', { url }).then((r) => ({ bytes: new Uint8Array(r.bytes), mediaType: r.mediaType })) }; \
   if (!api.shortcuts) api.shortcuts = (() => { \
     let definitions = []; \
@@ -496,10 +496,8 @@ pub fn custom_titlebar_script() -> String {
     document.head.appendChild(style);
     const bar = document.createElement('div');
     bar.id = 'dsh-custom-titlebar';
-    bar.setAttribute('data-tauri-drag-region', '');
     const drag = document.createElement('div');
     drag.className = 'dsh-titlebar-drag';
-    drag.setAttribute('data-tauri-drag-region', '');
     const buttons = document.createElement('div');
     buttons.className = 'dsh-titlebar-buttons';
     const make = (action, label, glyph) => {
@@ -525,9 +523,27 @@ pub fn custom_titlebar_script() -> String {
         return undefined;
       }
     };
+    const callAsync = async (name) => {
+      try {
+        return windowApi && typeof windowApi[name] === 'function' ? await windowApi[name]() : undefined;
+      } catch {
+        return undefined;
+      }
+    };
     minimize.addEventListener('click', (event) => { event.stopPropagation(); call('minimize'); });
     maximize.addEventListener('click', (event) => { event.stopPropagation(); call('toggleMaximize'); });
     close.addEventListener('click', (event) => { event.stopPropagation(); call('close'); });
+    drag.addEventListener('mousedown', (event) => {
+      if (event.button !== 0 || event.detail > 1) return;
+      event.preventDefault();
+      void (async () => {
+        const windowState = await callAsync('state');
+        // A maximized window cannot be moved by the compositor; restore it
+        // first so the same drag continues on the normal window.
+        if (windowState && windowState.maximized === true) await callAsync('toggleMaximize');
+        await callAsync('startDragging');
+      })();
+    });
     drag.addEventListener('dblclick', () => call('toggleMaximize'));
   };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', install); else install();
@@ -591,6 +607,7 @@ mod tests {
         assert!(script.contains("clipboard_read"));
         assert!(script.contains("window_state"));
         assert!(script.contains("window_toggle_maximize"));
+        assert!(script.contains("window_start_dragging"));
         assert!(script.contains("window_set_fullscreen"));
         assert!(script.contains("shortcuts_get"));
         assert!(script.contains("shortcuts_edit"));
@@ -692,7 +709,8 @@ mod tests {
     fn installs_the_linux_custom_titlebar() {
         let script = custom_titlebar_script();
         assert!(script.contains("dsh-custom-titlebar"));
-        assert!(script.contains("data-tauri-drag-region"));
+        assert!(script.contains("startDragging"));
+        assert!(script.contains("mousedown"));
         assert!(script.contains("minimize"));
         assert!(script.contains("toggleMaximize"));
         assert!(script.contains("close"));
