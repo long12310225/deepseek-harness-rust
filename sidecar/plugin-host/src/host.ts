@@ -36,6 +36,7 @@ import {
   type ToolDescriptor,
 } from "./protocol.js";
 import { PROFILE_PATCH_FILENAME, composeProfile, fingerprintProfile, type ComposedProfile, type ProfileRequest } from "./profile.js";
+import { LOOPBACK_HOSTS, requestRejection } from "./connection.js";
 import { WebServerService } from "./web-server.js";
 import {
   CommandsService,
@@ -256,9 +257,12 @@ export class PluginHost {
     // request before proxying it to this loopback server, so admit local
     // requests and publish loopback authorities for the market's same-origin
     // fence. Without this the gate answers 503 for every plugin route.
+    const trustedHosts = [...LOOPBACK_HOSTS];
     ctx.provide("connection", {
-      trustedHosts: ["127.0.0.1", "localhost"],
+      trustedHosts,
       admit: (_facts: unknown) => ({ peer: { kind: "browser", label: "dsh-rust" } }),
+      requestRejection: (facts: unknown) =>
+        requestRejection(facts as { headers?: Record<string, string | string[] | undefined> }, trustedHosts),
       fetch: {
         register: (route: {
           path: string;

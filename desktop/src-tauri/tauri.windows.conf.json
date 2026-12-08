@@ -28,6 +28,9 @@
         "compression": "lzma",
         "installerIcon": "icons/icon.ico",
         "uninstallerIcon": "icons/icon.ico",
+        "headerImage": "windows/header.bmp",
+        "sidebarImage": "windows/sidebar.bmp",
+        "startMenuFolder": "DeepSeek Harness",
         "installerHooks": "windows/installer-hooks.nsh"
       },
       "wix": {

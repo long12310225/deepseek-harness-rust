@@ -31,6 +31,16 @@
   !define DSH_PROTOCOL_LABEL "URL:DeepSeek Harness Protocol"
 !endif
 
+; The Tauri NSIS template defines the finish page's "Run ..." action. MUI2
+; renders that checkbox unchecked unless this define is present; check it by
+; default so finishing the installer launches the application.
+!ifndef MUI_FINISHPAGE_RUN_TEXT
+  !define MUI_FINISHPAGE_RUN_TEXT "Launch DeepSeek Harness"
+!endif
+!ifndef MUI_FINISHPAGE_RUN_CHECKED
+  !define MUI_FINISHPAGE_RUN_CHECKED
+!endif
+
 !macro NSIS_HOOK_PREINSTALL
   ; Installation needs no pre-copy work. The hook exists so every hook name the
   ; bundler may insert is defined, in both the installer and uninstaller build.

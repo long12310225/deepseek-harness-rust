@@ -924,6 +924,46 @@ mod tests {
     use dsh_types::MessageId;
 
     #[test]
+    fn merges_a_subagent_settlement_notice_with_the_following_tool_result() {
+        // A background subagent can settle between an assistant tool_use and
+        // the tool/result (for example around `wait_agent`). The provider
+        // requires the result in the user message immediately after the
+        // assistant; consecutive user messages must therefore merge.
+        let mut messages = Vec::new();
+        push_message(
+            &mut messages,
+            "assistant",
+            vec![json!({
+                "type": "tool_use",
+                "id": "call_wait",
+                "name": "wait_agent",
+                "input": {},
+            })],
+        );
+        push_message(
+            &mut messages,
+            "user",
+            vec![json!({"type": "text", "text": "Background subagent finished."})],
+        );
+        push_message(
+            &mut messages,
+            "user",
+            vec![json!({
+                "type": "tool_result",
+                "tool_use_id": "call_wait",
+                "content": [{"type": "text", "text": "{\"timedOut\":false}"}],
+            })],
+        );
+        assert_eq!(messages.len(), 2);
+        assert_eq!(messages[0].role, "assistant");
+        assert_eq!(messages[1].role, "user");
+        assert_eq!(messages[1].content.len(), 2);
+        assert_eq!(messages[1].content[0]["type"], "text");
+        assert_eq!(messages[1].content[1]["type"], "tool_result");
+        assert_eq!(messages[1].content[1]["tool_use_id"], "call_wait");
+    }
+
+    #[test]
     fn serializes_messages_request() {
         let config = DeepSeekConfig {
             base_url: "http://127.0.0.1:8000/v1".to_owned(),
