@@ -926,3 +926,101 @@ async fn shutdown_closes_an_open_stream_mux_within_the_deadline() {
     // The server closes the socket rather than leaving the client waiting.
     let _ = tokio::time::timeout(std::time::Duration::from_secs(2), socket.next()).await;
 }
+
+async fn anonymous_fixture_with_plugin(port: u16) -> Fixture {
+    let dir = tempfile::tempdir().expect("tempdir");
+    std::fs::write(
+        dir.path().join("index.html"),
+        "<html><head><title>t</title></head><body><div id=\"root\"></div></body></html>",
+    )
+    .expect("index");
+    std::fs::write(dir.path().join("asset.txt"), "asset").expect("asset");
+    let sessions = Arc::new(MemorySessions::new());
+    let source: Arc<dyn SessionSource> = sessions.clone();
+    let server = start_server(
+        WebServerConfig::loopback(dir.path(), WebAuth::Anonymous)
+            .with_sessions(source)
+            .with_plugin_http_port(port),
+    )
+    .await
+    .expect("server");
+    Fixture {
+        _dir: dir,
+        server,
+        sessions,
+    }
+}
+
+/// A sidecar route table with one custom Fetch route; every other path answers
+/// the sidecar's exact no-route 404.
+async fn fake_plugin_server() -> u16 {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("plugin listener");
+    let port = listener.local_addr().expect("addr").port();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut stream, _)) = listener.accept().await else {
+                return;
+            };
+            let mut buffer = Vec::new();
+            let mut chunk = [0_u8; 2048];
+            let header_end = loop {
+                let Ok(read) = stream.read(&mut chunk).await else {
+                    break 0;
+                };
+                if read == 0 {
+                    break 0;
+                }
+                buffer.extend_from_slice(&chunk[..read]);
+                if let Some(position) = buffer.windows(4).position(|window| window == b"\r\n\r\n") {
+                    break position + 4;
+                }
+            };
+            let head = String::from_utf8_lossy(&buffer[..header_end.min(buffer.len())]);
+            let line = head.lines().next().unwrap_or_default();
+            let custom = line.starts_with("POST /api/dsh-im/weixin ");
+            let body = if custom {
+                r#"{"type":"server-response","rpcId":"rpc-1","result":{"ok":true,"value":{"custom":true}}}"#
+            } else {
+                r#"{"error":"no plugin route owns this path"}"#
+            };
+            let status = if custom { "200 OK" } else { "404 Not Found" };
+            let response = format!(
+                "HTTP/1.1 {status}\r\ncontent-type: application/json; charset=utf-8\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            );
+            let _ = stream.write_all(response.as_bytes()).await;
+            let _ = stream.shutdown().await;
+        }
+    });
+    port
+}
+
+#[tokio::test]
+async fn custom_plugin_fetch_routes_precede_the_rpc_payload_envelope() {
+    let port = fake_plugin_server().await;
+    let fixture = anonymous_fixture_with_plugin(port).await;
+    let body = json!({
+        "type": "client-request",
+        "rpcId": "rpc-1",
+        "method": "dsh-im/weixin",
+        "payload": { "method": "connection.status", "payload": {} },
+    });
+    let response = client()
+        .post(format!("{}/api/dsh-im/weixin", fixture.server.url()))
+        .header("content-type", "application/json")
+        .body(body.to_string())
+        .send()
+        .await
+        .expect("send");
+    assert_eq!(response.status(), reqwest::StatusCode::OK);
+    let value = response.json::<Value>().await.expect("json");
+    assert_eq!(value["result"]["value"]["custom"], json!(true));
+
+    let (status, fallback) = call(&fixture.server, "forgePanel/revisit", json!({})).await;
+    assert_eq!(status, reqwest::StatusCode::OK);
+    assert_eq!(fallback["type"], json!("server-response"));
+    fixture.server.shutdown().await;
+}

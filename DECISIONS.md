@@ -5012,3 +5012,19 @@ view remains flat (`GoalSnapshot` fields + rounds/timestamps/activation).
   `waiting-browser` with a `docs.qq.com/scenario/open-claw.html` authorization
   URL whose redirect is `http://127.0.0.1:<sidecar>/mcp/oauth/callback/…`.
   Notion/Linear/Tencent Docs share this MCP OAuth path.
+
+## D-248 - Proxy plugin Fetch routes before the RPC payload envelope
+
+- **Failure.** `@xmanrui/dsh-im` registers `/api/dsh-im/weixin` through the
+  connection Fetch registry and calls it with
+  `{ method, payload }`. The two-segment route tried the RPC dispatcher first,
+  whose payload decoder requires exactly `{ args }`, so the IM page showed
+  `无法读取微信状态 … Remote payload must contain exactly one plain-object args field`.
+- **Ordering.** An undeclared POST now goes to the sidecar plugin route table
+  first. Only the sidecar's exact `{"error":"no plugin route owns this path"}`
+  404 continues to the RPC dispatcher. Declared RPC methods stay RPC-only, and
+  plugin routes that answer their own 404 are returned unchanged.
+- **Evidence.** A new `web_rpc` test serves a custom Fetch route and the exact
+  no-route 404: the custom `{ method, payload }` body reaches the plugin route,
+  while `forgePanel/revisit` still falls back to a `server-response`. This
+  covers every plugin using `connection.fetch.register`.
