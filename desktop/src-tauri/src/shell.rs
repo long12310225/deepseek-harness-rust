@@ -18,6 +18,8 @@
 //! has no built-in provider, so `startup` renders the dialog's exact text on
 //! standard error and stops. The dialog plan itself is `dsh_desktop::recovery`.
 
+use std::net::SocketAddr;
+use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use dsh_desktop::backend::BackendState;
@@ -260,6 +262,36 @@ fn focus_primary_window(app: &AppHandle) {
     }
 }
 
+/// The persistent loopback port of the desktop host.
+///
+/// WebView storage (localStorage/IndexedDB) is scoped to the page origin, so an
+/// ephemeral port would make every restart look like a first run to plugins.
+/// Keep one port in the shell configuration directory and reuse it.
+const HOST_PORT_FILE: &str = "host-port";
+
+fn stable_bind(data_dir: &Path) -> SocketAddr {
+    let path = data_dir.join(HOST_PORT_FILE);
+    let stored = std::fs::read_to_string(&path)
+        .ok()
+        .and_then(|text| text.trim().parse::<u16>().ok())
+        .filter(|port| *port >= 1024);
+    if let Some(port) = stored {
+        if std::net::TcpListener::bind(("127.0.0.1", port)).is_ok() {
+            return SocketAddr::from(([127, 0, 0, 1], port));
+        }
+        return SocketAddr::from(([127, 0, 0, 1], 0));
+    }
+    let port = std::net::TcpListener::bind(("127.0.0.1", 0))
+        .ok()
+        .and_then(|listener| listener.local_addr().ok())
+        .map(|address| address.port())
+        .unwrap_or(0);
+    if port != 0 {
+        let _ = std::fs::write(&path, port.to_string());
+    }
+    SocketAddr::from(([127, 0, 0, 1], port))
+}
+
 /// Start the host, then build the window, menu, and tray.
 fn startup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
     let state = shell();
@@ -272,6 +304,7 @@ fn startup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
 
     let host_home = dsh_desktop::supervisor::default_host_home();
     let config = WebHostConfig::loopback(vendored_client_dir(), launch_token())
+        .bind(stable_bind(&data_dir))
         .with_host_home(host_home.clone())
         .with_sidecar(desktop_sidecar(app, host_home));
     let locale = state.locale;
@@ -782,5 +815,29 @@ mod tests {
     fn the_vendored_client_directory_is_the_repository_dist() {
         let directory = vendored_client_dir();
         assert!(directory.ends_with("vendor/dsh-frontend/dist"));
+    }
+}
+
+#[cfg(test)]
+mod stable_bind_tests {
+    use super::stable_bind;
+
+    #[test]
+    fn reuses_a_persisted_loopback_port() {
+        let directory = std::env::temp_dir().join(format!(
+            "dsh-stable-bind-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |value| value.as_nanos())
+        ));
+        std::fs::create_dir_all(&directory).expect("directory");
+        let first = stable_bind(&directory);
+        if first.port() != 0 {
+            assert_eq!(stable_bind(&directory).port(), first.port());
+            let written = std::fs::read_to_string(directory.join("host-port")).expect("port file");
+            assert_eq!(written, first.port().to_string());
+        }
+        std::fs::remove_dir_all(&directory).expect("cleanup");
     }
 }

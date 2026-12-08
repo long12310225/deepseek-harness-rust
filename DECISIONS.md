@@ -5028,3 +5028,21 @@ view remains flat (`GoalSnapshot` fields + rounds/timestamps/activation).
   no-route 404: the custom `{ method, payload }` body reaches the plugin route,
   while `forgePanel/revisit` still falls back to a `server-response`. This
   covers every plugin using `connection.fetch.register`.
+
+## D-249 - Keep one loopback origin so plugin WebView storage survives restarts
+
+- **Failure.** The desktop host bound port 0 (an ephemeral loopback port), so
+  every restart changed the page origin. Plugin UI state written to
+  `localStorage`/IndexedDB — the memory guide flag, CDP fold settings, and the
+  same pattern in other plugins — is scoped to the origin and therefore reset.
+  Server-side plugin data in `$DSH_HOME` already persisted, which made the
+  resets look plugin-specific.
+- **Origin.** The shell now persists one loopback port in its configuration
+  directory (`host-port`) and reuses it on later launches. If the stored port
+  is occupied the host falls back to an ephemeral port for that run without
+  overwriting the file. The launch-token cookie authority and WebView storage
+  origin are stable.
+- **Evidence.** Two consecutive launches reused port 46339 and left the port
+  file unchanged; a unit test checks the persisted port. Storage written under
+  older random origins is not migrated, so the first run after this change
+  starts those plugin pages fresh once; later restarts keep the state.
