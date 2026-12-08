@@ -219,6 +219,7 @@ pub fn run() {
             crate::commands::shortcuts_close_window,
             crate::commands::window_minimize,
             crate::commands::window_toggle_maximize,
+            crate::commands::window_start_dragging,
             crate::commands::window_set_fullscreen,
             crate::commands::window_close,
         ])

@@ -5062,3 +5062,17 @@ view remains flat (`GoalSnapshot` fields + rounds/timestamps/activation).
   file; the panel state reports both files and the expected additions.
   Ignored files and changes inside nested repositories/submodules remain
   outside the outer checkout by design.
+## D-251 - Drag the Linux titlebar out of a maximized window
+
+- **Failure.** The Linux custom titlebar relied on Tauri's
+  `data-tauri-drag-region`. That starts a compositor move, which does nothing
+  while the window is maximized; the persisted window state was
+  `maximized: true`, so the window could not be moved by dragging after a
+  restart.
+- **Handler.** The titlebar now performs the drag itself: on left mousedown it
+  reads `window_state`, unmaximizes when the window is maximized, then invokes
+  the new `window_start_dragging` command. Buttons and double-click keep their
+  existing actions.
+- **Evidence.** The desktop boot-script tests assert the drag handler and
+  command registration; the binary test suite (8) and the build pass. The
+  window can also still be restored with the built-in maximize button.
