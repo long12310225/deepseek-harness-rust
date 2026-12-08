@@ -264,26 +264,89 @@ async fn panel_state(cwd: Option<&str>) -> Value {
         .filter(|result| result.exit_code == Some(0))
         .map(|result| result.stdout.trim().to_owned())
         .filter(|commit| !commit.is_empty());
-    let files = match run(command(&["diff", "--numstat", "-z", "HEAD"])).await {
-        Ok(result) if result.exit_code == Some(0) => {
-            dsh_workspace_changes::parse_numstat(&result.stdout)
-                .unwrap_or_default()
-                .into_iter()
-                .map(|entry| {
-                    serde_json::json!({
-                        "path": entry.path,
-                        "additions": entry.added.max(0),
-                        "deletions": entry.deleted.max(0),
-                        "binary": entry.binary,
-                    })
-                })
-                .collect::<Vec<_>>()
+    let upstream = run(command(&["rev-parse", "--abbrev-ref", "@{u}"]))
+        .await
+        .ok()
+        .filter(|result| result.exit_code == Some(0))
+        .map(|result| result.stdout.trim().to_owned())
+        .filter(|value| !value.is_empty() && value != "HEAD");
+    let base_ref = match upstream {
+        Some(upstream) => Some(upstream),
+        None => {
+            let mut found = None;
+            for reference in ["origin/main", "origin/master"] {
+                if run(command(&["rev-parse", "--verify", reference]))
+                    .await
+                    .is_ok_and(|result| result.exit_code == Some(0))
+                {
+                    found = Some(reference.to_owned());
+                    break;
+                }
+            }
+            found
         }
-        _ => Vec::new(),
     };
-    let local = commit.as_ref().map(|commit| {
+    let base = match base_ref {
+        Some(reference) => run(command(&["merge-base", "HEAD", &reference]))
+            .await
+            .ok()
+            .filter(|result| result.exit_code == Some(0))
+            .map(|result| result.stdout.trim().to_owned())
+            .filter(|value| !value.is_empty()),
+        None => None,
+    };
+    let local_base = base.or_else(|| commit.clone());
+    let mut files = match &local_base {
+        Some(base) => match run(command(&["diff", "--numstat", "-z", base])).await {
+            Ok(result) if result.exit_code == Some(0) => {
+                dsh_workspace_changes::parse_numstat(&result.stdout)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|entry| {
+                        serde_json::json!({
+                            "path": entry.path,
+                            "additions": entry.added.max(0),
+                            "deletions": entry.deleted.max(0),
+                            "binary": entry.binary,
+                        })
+                    })
+                    .collect::<Vec<_>>()
+            }
+            _ => Vec::new(),
+        },
+        None => Vec::new(),
+    };
+    // The branch scope includes untracked files; `git diff` does not.
+    if let Ok(result) = run(command(&[
+        "ls-files",
+        "--others",
+        "--exclude-standard",
+        "-z",
+    ]))
+    .await
+        && result.exit_code == Some(0)
+    {
+        for path in result.stdout.split('\0').filter(|path| !path.is_empty()) {
+            let bytes = std::fs::read(std::path::Path::new(cwd).join(path)).unwrap_or_default();
+            let binary = bytes.contains(&0);
+            let additions = if binary {
+                0
+            } else {
+                i64::try_from(bytes.iter().filter(|byte| **byte == b'\n').count())
+                    .unwrap_or(i64::MAX)
+                    + i64::from(!bytes.is_empty() && !bytes.ends_with(b"\n"))
+            };
+            files.push(serde_json::json!({
+                "path": path,
+                "additions": additions,
+                "deletions": 0,
+                "binary": binary,
+            }));
+        }
+    }
+    let local = local_base.map(|base| {
         serde_json::json!({
-            "base": commit,
+            "base": base,
             "files": files,
         })
     });
@@ -597,5 +660,69 @@ impl dsh_web::BootRevisionSource for BridgeBootRevision {
             .and_then(Value::as_str)
             .map(str::to_owned)
             .ok_or_else(|| "client graph has no rev".to_owned())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::panel_state;
+    use std::path::Path;
+    use std::process::Command;
+
+    fn git(dir: &Path, args: &[&str]) {
+        let status = Command::new("git")
+            .current_dir(dir)
+            .args(args)
+            .status()
+            .expect("run git");
+        assert!(status.success(), "git {args:?}");
+    }
+
+    fn git_output(dir: &Path, args: &[&str]) -> String {
+        let output = Command::new("git")
+            .current_dir(dir)
+            .args(args)
+            .output()
+            .expect("run git");
+        assert!(output.status.success(), "git {args:?}");
+        String::from_utf8(output.stdout)
+            .expect("utf8")
+            .trim()
+            .to_owned()
+    }
+
+    #[tokio::test]
+    async fn panel_state_counts_untracked_and_branch_changes() {
+        let directory = tempfile::tempdir().expect("repo");
+        let cwd = directory.path();
+        git(cwd, &["init", "-q"]);
+        git(cwd, &["config", "user.email", "test@example.com"]);
+        git(cwd, &["config", "user.name", "Test"]);
+        std::fs::write(cwd.join("tracked.txt"), "one\n").expect("tracked");
+        git(cwd, &["add", "tracked.txt"]);
+        git(cwd, &["commit", "-qm", "initial"]);
+        let initial = git_output(cwd, &["rev-parse", "HEAD"]);
+        git(cwd, &["update-ref", "refs/remotes/origin/main", &initial]);
+        git(cwd, &["checkout", "-qb", "feature"]);
+        std::fs::write(cwd.join("tracked.txt"), "one\ntwo\n").expect("committed edit");
+        git(cwd, &["add", "tracked.txt"]);
+        git(cwd, &["commit", "-qm", "feature"]);
+        std::fs::write(cwd.join("tracked.txt"), "one\ntwo\nthree\n").expect("worktree edit");
+        std::fs::write(cwd.join("new.txt"), "a\nb\n").expect("untracked");
+
+        let state = panel_state(Some(cwd.to_str().expect("path"))).await;
+        assert_eq!(state["checkout"]["state"], "ready");
+        let files = state["local"]["files"].as_array().expect("files");
+        assert_eq!(files.len(), 2);
+        assert!(
+            files
+                .iter()
+                .any(|file| file["path"] == "new.txt" && file["additions"] == 2)
+        );
+        let tracked = files
+            .iter()
+            .find(|file| file["path"] == "tracked.txt")
+            .expect("tracked change");
+        assert_eq!(tracked["additions"], 2);
     }
 }
