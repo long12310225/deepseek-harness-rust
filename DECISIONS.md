@@ -5046,3 +5046,19 @@ view remains flat (`GoalSnapshot` fields + rounds/timestamps/activation).
   file unchanged; a unit test checks the persisted port. Storage written under
   older random origins is not migrated, so the first run after this change
   starts those plugin pages fresh once; later restarts keep the state.
+
+## D-250 - Count untracked and branch changes in the environment row
+
+- **Failure.** The Rust `forgePanel/follow` snapshot built `local` from
+  `git diff --numstat HEAD` alone. That sees tracked uncommitted edits but not
+  untracked files or commits made on the branch, so the environment area's
+  "本地变更" row could stay at 0 while the checkout had changes.
+- **Summary.** The panel now finds the branch base (upstream or
+  `origin/main`/`origin/master` merge-base, falling back to HEAD), diffs the
+  base against the working tree, and appends untracked non-ignored files with
+  their line counts. The local changes view still reads per-scope diffs through
+  `forgePanel/localDiff`.
+- **Evidence.** A test creates a branch commit, a worktree edit and an untracked
+  file; the panel state reports both files and the expected additions.
+  Ignored files and changes inside nested repositories/submodules remain
+  outside the outer checkout by design.
