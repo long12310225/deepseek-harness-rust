@@ -446,6 +446,8 @@ jobs:
   feed:
     needs: [plan, macos, linux, windows]
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -541,6 +543,23 @@ jobs:
             exit 1
           fi
           echo "::notice::publish_feed was requested. This repository configures no upload transport, so the feeds and installers are attached to this run as artifacts. The oracle publishes through its COS uploader after validating a completion record, deployment, target, filenames, sizes, and SHA-512 (docs/install.md, 'Publication')."
+      - name: Attach the Windows installer to the existing release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          tag="v${{ needs.plan.outputs.version }}"
+          if ! gh release view "$tag" >/dev/null 2>&1; then
+            echo "::warning::Release $tag does not exist; the Windows installer remains a workflow artifact."
+            exit 0
+          fi
+          if ! find artifacts/win-x64 -maxdepth 1 -type f \( -name '*-setup.exe' -o -name '*.msi' \) -print -quit | grep -q .; then
+            echo "::warning::No Windows NSIS/MSI installer was staged."
+            exit 0
+          fi
+          find artifacts/win-x64 -maxdepth 1 -type f \( -name '*-setup.exe' -o -name '*.msi' \) -print0 \
+            | xargs -0 -r gh release upload "$tag" --clobber
       - uses: actions/upload-artifact@v4
         with:
           name: release-${{ needs.plan.outputs.version }}-${{ needs.plan.outputs.channel }}

@@ -19,6 +19,7 @@ import { RpcError } from "./errors.js";
 import { CONFIG_RELOAD_EVENT, ProfileWatcher, parseWatchSettings, } from "./hot-reload.js";
 import { ErrorCodes, PROTOCOL_VERSION, } from "./protocol.js";
 import { PROFILE_PATCH_FILENAME, composeProfile, fingerprintProfile } from "./profile.js";
+import { LOOPBACK_HOSTS, requestRejection } from "./connection.js";
 import { WebServerService } from "./web-server.js";
 import { CommandsService, HostBridgeService, PluginError, ToolsService, createServiceProxy, thrownPluginError, } from "./services.js";
 /** Protocol metadata reported by `initialize`. */
@@ -160,9 +161,11 @@ export class PluginHost {
         // request before proxying it to this loopback server, so admit local
         // requests and publish loopback authorities for the market's same-origin
         // fence. Without this the gate answers 503 for every plugin route.
+        const trustedHosts = [...LOOPBACK_HOSTS];
         ctx.provide("connection", {
-            trustedHosts: ["127.0.0.1", "localhost"],
+            trustedHosts,
             admit: (_facts) => ({ peer: { kind: "browser", label: "dsh-rust" } }),
+            requestRejection: (facts) => requestRejection(facts, trustedHosts),
             fetch: {
                 register: (route) => web.register({
                     kind: route.kind ?? "exact",
