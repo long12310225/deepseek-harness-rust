@@ -156,14 +156,16 @@ pub fn run() {
         .deep_link
         .clone()
         .unwrap_or_else(|| dsh_desktop::deeplink::OPEN_URL.to_owned());
-    let instance = match LoopbackInstance::acquire_at_with(
-        dsh_desktop::single_instance::instance_port(&instance_identifier),
-        &wake,
-    ) {
+    let instance_port = dsh_desktop::single_instance::instance_port(&instance_identifier);
+    let instance = match LoopbackInstance::acquire_at_with(instance_port, &wake) {
         Ok(InstanceOwnership::Primary(instance)) => instance,
         Ok(InstanceOwnership::Secondary) => {
             // The primary process was woken and focuses its window; this
             // process owns no profile and quits, like the oracle's `false`.
+            // Say why: a silent exit looks like a broken launch.
+            eprintln!(
+                "dsh desktop: another instance is already running (instance port {instance_port}); this launch was forwarded to it"
+            );
             std::process::exit(0);
         }
         Err(error) => {
@@ -340,7 +342,16 @@ fn startup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         render_recovery(&outcome, state.locale);
         return Err("dsh desktop: the web host did not start".into());
     }
-    create_window(app)?;
+    if let Err(error) = create_window(app) {
+        let mut recovery = state
+            .recovery
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        eprintln!("dsh desktop: failed to create the window: {error}");
+        let outcome = recovery.report(&Failure::message(error.to_string()));
+        render_recovery(&outcome, state.locale);
+        std::process::exit(1);
+    }
     install_menu(app);
     install_tray(app);
     watch_host(Arc::clone(&supervisor));
@@ -495,6 +506,17 @@ fn create_window(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         builder = builder.icon(icon.clone())?;
     }
     let window = builder.build()?;
+    // `WebviewWindowBuilder::build` reports the creation request, not its
+    // result: when WebView2 fails, Tauri hands the error to `log` and returns a
+    // window whose dispatcher has no window behind it. Driving that handle
+    // silently leaves the process running headless, so probe a getter and treat
+    // an unreachable window as the startup failure it is.
+    if let Err(error) = window.is_visible() {
+        return Err(format!(
+            "dsh desktop: the application window could not be created (the webview runtime failed to start): {error}"
+        )
+        .into());
+    }
     // The COM hook belongs to the controller, so a rebuilt window must install
     // a new one; installing here covers the first window and every recreation.
     #[cfg(windows)]
@@ -730,11 +752,18 @@ pub fn save_window_state(app: &AppHandle) {
         return;
     };
     if let Err(error) = std::fs::create_dir_all(&directory) {
-        eprintln!("dsh desktop: could not save the window state: {error}");
+        eprintln!(
+            "dsh desktop: could not save the window state in {}: {error}",
+            directory.display()
+        );
         return;
     }
-    if let Err(error) = std::fs::write(directory.join(STATE_FILE), document) {
-        eprintln!("dsh desktop: could not save the window state: {error}");
+    let path = directory.join(STATE_FILE);
+    if let Err(error) = std::fs::write(&path, document) {
+        eprintln!(
+            "dsh desktop: could not save the window state to {}: {error}",
+            path.display()
+        );
     }
 }
 
