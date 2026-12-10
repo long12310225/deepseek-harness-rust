@@ -100,6 +100,13 @@ flowchart TB
 [dépendances Tauri Linux](https://tauri.app/start/prerequisites/) pour compiler l'app desktop.
 
 ```sh
+# Installation npm
+npm install -g dsh-cli-rust
+npm install -g dsh-desktop-app-rust
+dsh-desktop install
+```
+
+```sh
 # Workspace Rust et CLI
 cargo build --workspace
 cargo build -p dsh-cli --release        # target/release/dsh

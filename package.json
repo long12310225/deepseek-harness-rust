@@ -18,7 +18,9 @@
     "test:packaging": "node tests/run-all.mjs --only packaging",
     "package:deb": "bash scripts/package-linux.sh",
     "release:github": "bash scripts/publish-release.sh",
-    "dev:desktop-entry": "bash scripts/install-dev-desktop.sh"
+    "dev:desktop-entry": "bash scripts/install-dev-desktop.sh",
+    "test:npm": "node tests/npm/validate.mjs",
+    "release:npm": "node scripts/publish-npm.mjs"
   },
   "version": "1.0.0"
 }

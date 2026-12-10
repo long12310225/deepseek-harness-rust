@@ -56,6 +56,10 @@ try {
     session,
     'return { bar: document.getElementById("dsh-custom-titlebar") !== null, actions: Array.from(document.querySelectorAll("#dsh-custom-titlebar button")).map((element) => element.dataset.action), padding: getComputedStyle(document.body).paddingTop };',
   )
+  const brand = await read(
+    session,
+    'return (() => { const mark = document.querySelector(".hHd-Xa_brandMark, .hHd-Xa_railMark"); if (mark === null) return null; const rect = mark.getBoundingClientRect(); return { paths: mark.querySelectorAll("path").length, width: rect.width, height: rect.height }; })();',
+  )
 
   assert(title === 'DeepSeek Harness', `unexpected document title ${JSON.stringify(title)}`)
   assert(!text.includes('Failed to load plugins'), `the shell reported a plugin failure: ${text.slice(0, 800)}`)
@@ -70,6 +74,18 @@ try {
     `custom window controls missing: ${JSON.stringify(titlebar)}`,
   )
   assert(titlebar.padding === '36px', `custom titlebar clearance missing: ${JSON.stringify(titlebar)}`)
+  assert(
+    brand !== null && brand.paths > 0 && brand.width > 0 && brand.height > 0,
+    `the brand fish mark is missing: ${JSON.stringify(brand)}`,
+  )
+  await session.click('[data-sidebar-toggle]')
+  const rail = await waitUntil(
+    session,
+    'return (() => { const mark = document.querySelector(".hHd-Xa_railMark"); if (mark === null) return false; const rect = mark.getBoundingClientRect(); return mark.querySelectorAll("path").length > 0 && rect.width > 0 && rect.height > 0; })();',
+    5_000,
+  )
+  assert(rail === true, `the collapsed brand fish mark is missing: ${JSON.stringify(rail)}`)
+  await session.click('[data-sidebar-toggle]')
   await session.execute(
     'globalThis.dshDesktop.deviceInfo().then((value) => { globalThis.__dshDeviceInfo = value })',
   )
@@ -166,6 +182,7 @@ try {
 
   process.stdout.write(`${JSON.stringify({
     title,
+    brand,
     bootEntries,
     protocolVersion,
     native,

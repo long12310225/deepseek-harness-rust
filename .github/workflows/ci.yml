@@ -68,6 +68,8 @@ jobs:
           PY
       - name: Verify the release configuration
         run: bash scripts/verify-release.sh
+      - name: Validate the npm packages
+        run: node tests/npm/validate.mjs
       - name: Lint the packaging scripts
         run: |
           sudo apt-get update

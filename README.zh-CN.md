@@ -99,6 +99,13 @@ flowchart TB
 [Tauri Linux 依赖](https://tauri.app/start/prerequisites/)。
 
 ```sh
+# npm 安装
+npm install -g dsh-cli-rust
+npm install -g dsh-desktop-app-rust
+dsh-desktop install
+```
+
+```sh
 # Rust 工作区与 CLI
 cargo build --workspace
 cargo build -p dsh-cli --release        # target/release/dsh
@@ -115,6 +122,9 @@ cargo run --bin dsh-desktop-app
 ```
 
 ```sh
+# 交互式 CLI
+dsh
+
 # 无头任务
 dsh --profile headless "summarize this repository"
 

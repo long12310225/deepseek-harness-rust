@@ -10,7 +10,7 @@
 
 use crate::help::{LAUNCHER_HELP, PLUGIN_HELP};
 use std::io::{self, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// The profile templates the installation ships and auto-initializes on first
 /// use.
@@ -64,6 +64,11 @@ pub struct DumpConfigSchemaInvocation {
 pub enum Invocation {
     /// Boot a profile with the inner arguments.
     Profile(ProfileInvocation),
+    /// Run the interactive configuration wizard.
+    Setup {
+        /// Raw arguments after the `setup`/`--setup` token.
+        args: Vec<String>,
+    },
     /// Forward arguments to pnpm inside a profile directory.
     Plugin(PluginInvocation),
     /// Print a composed profile tree and exit.
@@ -86,6 +91,12 @@ pub enum BootableProfile {
     Sdk,
     /// The same app under its minimal bundle name.
     SdkMinimal,
+    /// The browser web UI.
+    Web,
+    /// The ACP app host.
+    Acp,
+    /// The interactive terminal UI.
+    Tui,
 }
 
 /// Why a profile exists but cannot be booted by this build.
@@ -145,6 +156,16 @@ pub fn parse(
 ) -> io::Result<Invocation> {
     if argv.first().map(String::as_str) == Some("plugin") {
         return parse_plugin(&argv[1..], out, err);
+    }
+    // `dsh setup` and `dsh --setup` run the configuration wizard directly and
+    // never boot a profile.
+    if matches!(
+        argv.first().map(String::as_str),
+        Some("setup") | Some("--setup")
+    ) {
+        return Ok(Invocation::Setup {
+            args: argv[1..].to_vec(),
+        });
     }
     // `dsh <name>` abbreviates `dsh --profile <name>`.
     let expanded: Vec<String> = match argv.first() {
@@ -242,6 +263,13 @@ pub fn parse(
         break;
     }
 
+    let profile = profile.or_else(|| {
+        if argv.is_empty() {
+            Some("tui".to_owned())
+        } else {
+            None
+        }
+    });
     let Some(profile) = profile else {
         if args
             .iter()
@@ -391,31 +419,78 @@ pub fn resolve_profile(profile: &str) -> Result<ProfileResolution, ProfileError>
         "headless" => Ok(ProfileResolution::Supported(BootableProfile::Headless)),
         "sdk" => Ok(ProfileResolution::Supported(BootableProfile::Sdk)),
         "sdk-minimal" => Ok(ProfileResolution::Supported(BootableProfile::SdkMinimal)),
-        // `acp` and `web` are shipped templates whose bundle layers mount the
-        // Cordis profile host, which this build does not provide yet (Wave 7).
+        // The interactive terminal app is not a shipped Cordis template; it is
+        // implemented natively by this build.
+        "tui" | "cli" => Ok(ProfileResolution::Supported(BootableProfile::Tui)),
+        "web" => Ok(ProfileResolution::Supported(BootableProfile::Web)),
+        "acp" => Ok(ProfileResolution::Supported(BootableProfile::Acp)),
         name if SHIPPED_PROFILES.contains(&name) => {
             Ok(ProfileResolution::Unsupported(UnsupportedProfile {
                 profile: name.to_owned(),
             }))
         }
-        // A custom profile exists once `dsh plugin` initialized it; booting it
-        // still needs the Cordis host.
+        // A custom profile exists once `dsh plugin` initialized it. Its bundle
+        // selection names the app host it can boot.
         name => {
             let home = dsh_home().ok_or(ProfileError::HomeUnavailable)?;
-            if home
-                .join("profiles")
-                .join(name)
-                .join("package.json")
-                .is_file()
-            {
-                Ok(ProfileResolution::Unsupported(UnsupportedProfile {
-                    profile: name.to_owned(),
-                }))
-            } else {
-                Err(ProfileError::NotFound(name.to_owned()))
+            let dir = home.join("profiles").join(name);
+            if !dir.join("package.json").is_file() {
+                return Err(ProfileError::NotFound(name.to_owned()));
             }
+            Ok(custom_profile_resolution(&dir, name))
         }
     }
+}
+
+fn custom_profile_resolution(dir: &Path, name: &str) -> ProfileResolution {
+    let Ok(text) = std::fs::read_to_string(dir.join("package.json")) else {
+        return ProfileResolution::Unsupported(UnsupportedProfile {
+            profile: name.to_owned(),
+        });
+    };
+    let Ok(manifest) = serde_json::from_str::<serde_json::Value>(&text) else {
+        return ProfileResolution::Unsupported(UnsupportedProfile {
+            profile: name.to_owned(),
+        });
+    };
+    let bundles: Vec<&str> = manifest
+        .get("dsh")
+        .and_then(|dsh| dsh.get("profile"))
+        .and_then(|profile| profile.get("bundles"))
+        .and_then(serde_json::Value::as_array)
+        .map(|bundles| {
+            bundles
+                .iter()
+                .filter_map(serde_json::Value::as_str)
+                .collect()
+        })
+        .unwrap_or_default();
+    let kind = if bundles.iter().any(|bundle| bundle.contains("dsh-web-app")) {
+        Some(BootableProfile::Web)
+    } else if bundles.iter().any(|bundle| bundle.contains("dsh-headless")) {
+        Some(BootableProfile::Headless)
+    } else if bundles
+        .iter()
+        .any(|bundle| bundle.contains("dsh-sdk-minimal"))
+    {
+        Some(BootableProfile::SdkMinimal)
+    } else if bundles.iter().any(|bundle| bundle.contains("dsh-sdk-app")) {
+        Some(BootableProfile::Sdk)
+    } else if bundles.iter().any(|bundle| bundle.contains("dsh-acp-app")) {
+        Some(BootableProfile::Acp)
+    } else if bundles.iter().any(|bundle| bundle.contains("tui")) {
+        Some(BootableProfile::Tui)
+    } else {
+        None
+    };
+    kind.map_or_else(
+        || {
+            ProfileResolution::Unsupported(UnsupportedProfile {
+                profile: name.to_owned(),
+            })
+        },
+        ProfileResolution::Supported,
+    )
 }
 
 /// Resolve `$DSH_HOME`, defaulting to `~/.dsh` like the oracle.
@@ -472,7 +547,7 @@ fn usage(err: &mut dyn Write, message: &str) -> io::Result<Invocation> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::help::{HEADLESS_HELP, SDK_HELP, SDK_MINIMAL_HELP};
+    use crate::help::{HEADLESS_HELP, SDK_HELP, SDK_MINIMAL_HELP, SETUP_HELP, TUI_HELP};
 
     fn parse_rendered(argv: &[&str]) -> (Invocation, String, String) {
         let argv: Vec<String> = argv.iter().map(|value| (*value).to_owned()).collect();
@@ -512,11 +587,18 @@ mod tests {
     }
 
     #[test]
-    fn no_arguments_requires_a_profile() {
+    fn no_arguments_boots_the_interactive_terminal() {
         let (invocation, out, err) = parse_rendered(&[]);
-        assert_eq!(invocation, Invocation::Exit { code: 1 });
+        assert_eq!(
+            invocation,
+            Invocation::Profile(ProfileInvocation {
+                profile: "tui".to_owned(),
+                patches: Vec::new(),
+                args: Vec::new(),
+            })
+        );
         assert_eq!(out, "");
-        assert_eq!(err, "error: --profile <name> is required\n");
+        assert_eq!(err, "");
     }
 
     #[test]
@@ -682,6 +764,48 @@ mod tests {
     }
 
     #[test]
+    fn custom_profiles_route_by_their_bundle_app() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let dir = temp.path().join("profiles/custom");
+        std::fs::create_dir_all(&dir).expect("profile");
+        for (bundles, expected) in [
+            (
+                serde_json::json!(["@deepseek-ai/dsh-base", "@deepseek-ai/dsh-web-app"]),
+                ProfileResolution::Supported(BootableProfile::Web),
+            ),
+            (
+                serde_json::json!(["@deepseek-ai/dsh-base", "@deepseek-ai/dsh-headless"]),
+                ProfileResolution::Supported(BootableProfile::Headless),
+            ),
+            (
+                serde_json::json!(["@deepseek-ai/dsh-base", "@deepseek-ai/dsh-sdk-app"]),
+                ProfileResolution::Supported(BootableProfile::Sdk),
+            ),
+            (
+                serde_json::json!(["@deepseek-ai/dsh-base", "@deepseek-ai/dsh-sdk-minimal"]),
+                ProfileResolution::Supported(BootableProfile::SdkMinimal),
+            ),
+            (
+                serde_json::json!(["@deepseek-ai/dsh-base", "my-tui-app"]),
+                ProfileResolution::Supported(BootableProfile::Tui),
+            ),
+            (
+                serde_json::json!(["@deepseek-ai/dsh-base"]),
+                ProfileResolution::Unsupported(UnsupportedProfile {
+                    profile: "custom".to_owned(),
+                }),
+            ),
+        ] {
+            std::fs::write(
+                dir.join("package.json"),
+                serde_json::json!({"dsh": {"profile": {"bundles": bundles}}}).to_string(),
+            )
+            .expect("manifest");
+            assert_eq!(custom_profile_resolution(&dir, "custom"), expected);
+        }
+    }
+
+    #[test]
     fn shipped_profiles_resolve_without_a_home_directory() {
         assert_eq!(
             resolve_profile("headless").expect("headless"),
@@ -695,11 +819,198 @@ mod tests {
             resolve_profile("sdk-minimal").expect("sdk-minimal"),
             ProfileResolution::Supported(BootableProfile::SdkMinimal)
         );
+        assert_eq!(
+            resolve_profile("web").expect("web"),
+            ProfileResolution::Supported(BootableProfile::Web)
+        );
+    }
+
+    #[test]
+    fn dump_config_selections_parse() {
+        let (invocation, _, _) = parse_rendered(&["--profile", "headless", "--dump-config"]);
+        assert_eq!(
+            invocation,
+            Invocation::DumpConfig(DumpConfigInvocation {
+                profile: "headless".to_owned(),
+                default_only: false,
+                patches: Vec::new(),
+            })
+        );
+
+        let (invocation, _, _) = parse_rendered(&[
+            "--profile",
+            "headless",
+            "--dump-config",
+            "--patch",
+            "one.yml",
+            "--patch",
+            "two.yml",
+        ]);
+        assert_eq!(
+            invocation,
+            Invocation::DumpConfig(DumpConfigInvocation {
+                profile: "headless".to_owned(),
+                default_only: false,
+                patches: vec!["one.yml".to_owned(), "two.yml".to_owned()],
+            })
+        );
+
+        let (invocation, _, _) =
+            parse_rendered(&["--profile", "headless", "--dump-default-config"]);
+        assert_eq!(
+            invocation,
+            Invocation::DumpConfig(DumpConfigInvocation {
+                profile: "headless".to_owned(),
+                default_only: true,
+                patches: Vec::new(),
+            })
+        );
+
+        let (invocation, _, _) = parse_rendered(&[
+            "--profile",
+            "headless",
+            "--dump-config-schema",
+            "--patch",
+            "one.yml",
+        ]);
+        assert_eq!(
+            invocation,
+            Invocation::DumpConfigSchema(DumpConfigSchemaInvocation {
+                profile: "headless".to_owned(),
+                patches: vec!["one.yml".to_owned()],
+            })
+        );
+    }
+
+    #[test]
+    fn dump_config_rejects_ambiguous_combinations() {
+        let (invocation, _, err) = parse_rendered(&[
+            "--profile",
+            "headless",
+            "--dump-config",
+            "--dump-config-schema",
+        ]);
+        assert_eq!(invocation, Invocation::Exit { code: 1 });
+        assert_eq!(
+            err,
+            "error: --dump-config, --dump-default-config, and --dump-config-schema are mutually exclusive\n"
+        );
+
+        let (invocation, _, err) = parse_rendered(&[
+            "--profile",
+            "headless",
+            "--dump-default-config",
+            "--patch",
+            "one.yml",
+        ]);
+        assert_eq!(invocation, Invocation::Exit { code: 1 });
+        assert_eq!(
+            err,
+            "error: --dump-default-config prints the bundle layers and takes no --patch\n"
+        );
+
+        let (invocation, _, err) =
+            parse_rendered(&["--profile", "headless", "--dump-config", "task"]);
+        assert_eq!(invocation, Invocation::Exit { code: 1 });
+        assert_eq!(
+            err,
+            "error: config dumps take no app arguments, got \"task\"\n"
+        );
+    }
+
+    #[test]
+    fn profile_equals_syntax_and_setup_parse() {
+        let (invocation, _, _) = parse_rendered(&["--profile=headless", "--help"]);
+        assert_eq!(
+            invocation,
+            Invocation::Profile(ProfileInvocation {
+                profile: "headless".to_owned(),
+                patches: Vec::new(),
+                args: vec!["--help".to_owned()],
+            })
+        );
+
+        let (invocation, _, _) = parse_rendered(&["setup", "--local"]);
+        assert_eq!(
+            invocation,
+            Invocation::Setup {
+                args: vec!["--local".to_owned()],
+            }
+        );
+        let (invocation, _, _) = parse_rendered(&["--setup"]);
+        assert_eq!(invocation, Invocation::Setup { args: Vec::new() });
+    }
+
+    #[test]
+    fn terminal_profile_aliases_are_bootable() {
+        for name in ["tui", "cli"] {
+            assert_eq!(
+                resolve_profile(name).expect("terminal profile"),
+                ProfileResolution::Supported(BootableProfile::Tui)
+            );
+        }
+    }
+
+    #[test]
+    fn plugin_equals_syntax_and_passthrough_parse() {
+        let (invocation, _, _) = parse_rendered(&["plugin", "--profile=web", "add", "left-pad"]);
+        assert_eq!(
+            invocation,
+            Invocation::Plugin(PluginInvocation {
+                profile: "web".to_owned(),
+                args: vec!["add".to_owned(), "left-pad".to_owned()],
+            })
+        );
+
+        let (invocation, _, _) =
+            parse_rendered(&["plugin", "--profile", "web", "--", "--filter", "x"]);
+        assert_eq!(
+            invocation,
+            Invocation::Plugin(PluginInvocation {
+                profile: "web".to_owned(),
+                args: vec!["--filter".to_owned(), "x".to_owned()],
+            })
+        );
+    }
+
+    #[test]
+    fn plugin_rejects_empty_and_desktop_profiles() {
+        let (invocation, _, err) = parse_rendered(&["plugin", "--profile", "", "add", "x"]);
+        assert_eq!(invocation, Invocation::Exit { code: 1 });
+        assert_eq!(err, "error: --profile needs a name\n");
+
+        let (invocation, _, err) = parse_rendered(&["plugin", "--profile", "desktop", "add", "x"]);
+        assert_eq!(invocation, Invocation::Exit { code: 1 });
+        assert_eq!(
+            err,
+            "error: profile \"desktop\" is managed exclusively by the Electron application\n"
+        );
+    }
+
+    #[test]
+    fn from_default_profile_parses() {
+        let (invocation, _, _) =
+            parse_rendered(&["--profile", "custom", "--from-default-profile", "web"]);
+        assert_eq!(
+            invocation,
+            Invocation::Profile(ProfileInvocation {
+                profile: "custom".to_owned(),
+                patches: Vec::new(),
+                args: Vec::new(),
+            })
+        );
     }
 
     #[test]
     fn every_help_text_ends_with_exactly_one_blank_line() {
-        for text in [LAUNCHER_HELP, HEADLESS_HELP, SDK_HELP, SDK_MINIMAL_HELP] {
+        for text in [
+            LAUNCHER_HELP,
+            HEADLESS_HELP,
+            SDK_HELP,
+            SDK_MINIMAL_HELP,
+            TUI_HELP,
+            SETUP_HELP,
+        ] {
             assert!(
                 text.ends_with("\n\n"),
                 "help text lacks a trailing blank line"

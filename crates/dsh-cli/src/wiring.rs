@@ -75,6 +75,9 @@ pub const OFFICE_OUTPUT_DIR_ENV: &str = "DSH_OFFICE_OUTPUT_DIR";
 /// Environment variable selecting whether rendered images are exposed.
 pub const OFFICE_IMAGES_ENV: &str = "DSH_OFFICE_IMAGES";
 
+/// Whether the PTC `run_code` tool is mounted.
+pub const PTC_ENV: &str = "DSH_PTC";
+
 /// The sandbox seam the `bash` tool mounts.
 ///
 /// A confined preset mounts all three: the provider wraps the command, the
@@ -191,6 +194,8 @@ pub struct SurfaceSelection {
     pub office_output_dir: std::path::PathBuf,
     /// Whether render returns image attachments rather than refusing.
     pub office_images: bool,
+    /// Whether the PTC `run_code` tool is mounted.
+    pub ptc: bool,
 }
 
 impl SurfaceSelection {
@@ -257,6 +262,11 @@ impl SurfaceSelection {
             Err(error) => return Err(format!("{OFFICE_IMAGES_ENV}: {error}")),
             Ok(value) => parse_image_mode(Some(&value))?,
         };
+        let ptc = match std::env::var(PTC_ENV) {
+            Err(std::env::VarError::NotPresent) => false,
+            Err(error) => return Err(format!("{PTC_ENV}: {error}")),
+            Ok(value) => parse_switch(PTC_ENV, Some(&value))?,
+        };
         Ok(Self {
             team_enabled: team_enabled_from_env()?,
             compaction_window,
@@ -266,6 +276,7 @@ impl SurfaceSelection {
             office_tools,
             office_output_dir,
             office_images,
+            ptc,
         })
     }
 }
@@ -394,6 +405,28 @@ pub async fn compose_selected(
     }
 
     let registry = Arc::new(registry);
+    if selection.ptc {
+        let node = std::env::var_os("DSH_NODE").map_or_else(
+            || std::path::PathBuf::from("node"),
+            std::path::PathBuf::from,
+        );
+        let runtime = Arc::new(
+            dsh_ptc::NodePtcRuntime::new(dsh_ptc::NodePtcConfig {
+                node_executable: node,
+                ..dsh_ptc::NodePtcConfig::default()
+            })
+            .map_err(|error| format!("ptc-runtime-node: {error}"))?,
+        );
+        let tool = dsh_ptc::RunCodeTool::new(
+            runtime,
+            Arc::clone(&registry),
+            Arc::clone(&request.pipeline),
+            dsh_ptc::PtcCallLimits::default(),
+        )?;
+        registry
+            .register(Arc::new(tool))
+            .map_err(|error| format!("run_code: {error}"))?;
+    }
     slot.publish(Arc::clone(&registry))
         .map_err(|_| "the tool registry was published twice".to_owned())?;
     let bridge_task = match (&request.bridge, bridge_updates) {
@@ -1169,6 +1202,34 @@ mod tests {
         .err()
         .expect("relative output directory");
         assert!(error.contains("absolute"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn ptc_mounts_run_code_when_selected() {
+        let agent = dsh_agent::Agent::new(
+            dsh_agent::AgentId::new("root"),
+            SessionStore::new(dsh_session::SessionHeader::new(
+                SessionId::new("root-session"),
+                1,
+            )),
+        );
+        let adapter = || {
+            Arc::new(dsh_llm_replay::ReplayAdapter::new(
+                "replay",
+                text_script("unused"),
+            ))
+        };
+        let surface = compose_selected(
+            request(&agent, adapter()),
+            SurfaceSelection {
+                ptc: true,
+                ..SurfaceSelection::default()
+            },
+        )
+        .await
+        .expect("compose ptc");
+        assert!(surface.registry.names().contains(&"run_code".to_owned()));
+        surface.dispose().await;
     }
 
     #[tokio::test]

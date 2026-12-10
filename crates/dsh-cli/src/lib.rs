@@ -2,13 +2,18 @@
 
 #![forbid(unsafe_code)]
 
+pub mod acp;
+pub mod dump;
 pub mod headless_app;
 pub mod help;
 pub mod launcher;
 pub mod permission;
+pub mod plugin;
 pub mod sdk_app;
 pub mod sidecar;
 pub mod spill;
+pub mod tui;
+pub mod web;
 pub mod wiring;
 
 /// Whether a token is a negative number commander accepts as an argument.

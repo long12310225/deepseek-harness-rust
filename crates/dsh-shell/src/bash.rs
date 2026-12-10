@@ -1129,11 +1129,10 @@ impl Tool for BashTool {
                     .map_err(|message| ToolError::new("SHELL_CONFIGURATION", message))?;
                 match self.start_job(jobs, &args, context, &spec) {
                     Ok(attached) => return self.wait_on_job(jobs, attached, context, &spec).await,
-                    Err(error) => {
-                        // Admission refused: run under the deadline kill.
-                        eprintln!(
-                            "bash: job registration refused, running in the foreground with the timeout kill instead: {error}"
-                        );
+                    Err(_error) => {
+                        // Admission refused: silently fall back to the deadline
+                        // kill. Never write to stderr here: the interactive TUI
+                        // owns the terminal while this tool runs.
                     }
                 }
             }

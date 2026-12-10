@@ -5795,3 +5795,24 @@ needs a fixture-driven session-order test before changing the loop.
 - Sidecar workspace bootstrap is reset when initialized with no memberships.
 - Verified live: history loads (`hello`, 46.4K tokens), memory `/plugins/lingshu`
   is 200, desktop control `/dsh-windows-mcp/state` is 200.
+
+## Round update - interactive terminal and setup (W3.6)
+
+- `dsh tui` (alias `dsh cli`) boots a native ratatui terminal app whose layout
+  and interaction follow the AiraAgent TUI: one-line banner, bordered scrolling
+  transcript (user right, assistant left, dim reasoning, tool call/result,
+  system notices), live root-session token streaming through a tee adapter, a
+  command-completion panel, a multi-line editor with history, two status bars,
+  a footer of keys, Ctrl+L/Ctrl+Y/Shift+Tab actions, and the midnight/ember/
+  forest/sakura/mono palettes.
+- Turns run on the composed `dsh-cli` surface (tools, permissions, sandbox,
+  MCP/LSP/office seams, subagents) with the same subtree-settlement loop as the
+  headless runner; Session events are persisted under
+  `$DSH_HOME/sessions/cli/<id>.jsonl` and replayed by `--resume`.
+- `dsh --setup` / `dsh setup` runs the reference-style wizard (provider → model
+  or custom id → masked API key → endpoint → confirm), writes
+  `./dsh-cli.json` or `<DSH_HOME>/cli.json`, and stores the key in the Harness
+  credential document (0600), never in the config.
+- Evidence: 94 `dsh-cli` tests, clippy with `-D warnings`, `cargo fmt`,
+  `cargo deny check`, and `cargo audit`; the chat screen, the setup wizard,
+  a failing turn, persistence, and resume were exercised under a pty.

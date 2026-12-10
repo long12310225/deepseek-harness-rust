@@ -100,6 +100,13 @@ flowchart TB
 ビルドする場合は [Tauri Linux 依存パッケージ](https://tauri.app/start/prerequisites/)。
 
 ```sh
+# npm インストール
+npm install -g dsh-cli-rust
+npm install -g dsh-desktop-app-rust
+dsh-desktop install
+```
+
+```sh
 # Rust ワークスペースと CLI
 cargo build --workspace
 cargo build -p dsh-cli --release        # target/release/dsh

@@ -5,6 +5,23 @@ application, and the `dsh://` URL scheme registration that lets a link open the
 application. Each section states what the repository configures and what a real
 builder must still do.
 
+## npm
+
+The published npm names are `dsh-cli-rust` and `dsh-desktop-app-rust`:
+
+```sh
+npm install -g dsh-cli-rust
+dsh --version
+
+npm install -g dsh-desktop-app-rust
+dsh-desktop install
+dsh-desktop
+```
+
+The registry rejects `dsh-cli` as too similar to the existing `dshcli` package,
+and the `@dsh-rust` scope does not exist, so the fallback names are unscoped.
+See [npm.md](npm.md) for the package layout and the release workflow.
+
 ## Command-line tool
 
 Build it from the workspace:
@@ -13,7 +30,8 @@ Build it from the workspace:
 cargo build -p dsh-cli --release        # target/release/dsh
 ```
 
-`dsh` is one binary with profiles: `dsh --profile headless "task"`,
+`dsh` with no arguments starts the interactive terminal UI. The same binary
+also has explicit profiles: `dsh --profile headless "task"`,
 `dsh --profile sdk`, `dsh --profile web`, plus `dsh plugin --profile <name>`.
 `dsh --version` prints the version.
 

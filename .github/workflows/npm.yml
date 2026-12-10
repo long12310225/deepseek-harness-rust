@@ -1,0 +1,253 @@
+name: npm
+
+on:
+  workflow_run:
+    workflows: ["release"]
+    types: [completed]
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to publish (semver, without the v prefix)"
+        type: string
+        required: true
+      dist_tag:
+        description: "npm dist-tag"
+        type: choice
+        options: [latest, next]
+        default: latest
+      publish:
+        description: "Publish to registry.npmjs.org (otherwise stage only)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: npm-${{ github.event.workflow_run.head_sha || github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: "1"
+
+jobs:
+  plan:
+    if: >
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       startsWith(github.event.workflow_run.head_branch, 'v'))
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.release.outputs.version }}
+      tag: ${{ steps.release.outputs.tag }}
+      ref: ${{ steps.release.outputs.ref }}
+      dist_tag: ${{ steps.release.outputs.dist_tag }}
+      publish: ${{ steps.release.outputs.publish }}
+    steps:
+      - name: Resolve the release version
+        id: release
+        shell: bash
+        run: |
+          set -eu
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            version="${{ inputs.version }}"
+            ref="${{ github.sha }}"
+            publish="${{ inputs.publish }}"
+            requested_tag="${{ inputs.dist_tag }}"
+          else
+            version="${{ github.event.workflow_run.head_branch }}"
+            ref="${{ github.event.workflow_run.head_sha }}"
+            publish=true
+            requested_tag=
+          fi
+          version="${version#refs/tags/}"
+          version="${version#v}"
+          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
+            echo "::error::'$version' is not a semantic version"
+            exit 1
+          fi
+          if [ -n "$requested_tag" ]; then
+            dist_tag="$requested_tag"
+          elif printf '%s' "$version" | grep -q -- '-'; then
+            dist_tag=next
+          else
+            dist_tag=latest
+          fi
+          {
+            echo "version=$version"
+            echo "tag=v$version"
+            echo "ref=$ref"
+            echo "dist_tag=$dist_tag"
+            echo "publish=$publish"
+          } >> "$GITHUB_OUTPUT"
+
+  cli:
+    needs: plan
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: x86_64-unknown-linux-musl
+            platform: linux-x64
+            builder: cross
+          - os: ubuntu-24.04
+            target: aarch64-unknown-linux-musl
+            platform: linux-arm64
+            builder: cross
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            platform: darwin-x64
+            builder: cargo
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            platform: darwin-arm64
+            builder: cargo
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            platform: win32-x64
+            builder: cargo
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.ref }}
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - name: Install cross
+        if: matrix.builder == 'cross'
+        run: cargo install cross --locked
+      - name: Build the CLI and web host
+        shell: bash
+        run: |
+          set -eu
+          builder="${{ matrix.builder }}"
+          "$builder" build -p dsh-cli --release --target "${{ matrix.target }}"
+          "$builder" build -p dsh-web-host --release --target "${{ matrix.target }}"
+      - name: Build the Windows sandbox runner
+        if: matrix.platform == 'win32-x64'
+        shell: bash
+        run: |
+          set -eu
+          cargo build -p dsh-sandbox --bin windows-acl-run --release \
+            --target "${{ matrix.target }}"
+      - name: Stage the platform package
+        shell: bash
+        run: |
+          set -eu
+          args=(cli-platform
+            --platform "${{ matrix.platform }}"
+            --target "${{ matrix.target }}"
+            --version "${{ needs.plan.outputs.version }}"
+            --dest dist/npm)
+          if [ "${{ matrix.platform }}" = "win32-x64" ]; then
+            args+=(--binary "target/${{ matrix.target }}/release/dsh.exe")
+            args+=(--acl-run "target/${{ matrix.target }}/release/windows-acl-run.exe")
+            args+=(--web-host "target/${{ matrix.target }}/release/dsh-web-host.exe")
+          else
+            args+=(--web-host "target/${{ matrix.target }}/release/dsh-web-host")
+          fi
+          node scripts/stage-npm.mjs "${args[@]}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: npm-cli-${{ matrix.platform }}
+          path: dist/npm/dsh-cli-${{ matrix.platform }}
+          if-no-files-found: error
+          retention-days: 14
+
+  desktop:
+    needs: plan
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: mac-arm64
+            platform: darwin-arm64
+          - target: mac-x64
+            platform: darwin-x64
+          - target: win-x64
+            platform: win32-x64
+          - target: linux-x64
+            platform: linux-x64
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.ref }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: Download the signed desktop installers
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -eu
+          tag="${{ needs.plan.outputs.tag }}"
+          out="artifacts/${{ matrix.target }}"
+          mkdir -p "$out"
+          case "${{ matrix.target }}" in
+            mac-*) patterns=(--pattern '*.app.tar.gz' --pattern '*.dmg') ;;
+            win-*) patterns=(--pattern '*-setup.exe') ;;
+            linux-*) patterns=(--pattern '*.deb' --pattern '*.AppImage') ;;
+          esac
+          gh release download "$tag" "${patterns[@]}" --dir "$out" --clobber
+          find "$out" -type f -printf '%P %s\n' | sort
+      - name: Stage the platform package
+        shell: bash
+        run: |
+          set -eu
+          node scripts/stage-npm.mjs desktop-platform \
+            --platform "${{ matrix.platform }}" \
+            --version "${{ needs.plan.outputs.version }}" \
+            --artifacts "artifacts/${{ matrix.target }}" \
+            --dest dist/npm
+      - uses: actions/upload-artifact@v4
+        with:
+          name: npm-desktop-${{ matrix.platform }}
+          path: dist/npm/desktop-${{ matrix.platform }}
+          if-no-files-found: error
+          retention-days: 14
+
+  publish:
+    needs: [plan, cli, desktop]
+    if: needs.plan.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.plan.outputs.ref }}
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist/npm
+          merge-multiple: true
+      - name: Stage the main packages
+        shell: bash
+        run: |
+          set -eu
+          node scripts/stage-npm.mjs cli-main --version "${{ needs.plan.outputs.version }}" --dest dist/npm
+          node scripts/stage-npm.mjs desktop-main --version "${{ needs.plan.outputs.version }}" --dest dist/npm
+      - name: Configure npm authentication
+        shell: bash
+        env:
+          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          set -eu
+          if [ -n "${NPM_TOKEN:-}" ]; then
+            npm config set //registry.npmjs.org/:_authToken "$NPM_TOKEN"
+          fi
+      - name: Publish
+        shell: bash
+        run: |
+          set -eu
+          node scripts/publish-npm.mjs \
+            --dest dist/npm \
+            --tag "${{ needs.plan.outputs.dist_tag }}" \
+            --skip-published \
+            --provenance

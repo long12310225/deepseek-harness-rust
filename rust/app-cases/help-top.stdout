@@ -22,6 +22,7 @@ Options:
                                  or --patch overlays and exit
 
 Examples:
+  dsh                                       start the interactive terminal UI
   dsh web                                   boot the web profile (same as: dsh --profile web)
   dsh rescue --from-default-profile web
                                             recreate rescue from the shipped web template, then boot it

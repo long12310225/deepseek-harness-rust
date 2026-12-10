@@ -100,6 +100,13 @@ flowchart TB
 [Tauri Linux 의존성](https://tauri.app/start/prerequisites/).
 
 ```sh
+# npm 설치
+npm install -g dsh-cli-rust
+npm install -g dsh-desktop-app-rust
+dsh-desktop install
+```
+
+```sh
 # Rust 워크스페이스와 CLI
 cargo build --workspace
 cargo build -p dsh-cli --release        # target/release/dsh
