@@ -59,11 +59,17 @@ where
     true
 }
 
-/// First port of the ephemeral range the instance socket draws from.
-pub const INSTANCE_PORT_START: u16 = 49_152;
+/// First port of the range the instance socket draws from.
+///
+/// The owner socket deliberately stays outside the Windows ephemeral range
+/// (49152–65535). Inside it, any unrelated outbound connection can transiently
+/// hold the hashed port; [`LoopbackInstance::acquire_at_with`] reads
+/// `AddrInUse` as "another instance owns the shell", so the collision would be
+/// misreported as a second launch and the process would quit with no window.
+pub const INSTANCE_PORT_START: u16 = 28_100;
 
-/// Last port of the ephemeral range the instance socket draws from.
-pub const INSTANCE_PORT_END: u16 = 65_535;
+/// Last port of the range the instance socket draws from.
+pub const INSTANCE_PORT_END: u16 = 28_999;
 
 /// Port span the identifier hashes into.
 const INSTANCE_PORT_SPAN: u16 = INSTANCE_PORT_END - INSTANCE_PORT_START + 1;
@@ -180,7 +186,7 @@ pub fn notify_primary(port: u16, link: &str) -> io::Result<()> {
 
 /// The deterministic owner port of one application identifier.
 ///
-/// The same identifier always resolves to the same ephemeral-range port, so two
+/// The same identifier always resolves to the same owned-range port, so two
 /// processes of one installation collide on the bind by design while unrelated
 /// applications do not share an accidental lock.
 #[must_use]
@@ -258,7 +264,7 @@ mod tests {
     }
 
     #[test]
-    fn instance_port_is_stable_and_inside_the_ephemeral_range() {
+    fn instance_port_is_stable_and_outside_the_ephemeral_range() {
         let first = instance_port("ai.deepseek.harness.rust");
         assert_eq!(first, instance_port("ai.deepseek.harness.rust"));
         assert_ne!(first, instance_port("ai.deepseek.harness.other"));
@@ -267,6 +273,12 @@ mod tests {
             assert!(
                 (INSTANCE_PORT_START..=INSTANCE_PORT_END).contains(&port),
                 "{port}"
+            );
+            // The Windows dynamic range must never own the lock: an unrelated
+            // outbound connection there would look like another instance.
+            assert!(
+                !(49_152..=65_535).contains(&port),
+                "{port} is in the Windows ephemeral range"
             );
         }
     }
