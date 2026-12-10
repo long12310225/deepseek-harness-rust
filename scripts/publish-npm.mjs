@@ -93,14 +93,6 @@ Options:
     ? new Set(parsed.values.only)
     : undefined
 
-  for (const name of EXPECTED) {
-    if (requested !== undefined && !requested.has(name)) continue
-    if (!byName.has(name)) fail(`missing staged package ${name}`)
-  }
-  for (const name of requested ?? []) {
-    if (!EXPECTED.includes(name)) fail(`unknown package ${name}`)
-  }
-
   const group = parsed.values.group
   const groupAllowed = group === 'all'
     ? EXPECTED
@@ -110,6 +102,15 @@ Options:
         ? ['dsh-desktop-app-rust-linux-x64', 'dsh-desktop-app-rust-darwin-x64', 'dsh-desktop-app-rust-darwin-arm64', 'dsh-desktop-app-rust-win32-x64', 'dsh-desktop-app-rust']
         : null
   if (groupAllowed === null) fail(`unknown group ${JSON.stringify(group)}`)
+
+  for (const name of EXPECTED) {
+    if (!groupAllowed.includes(name)) continue
+    if (requested !== undefined && !requested.has(name)) continue
+    if (!byName.has(name)) fail(`missing staged package ${name}`)
+  }
+  for (const name of requested ?? []) {
+    if (!EXPECTED.includes(name)) fail(`unknown package ${name}`)
+  }
   const selected = EXPECTED
     .filter((name) => groupAllowed.includes(name))
     .filter((name) => requested === undefined || requested.has(name))
