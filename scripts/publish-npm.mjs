@@ -57,6 +57,7 @@ function main() {
         'dry-run': { type: 'boolean', default: false },
         'skip-published': { type: 'boolean', default: false },
         only: { type: 'string', multiple: true },
+        group: { type: 'string', default: 'all' },
         help: { type: 'boolean', default: false },
       },
     })
@@ -100,7 +101,17 @@ Options:
     if (!EXPECTED.includes(name)) fail(`unknown package ${name}`)
   }
 
+  const group = parsed.values.group
+  const groupAllowed = group === 'all'
+    ? EXPECTED
+    : group === 'cli'
+      ? [...Object.keys(CLI_PLATFORMS).map((platform) => `dsh-cli-${platform}`), 'dsh-cli-rust']
+      : group === 'desktop'
+        ? ['dsh-desktop-app-rust-linux-x64', 'dsh-desktop-app-rust-darwin-x64', 'dsh-desktop-app-rust-darwin-arm64', 'dsh-desktop-app-rust-win32-x64', 'dsh-desktop-app-rust']
+        : null
+  if (groupAllowed === null) fail(`unknown group ${JSON.stringify(group)}`)
   const selected = EXPECTED
+    .filter((name) => groupAllowed.includes(name))
     .filter((name) => requested === undefined || requested.has(name))
     .map((name) => byName.get(name))
   const versions = new Set(selected.map((entry) => entry.manifest.version))

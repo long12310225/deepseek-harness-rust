@@ -19,6 +19,11 @@ on:
         description: "Publish to registry.npmjs.org (otherwise stage only)"
         type: boolean
         default: false
+      components:
+        description: "Which package groups to build and publish"
+        type: choice
+        options: [all, cli]
+        default: all
 
 permissions:
   contents: read
@@ -45,6 +50,7 @@ jobs:
       ref: ${{ steps.release.outputs.ref }}
       dist_tag: ${{ steps.release.outputs.dist_tag }}
       publish: ${{ steps.release.outputs.publish }}
+      components: ${{ steps.release.outputs.components }}
     steps:
       - name: Resolve the release version
         id: release
@@ -56,11 +62,13 @@ jobs:
             ref="${{ github.sha }}"
             publish="${{ inputs.publish }}"
             requested_tag="${{ inputs.dist_tag }}"
+            components="${{ inputs.components }}"
           else
             version="${{ github.event.workflow_run.head_branch }}"
             ref="${{ github.event.workflow_run.head_sha }}"
             publish=true
             requested_tag=
+            components=all
           fi
           version="${version#refs/tags/}"
           version="${version#v}"
@@ -81,6 +89,7 @@ jobs:
             echo "ref=$ref"
             echo "dist_tag=$dist_tag"
             echo "publish=$publish"
+            echo "components=$components"
           } >> "$GITHUB_OUTPUT"
 
   cli:
@@ -160,6 +169,7 @@ jobs:
 
   desktop:
     needs: plan
+    if: needs.plan.outputs.components == 'all'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
@@ -214,7 +224,10 @@ jobs:
 
   publish:
     needs: [plan, cli, desktop]
-    if: needs.plan.outputs.publish == 'true'
+    if: |
+      always() &&
+      needs.plan.outputs.publish == 'true' &&
+      (needs.plan.outputs.components == 'cli' || needs.desktop.result == 'success')
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -232,7 +245,9 @@ jobs:
         run: |
           set -eu
           node scripts/stage-npm.mjs cli-main --version "${{ needs.plan.outputs.version }}" --dest dist/npm
-          node scripts/stage-npm.mjs desktop-main --version "${{ needs.plan.outputs.version }}" --dest dist/npm
+          if [ "${{ needs.plan.outputs.components }}" = "all" ]; then
+            node scripts/stage-npm.mjs desktop-main --version "${{ needs.plan.outputs.version }}" --dest dist/npm
+          fi
       - name: Configure npm authentication
         shell: bash
         env:
@@ -249,5 +264,6 @@ jobs:
           node scripts/publish-npm.mjs \
             --dest dist/npm \
             --tag "${{ needs.plan.outputs.dist_tag }}" \
+            --group "${{ needs.plan.outputs.components }}" \
             --skip-published \
             --provenance
