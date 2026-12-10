@@ -599,6 +599,22 @@ impl JobRegistry {
         })
     }
 
+    /// Create a registry bound to an existing runtime.
+    ///
+    /// Interactive hosts create the registry outside `Runtime::block_on`; the
+    /// runtime handle must be attached explicitly so background tools avoid the
+    /// `JOB_RUNTIME_UNAVAILABLE` foreground fallback.
+    #[must_use]
+    pub fn with_handle(handle: tokio::runtime::Handle) -> Self {
+        Self {
+            inner: Arc::new(RegistryInner {
+                config: JobRegistryConfig::default(),
+                jobs: Mutex::new(HashMap::new()),
+                handle: Some(handle),
+            }),
+        }
+    }
+
     /// Create an empty registry with validated settings.
     ///
     /// # Errors

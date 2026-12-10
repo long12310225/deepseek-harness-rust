@@ -59,6 +59,14 @@ pub async fn start(
         config.node = node.to_path_buf();
     }
     config.harness_version = harness_version.to_owned();
+    if std::env::var_os("DSH_SIDECAR_WATCH").is_some_and(|value| value != "0") {
+        config.watch = Some(crate::protocol::WatchOptions {
+            enabled: Some(true),
+            stability_ms: None,
+            debounce_ms: None,
+            modules: Some(true),
+        });
+    }
     let reference = ProfileRef {
         name: "profile".to_owned(),
         home: None,

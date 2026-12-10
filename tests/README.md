@@ -11,9 +11,10 @@ pnpm test          # or: npm test
 # focused groups
 pnpm test:rust     # fmt, check, clippy, all Rust tests, deny, audit
 pnpm test:sidecar  # pnpm build/test in sidecar/plugin-host
-pnpm test:cli      # dsh binary + black-box CLI UAT
+pnpm test:cli      # dsh binary UAT, web host, ACP handshake, config dumps, real pnpm plugin installs
 pnpm test:web      # dsh-e2e-host + every Playwright spec
 pnpm test:desktop  # Tauri app + every WebKit WebDriver suite
+pnpm test:npm      # npm package staging, CLI shim, and desktop installer
 pnpm test:quick    # skips clippy, cargo-deny, cargo-audit
 ```
 
@@ -47,7 +48,7 @@ any phase failed.
 | Desktop functional | `tests/desktop/*.mjs` (16 suites) | Real WebKit webview: native directory picker, shell boot/bridge inventory, workspace and **new Session creation**, restart persistence, file preview, drag/drop upload, settings, updates, permission switching, plugin HTTP routes (memory + computer control) with a 91-cookie jar that must trim to 17, terminal I/O, and market install through the UI. |
 | Model picker | `tests/e2e/onboarding.spec.ts`, `tests/desktop/session.mjs` | Exactly two DeepSeek models, `deepseek-flash` default, unconfigured compatible route absent; the desktop host filters providers by account/API-key availability and persists a selected default. |
 | Desktop UAT | `tests/desktop/session.mjs`, `tests/desktop/persistence.mjs`, `tests/desktop/market.mjs` | Creates the first workspace Session, creates/renames/projects another Session, makes it non-blank, clicks **New session**, verifies a new blank Session opens without losing the workspace, restarts the app and restores the conversation from disk, and installs a plugin from the UI. |
-| Packaging | `tests/packaging/validate.mjs`, `scripts/verify-release.sh` | Tauri configs (all platforms), deep-link plist/desktop/NSIS entries, updater feed script, installer hooks, and shell syntax. |
+| Packaging | `tests/packaging/validate.mjs`, `scripts/verify-release.sh`, `tests/npm/validate.mjs` | Tauri configs (all platforms), deep-link plist/desktop/NSIS entries, updater feed script, installer hooks, shell syntax, and npm staging/install behavior. |
 
 ## Desktop prerequisites
 

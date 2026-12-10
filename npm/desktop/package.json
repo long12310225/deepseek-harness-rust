@@ -1,0 +1,43 @@
+{
+  "name": "dsh-desktop-app-rust",
+  "version": "0.0.0",
+  "private": true,
+  "description": "DeepSeek Harness desktop installer and launcher.",
+  "license": "MIT",
+  "type": "module",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/long12310225/deepseek-harness-rust.git",
+    "directory": "npm/desktop"
+  },
+  "homepage": "https://github.com/long12310225/deepseek-harness-rust",
+  "bugs": {
+    "url": "https://github.com/long12310225/deepseek-harness-rust/issues"
+  },
+  "bin": {
+    "dsh-desktop": "bin/dsh-desktop.js",
+    "dsh-desktop-app": "bin/dsh-desktop.js"
+  },
+  "files": [
+    "README.md",
+    "bin",
+    "install.mjs",
+    "assets",
+    "LICENSE",
+    "NOTICE"
+  ],
+  "scripts": {
+    "postinstall": "node install.mjs install --if-missing --quiet"
+  },
+  "engines": {
+    "node": ">=24.22.3"
+  },
+  "author": "DeepSeek Harness Rust contributors",
+  "keywords": [
+    "deepseek",
+    "harness",
+    "desktop",
+    "tauri",
+    "rust"
+  ]
+}

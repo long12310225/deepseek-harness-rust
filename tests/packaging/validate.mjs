@@ -19,6 +19,8 @@ const jsonFiles = [
   'desktop/src-tauri/tauri.windows.conf.json',
   'desktop/src-tauri/tauri.updater.conf.json',
   'desktop/src-tauri/tauri.sidecar.conf.json',
+  'npm/cli/package.json',
+  'npm/desktop/package.json',
 ]
 for (const file of jsonFiles) {
   try {

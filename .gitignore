@@ -32,3 +32,4 @@ desktop/src-tauri/binaries/
 !sidecar/plugin-host/tests/fixtures/profile/node_modules/**
 # Local Agent Manager / skill state
 .kilo/
+plans/

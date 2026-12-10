@@ -93,6 +93,10 @@ const phases = [
 
   { group: 'cli', name: 'cli-build', command: 'cargo', args: ['build', '-p', 'dsh-cli', '--bin', 'dsh'], requires: [['cargo', 'cargo']] },
   { group: 'cli', name: 'cli-uat', command: process.execPath, args: ['tests/cli/uat.mjs'], requires: [['node', 'node']] },
+  { group: 'cli', name: 'cli-plugins', command: process.execPath, args: ['tests/cli/plugins.mjs'], requires: [['node', 'node']] },
+  { group: 'cli', name: 'cli-web', command: process.execPath, args: ['tests/cli/web.mjs'], requires: [['node', 'node']] },
+  { group: 'cli', name: 'cli-acp', command: process.execPath, args: ['tests/cli/acp.mjs'], requires: [['node', 'node']] },
+  { group: 'cli', name: 'cli-dsh-web-ui', command: process.execPath, args: ['tests/cli/dsh-web-ui.mjs'], requires: [['node', 'node']] },
 
   { group: 'web', name: 'web-build-host', command: 'cargo', args: ['build', '-p', 'dsh-e2e-host'], requires: [['cargo', 'cargo']] },
   ...(process.env.DSH_FULL_FRONTEND_BUILD === '1'
@@ -136,6 +140,7 @@ const phases = [
 
   { group: 'packaging', name: 'packaging-configs', command: 'node', args: ['tests/packaging/validate.mjs'], requires: [['node', 'node']] },
   { group: 'packaging', name: 'packaging-scripts', command: 'bash', args: ['scripts/verify-release.sh'], requires: [['bash', 'bash']] },
+  { group: 'packaging', name: 'packaging-npm', command: 'node', args: ['tests/npm/validate.mjs'], requires: [['node', 'node']] },
 ].filter((phase) => only === undefined || only.has(phase.group))
 
 if (argv.includes('--list')) {

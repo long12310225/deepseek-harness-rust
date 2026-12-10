@@ -59,18 +59,10 @@ fn run_cli(argv: &[String]) -> i32 {
     match invocation {
         Invocation::Exit { code } => code,
         Invocation::Profile(invocation) => boot_profile(invocation),
-        Invocation::Plugin(_) => {
-            eprintln!(
-                "dsh: `dsh plugin` needs the Node plugin host, which this build does not provide yet (Wave 7)"
-            );
-            1
-        }
-        Invocation::DumpConfig(_) | Invocation::DumpConfigSchema(_) => {
-            eprintln!(
-                "Error: dsh: config dumps need the Cordis profile host, which this build does not provide yet (Wave 7)"
-            );
-            1
-        }
+        Invocation::Setup { args } => dsh_cli::tui::setup::run(&args),
+        Invocation::Plugin(invocation) => dsh_cli::plugin::run(&invocation),
+        Invocation::DumpConfig(invocation) => dsh_cli::dump::run_config(&invocation),
+        Invocation::DumpConfigSchema(invocation) => dsh_cli::dump::run_schema(&invocation),
     }
 }
 
@@ -93,6 +85,9 @@ fn boot_profile(invocation: launcher::ProfileInvocation) -> i32 {
             BootableProfile::Sdk | BootableProfile::SdkMinimal => {
                 run_sdk_app(&invocation.profile, &invocation.args)
             }
+            BootableProfile::Web => dsh_cli::web::run(&invocation),
+            BootableProfile::Acp => dsh_cli::acp::run(&invocation),
+            BootableProfile::Tui => dsh_cli::tui::run(&invocation.args),
         },
     }
 }

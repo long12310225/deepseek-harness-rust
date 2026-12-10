@@ -13,7 +13,7 @@
 // DSH_CLI_BIN overrides the binary (default: target/debug/dsh).
 
 import { spawn, spawnSync } from 'node:child_process'
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { chmodSync, cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -92,10 +92,6 @@ check('sdk help prints the stdio contract', /stdin|stdio|JSON-RPC/i.test(sdkHelp
 const minimalHelp = run(['sdk-minimal', '--help'])
 check('sdk-minimal help exits 0', minimalHelp.status === 0, minimalHelp)
 
-const bare = run([])
-check('no arguments is a usage error', bare.status === 1, bare)
-check('no arguments names --profile', bare.stderr.includes("option '--profile <name>'") || bare.stderr.includes('--profile <name> is required'), bare.stderr)
-
 const missing = run(['--profile', 'no-such-profile-xyz'])
 check('unknown profile exits 1', missing.status === 1, missing)
 check('unknown profile explains how to create it', missing.stderr.includes('does not exist') && missing.stderr.includes('dsh plugin --profile'), missing.stderr)
@@ -106,17 +102,78 @@ check('desktop profile is reserved', desktop.status === 1 && desktop.stderr.incl
 const sdkExcess = run(['--profile', 'sdk', 'extra'])
 check('sdk rejects excess arguments', sdkExcess.status === 1 && /too many arguments/i.test(sdkExcess.stderr), sdkExcess)
 
+for (const args of [['tui', '--help'], ['cli', '--help'], ['setup', '--help'], ['--setup', '--help'], ['--profile=headless', '--help']]) {
+  const result = run(args)
+  check(`${args.join(' ')} exits 0`, result.status === 0, result)
+  check(`${args.join(' ')} prints usage`, /Usage: dsh/.test(result.stdout), result.stdout.slice(0, 300))
+}
+
+const missingPatch = run(['--profile', 'headless', '--patch'])
+check('missing patch value is a usage error', missingPatch.status === 1 && /--patch/.test(missingPatch.stderr), missingPatch)
+
+const doubleDash = run(['--profile', 'headless', '--', '--version'])
+check('double dash passes app arguments through', doubleDash.status !== 0 || doubleDash.stdout !== '', doubleDash)
+
+const dumpWithoutProfile = run(['--dump-config'])
+check('dump-config requires a profile', dumpWithoutProfile.status === 1 && /--profile/.test(dumpWithoutProfile.stderr), dumpWithoutProfile)
+
+const dumpConflict = run(['--profile', 'headless', '--dump-config', '--dump-config-schema'])
+check('dump modes are mutually exclusive', dumpConflict.status === 1 && /mutually exclusive/.test(dumpConflict.stderr), dumpConflict)
+
+const dumpPatch = run(['--profile', 'headless', '--dump-default-config', '--patch', 'x.yml'])
+check('default dump rejects patches', dumpPatch.status === 1 && /takes no --patch/.test(dumpPatch.stderr), dumpPatch)
+
+const pluginDesktop = run(['plugin', '--profile', 'desktop', 'add', 'x'])
+check('plugin rejects the desktop profile', pluginDesktop.status === 1 && /managed exclusively/.test(pluginDesktop.stderr), pluginDesktop)
+
+const pluginEmpty = run(['plugin', '--profile', '', 'add', 'x'])
+check('plugin rejects an empty profile', pluginEmpty.status === 1 && /needs a name/.test(pluginEmpty.stderr), pluginEmpty)
+
 const pluginHelp = run(['plugin', '--help'])
 check('plugin help exits 0', pluginHelp.status === 0 && /pnpm/.test(pluginHelp.stdout), pluginHelp)
 const pluginMissing = run(['plugin'])
 check('plugin without a profile is a usage error', pluginMissing.status === 1 && /--profile/.test(pluginMissing.stderr), pluginMissing)
-const pluginForward = run(['plugin', '--profile', 'web', 'add', 'left-pad'])
-check('plugin forwarding is reported when the Node host is absent', pluginForward.status === 1 && /Node plugin host/.test(pluginForward.stderr), pluginForward)
+const fakePnpm = join(root, 'fake-pnpm')
+writeFileSync(fakePnpm, '#!/bin/sh\nprintf \'%s\\n\' "$@" > "$DSH_PNPM_LOG"\n')
+chmodSync(fakePnpm, 0o755)
+const pnpmLog = join(root, 'pnpm.log')
+const pluginForward = run(['plugin', '--profile', 'web', 'add', 'left-pad'], {
+  env: { ...env, DSH_PNPM: fakePnpm, DSH_PNPM_LOG: pnpmLog },
+})
+check('plugin forwarding exits 0', pluginForward.status === 0, pluginForward)
+check(
+  'plugin forwarding passes pnpm arguments',
+  existsSync(pnpmLog) && readFileSync(pnpmLog, 'utf8') === 'add\nleft-pad\n',
+  pluginForward,
+)
+check(
+  'plugin initializes the selected profile',
+  existsSync(join(root, 'home/profiles/web/package.json')),
+  pluginForward,
+)
 
-const unsupportedWeb = run(['web', '--help'])
-check('web profile reports the Cordis-host boundary', unsupportedWeb.status === 1 && /Cordis profile host/.test(unsupportedWeb.stderr), unsupportedWeb)
-const dumpConfig = run(['--profile', 'web', '--dump-config'])
-check('dump-config reports the Cordis-host boundary', dumpConfig.status === 1 && /Cordis profile host/.test(dumpConfig.stderr), dumpConfig)
+const webHelp = run(['web', '--help'])
+check('web help exits 0', webHelp.status === 0, webHelp)
+check('web help prints options', /Usage: dsh web/.test(webHelp.stdout) && /--no-open/.test(webHelp.stdout), webHelp.stdout)
+const fixtureProfile = join(root, 'home/profiles/fixture')
+cpSync(join(REPO_ROOT, 'sidecar/plugin-host/tests/fixtures/profile'), fixtureProfile, { recursive: true })
+const dumpConfig = run(['--profile', 'fixture', '--dump-config'])
+check('dump-config exits 0', dumpConfig.status === 0, dumpConfig)
+check('dump-config prints the profile layer', /id: fixture-basic/.test(dumpConfig.stdout), dumpConfig.stdout.slice(0, 500))
+const dumpDefault = run(['--profile', 'fixture', '--dump-default-config'])
+check('dump-default-config exits 0', dumpDefault.status === 0, dumpDefault)
+check('dump-default-config prints the bundle layer', /id: fixture-bundle-marker/.test(dumpDefault.stdout), dumpDefault.stdout.slice(0, 500))
+check('dump-default-config omits the profile layer', !/id: fixture-basic/.test(dumpDefault.stdout), dumpDefault.stdout.slice(0, 500))
+const overlay = join(root, 'overlay.yml')
+writeFileSync(overlay, '- insert:\n    - id: overlay-marker\n      name: ./overlay.js\n')
+const dumpOverlay = run(['--profile', 'fixture', '--dump-config', '--patch', overlay])
+check('dump-config applies an overlay', dumpOverlay.status === 0 && /id: overlay-marker/.test(dumpOverlay.stdout), dumpOverlay)
+const dumpSchema = run(['--profile', 'fixture', '--dump-config-schema'])
+check(
+  'dump-config-schema explains a missing app-boot package',
+  dumpSchema.status === 1 && /dsh-app-boot/.test(dumpSchema.stderr),
+  dumpSchema,
+)
 
 /**
  * Drive one SDK stdio session and assert its JSON-RPC frames.

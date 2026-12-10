@@ -158,6 +158,21 @@ for config in $configs; do
   }
 done
 
+# --- desktop branding --------------------------------------------------------
+
+sidebar_bundle='vendor/dsh-frontend/dist/client-modules/deepseek-ai+dsh-client-ui-sidebar/client.js'
+if [ -f "$sidebar_bundle" ]; then
+  for required in 'sidebar.brand.mark' 'FishLogo'; do
+    if grep -qF "$required" "$sidebar_bundle"; then
+      note "desktop brand mark contains: $required"
+    else
+      problem "desktop brand mark is missing $required in $sidebar_bundle"
+    fi
+  done
+else
+  problem "missing desktop sidebar bundle: $sidebar_bundle"
+fi
+
 # --- Windows installer -------------------------------------------------------
 
 if have node && [ -f "$windows_config" ]; then

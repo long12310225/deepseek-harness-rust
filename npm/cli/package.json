@@ -1,0 +1,38 @@
+{
+  "name": "dsh-cli-rust",
+  "version": "0.0.0",
+  "private": true,
+  "description": "DeepSeek Harness CLI: headless, SDK, web, and plugin profiles.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/long12310225/deepseek-harness-rust.git",
+    "directory": "npm/cli"
+  },
+  "homepage": "https://github.com/long12310225/deepseek-harness-rust",
+  "bugs": {
+    "url": "https://github.com/long12310225/deepseek-harness-rust/issues"
+  },
+  "bin": {
+    "dsh": "bin/dsh.js"
+  },
+  "files": [
+    "README.md",
+    "bin/dsh.js",
+    "web",
+    "sidecar",
+    "LICENSE",
+    "NOTICE"
+  ],
+  "engines": {
+    "node": ">=24.22.3"
+  },
+  "author": "DeepSeek Harness Rust contributors",
+  "keywords": [
+    "deepseek",
+    "harness",
+    "agent",
+    "cli",
+    "rust"
+  ]
+}
