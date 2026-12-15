@@ -1,7 +1,7 @@
 # SDK fixtures
 
 `initialize-prompt-wait.jsonl` is a paced SDK transcript recorded against
-`@deepseek-ai/dsh@0.2.3-alpha.3` with the local mock LLM server. It covers
+`@deepseek-ai/dsh@0.3.0-rc.2` with the local mock LLM server. It covers
 initialize, prompt receipt, streamed session events, `session/wait`, and
 shutdown.
 

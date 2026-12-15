@@ -793,7 +793,7 @@ async fn reads_one_versions_manifest_facts() {
             .as_ref()
             .and_then(|engines| engines.get("dsh"))
             .and_then(serde_json::Value::as_str),
-        Some("^0.2.3-alpha.3")
+        Some("^0.3.0-rc.2")
     );
     assert_eq!(
         facts
@@ -801,7 +801,7 @@ async fn reads_one_versions_manifest_facts() {
             .as_ref()
             .and_then(|peers| peers.get("@deepseek-ai/dsh"))
             .and_then(serde_json::Value::as_str),
-        Some("^0.2.3-alpha.3")
+        Some("^0.3.0-rc.2")
     );
     bridge.shutdown().await.expect("shutdown");
 }
@@ -1108,16 +1108,16 @@ async fn reports_coded_install_and_repair_failures_and_restores_files() {
 #[tokio::test]
 async fn preflight_verdicts_cover_compatible_too_new_too_old_and_exempted() {
     let (_work, profile) = copied_profile();
-    let config = config().with_harness_version("0.2.3-alpha.3");
+    let config = config().with_harness_version("0.3.0-rc.2");
     let bridge = PluginBridge::start(&config, ProfileRef::directory(&profile))
         .await
         .expect("boots the copied profile");
-    assert_eq!(bridge.harness_version(), "0.2.3-alpha.3");
+    assert_eq!(bridge.harness_version(), "0.3.0-rc.2");
 
     let compatible = json!({
         "name": "sample-plugin",
         "version": "1.0.0",
-        "engines": {"dsh": "^0.2.3-alpha.3"},
+        "engines": {"dsh": "^0.3.0-rc.2"},
     });
     assert_eq!(
         bridge.preflight(&compatible).expect("preflight"),
@@ -1135,11 +1135,11 @@ async fn preflight_verdicts_cover_compatible_too_new_too_old_and_exempted() {
     assert_eq!(issue.requirements["engines.dsh"], "^0.3.0");
     assert_eq!(
         issue.warning(),
-        "Plugin sample-plugin@1.0.0 is incompatible with dsh 0.2.3-alpha.3: \
+        "Plugin sample-plugin@1.0.0 is incompatible with dsh 0.3.0-rc.2: \
 requirements {\"engines.dsh\":\"^0.3.0\"}. Running it may cause crashes or data loss. \
 Update the plugin or install a plugin version compatible with this dsh runtime. \
 To accept this risk explicitly, grant the exact-version exemption for sample-plugin@1.0.0 on \
-dsh 0.2.3-alpha.3 with `dsh plugin allow-version` or the plugin manager, then retry the \
+dsh 0.3.0-rc.2 with `dsh plugin allow-version` or the plugin manager, then retry the \
 installation or restart dsh. Exact-version exemption: not active."
     );
 

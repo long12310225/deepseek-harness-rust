@@ -553,7 +553,7 @@ mod tests {
         let argv: Vec<String> = argv.iter().map(|value| (*value).to_owned()).collect();
         let mut out = Vec::new();
         let mut err = Vec::new();
-        let invocation = parse(&argv, "0.2.3-alpha.3", &mut out, &mut err).expect("parse");
+        let invocation = parse(&argv, "0.3.0-rc.2", &mut out, &mut err).expect("parse");
         (
             invocation,
             String::from_utf8(out).expect("utf8"),
@@ -565,12 +565,12 @@ mod tests {
     fn version_prints_the_package_version() {
         let (invocation, out, err) = parse_rendered(&["--version"]);
         assert_eq!(invocation, Invocation::Exit { code: 0 });
-        assert_eq!(out, "0.2.3-alpha.3\n");
+        assert_eq!(out, "0.3.0-rc.2\n");
         assert_eq!(err, "");
 
         let (invocation, out, _) = parse_rendered(&["-V"]);
         assert_eq!(invocation, Invocation::Exit { code: 0 });
-        assert_eq!(out, "0.2.3-alpha.3\n");
+        assert_eq!(out, "0.3.0-rc.2\n");
     }
 
     #[test]

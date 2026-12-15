@@ -956,7 +956,7 @@ Use --dsh-version {current_runtime}."
 mod tests {
     use super::*;
 
-    const RUNTIME: &str = "0.2.3-alpha.3";
+    const RUNTIME: &str = "0.3.0-rc.2";
 
     fn manifest(engines: Option<Value>, peers: Option<Value>) -> Value {
         let mut value = serde_json::json!({"name": "sample-plugin", "version": "1.0.0"});
@@ -971,10 +971,10 @@ mod tests {
 
     #[test]
     fn a_matching_engine_is_compatible() {
-        let value = manifest(Some(serde_json::json!({"dsh": "^0.2.3-alpha.3"})), None);
+        let value = manifest(Some(serde_json::json!({"dsh": "^0.3.0-rc.2"})), None);
         assert_eq!(evaluate(&value, &Exemptions::new(), RUNTIME), Ok(None));
         let value = manifest(
-            Some(serde_json::json!({"dsh": ">=0.2.3-alpha.3 <0.3.0"})),
+            Some(serde_json::json!({"dsh": ">=0.3.0-rc.2 <0.3.0"})),
             None,
         );
         assert!(
@@ -994,9 +994,10 @@ mod tests {
 
     #[test]
     fn prereleases_participate_in_ranges() {
-        // 0.2.3-alpha.3 is above the 0.2.0 floor of `^0.2.0`, and below its
-        // `-0` upper bound, so includePrerelease admits it.
-        assert!(satisfies(&Version::parse(RUNTIME).unwrap(), "^0.2.0"));
+        // 0.3.0-rc.2 is above the `-0` upper sentinel of the previous minor's
+        // caret range, so it is outside `^0.2.0`.
+        assert!(!satisfies(&Version::parse(RUNTIME).unwrap(), "^0.2.0"));
+        assert!(satisfies(&Version::parse(RUNTIME).unwrap(), "^0.3.0-rc.2"));
         // A prerelease of the next minor is above the caret's `-0` sentinel.
         assert!(!satisfies(
             &Version::parse("0.3.0-alpha.1").unwrap(),
@@ -1009,8 +1010,8 @@ mod tests {
         ));
         // Build metadata never participates in range matching.
         assert!(satisfies(
-            &Version::parse("0.2.3-alpha.3+build.1").unwrap(),
-            ">=0.2.3-alpha.3"
+            &Version::parse("0.3.0-rc.2+build.1").unwrap(),
+            ">=0.3.0-rc.2"
         ));
     }
 
@@ -1024,7 +1025,8 @@ mod tests {
         assert!(!satisfies(&stable, "0.2.0 - 0.2.2"));
         assert!(satisfies(&stable, "^0.2.3 || ^0.3.0"));
         assert!(!satisfies(&stable, "not a range"));
-        assert!(satisfies(&Version::parse(RUNTIME).unwrap(), "^0.2.0"));
+        assert!(!satisfies(&Version::parse(RUNTIME).unwrap(), "^0.2.0"));
+        assert!(satisfies(&Version::parse(RUNTIME).unwrap(), "~0.3.0-rc.2"));
         assert!(!satisfies(&Version::parse(RUNTIME).unwrap(), "~0.2.3"));
     }
 
@@ -1044,12 +1046,12 @@ mod tests {
         assert!(!issue.exempted);
         assert_eq!(
             issue.warning(),
-            "Plugin sample-plugin@1.0.0 is incompatible with dsh 0.2.3-alpha.3: \
+            "Plugin sample-plugin@1.0.0 is incompatible with dsh 0.3.0-rc.2: \
 requirements {\"engines.dsh\":\"^0.3.0\"}. \
 Running it may cause crashes or data loss. \
 Update the plugin or install a plugin version compatible with this dsh runtime. \
 To accept this risk explicitly, grant the exact-version exemption for sample-plugin@1.0.0 on \
-dsh 0.2.3-alpha.3 with `dsh plugin allow-version` or the plugin manager, then retry the \
+dsh 0.3.0-rc.2 with `dsh plugin allow-version` or the plugin manager, then retry the \
 installation or restart dsh. Exact-version exemption: not active."
         );
     }
@@ -1111,7 +1113,7 @@ installation or restart dsh. Exact-version exemption: not active."
         );
         // An own engines.dsh range decides alone; peers are then ignored.
         let value = manifest(
-            Some(serde_json::json!({"dsh": "^0.2.3-alpha.3"})),
+            Some(serde_json::json!({"dsh": "^0.3.0-rc.2"})),
             Some(serde_json::json!({"@deepseek-ai/dsh": "^0.3.0"})),
         );
         assert_eq!(evaluate(&value, &Exemptions::new(), RUNTIME), Ok(None));

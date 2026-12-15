@@ -6,9 +6,9 @@ version = 0.1.0
 
 # Read-only oracle this port tracks (see DECISIONS.md D-002).
 upstream = deepseek-harness
-upstream_version = 0.2.3-alpha.3
-upstream_tag = dsh-v0.2.3-alpha.3
-upstream_commit = 841f76d3c51966375ebed9b25512ebce4ac02079
+upstream_version = 0.3.0-rc.2
+upstream_tag = dsh-v0.3.0-rc.2
+upstream_commit = 5cbf6b8d614020bb10f4c1343b0f26c61a40767f
 
 # When upstream publishes a new version, diff that tag against upstream_commit
 # to see everything that still needs porting. The same pin is recorded in

@@ -1056,7 +1056,7 @@ mod tests {
                 bundle: false,
                 plugin: true,
             },
-        ], exemptions, "0.2.3-alpha.3");
+        ], exemptions, "0.3.0-rc.2");
         assert_eq!(
             profile.exemptions()["fixture-bundle@1.0.0"],
             vec!["0.0.0-test".to_owned()]
@@ -1070,7 +1070,7 @@ mod tests {
         assert_eq!(bundles[0].version.as_deref(), Some("1.0.0"));
         assert_eq!(bundles[1].availability.as_deref(), Some("profile"));
         assert_eq!(bundles[1].update.as_deref(), Some("registry"));
-        assert_eq!(profile.runtime_version(), "0.2.3-alpha.3");
+        assert_eq!(profile.runtime_version(), "0.3.0-rc.2");
     }
     #[tokio::test]
     async fn reads_installed_locale_metadata_and_icon() {

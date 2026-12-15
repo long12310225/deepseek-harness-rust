@@ -128,7 +128,7 @@ try {
     join(outDir, "initialize-prompt-wait.meta.json"),
     `${JSON.stringify(
       {
-        oracle: process.env.DSH_ORACLE_PACKAGE ?? "@deepseek-ai/dsh@0.2.3-alpha.3",
+        oracle: process.env.DSH_ORACLE_PACKAGE ?? "@deepseek-ai/dsh@0.3.0-rc.2",
         profile: "sdk",
         provider: "deepseek-official",
         model: "deepseek-v4-flash",

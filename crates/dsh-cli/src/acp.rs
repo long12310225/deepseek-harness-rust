@@ -7,7 +7,7 @@ use crate::launcher::{ProfileInvocation, dsh_home};
 use crate::plugin::profile_bundles;
 
 /// Harness version the ACP profile packages use.
-const HARNESS_VERSION: &str = "0.2.3-alpha.3";
+const HARNESS_VERSION: &str = "0.3.0-rc.2";
 
 /// Run `dsh acp`.
 #[must_use]

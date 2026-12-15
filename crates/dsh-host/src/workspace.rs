@@ -510,6 +510,39 @@ impl WorkspaceSource for WorkspaceStore {
         Ok(archived)
     }
 
+    fn archive_all_sessions(
+        &self,
+        workspace_id: &str,
+    ) -> Result<Option<Vec<String>>, WorkspaceFailure> {
+        let mut state = self.lock();
+        let Some(index) = Self::find(&state, workspace_id) else {
+            return Ok(None);
+        };
+        let archived: std::collections::HashSet<String> =
+            state.archived_session_ids.iter().cloned().collect();
+        let candidates: Vec<String> = state.items[index]
+            .session_ids
+            .iter()
+            .filter(|session_id| !archived.contains(*session_id))
+            .cloned()
+            .collect();
+        if candidates.is_empty() {
+            return Ok(Some(Vec::new()));
+        }
+        let added: std::collections::HashSet<String> = candidates.iter().cloned().collect();
+        state
+            .pinned_session_ids
+            .retain(|session_id| !added.contains(session_id));
+        state
+            .archived_session_ids
+            .extend(candidates.iter().cloned());
+        let all_archived = state.archived_session_ids.clone();
+        self.persist(&state)?;
+        drop(state);
+        self.publish(json!({ "type": "archived", "archivedSessionIds": all_archived }));
+        Ok(Some(candidates))
+    }
+
     fn pin_session(&self, session_id: &str) -> Result<Vec<String>, WorkspaceFailure> {
         let mut state = self.lock();
         if state

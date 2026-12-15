@@ -5094,3 +5094,19 @@ view remains flat (`GoalSnapshot` fields + rounds/timestamps/activation).
 - **Evidence.** The boot-script tests (8) pass and the desktop build succeeds;
   the next restart starts a normal window, and the persisted state is written
   back from the actual window on exit.
+
+## D-253 - Pin the 0.3.0-rc.2 upgrade to the oracle branch head
+
+- **Decision.** The Wave 12 upgrade tracks the oracle branch
+  `dsh-v0.3.0-rc.2` at HEAD `5cbf6b8d614020bb10f4c1343b0f26c61a40767f`
+  (version `0.3.0-rc.2`), not the release tag `3c8592f541`. The branch head
+  contains later master-sync merges with a slightly different tree; the
+  published npm packages remain `0.3.0-rc.2`.
+- **Consequences.** `VERSION.md`, `AGENTS.md`, `parity/official-packages.json`
+  and `vendor/dsh-frontend` record the branch commit. If the published
+  frontend or oracle tool differs from upstream source behavior, fixtures
+  recorded from the source tree win and the divergence is documented.
+- **Evidence.** `git rev-parse refs/heads/dsh-v0.3.0-rc.2` and
+  `git diff --stat refs/tags/dsh-v0.3.0-rc.2..refs/heads/dsh-v0.3.0-rc.2`;
+  `vendor/dsh-frontend/package.json` version `0.3.0-rc.2`;
+  `node compat/parity/check-pin.mjs` verifies the pin across the repo.

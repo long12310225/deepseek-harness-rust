@@ -1,5 +1,14 @@
 # Handoff
 
+## Wave 12 continuous upgrade - dsh-v0.3.0-rc.2
+
+- Target oracle: `/home/long/work/github/deepseek-harness`, branch `dsh-v0.3.0-rc.2`, HEAD `5cbf6b8d614020bb10f4c1343b0f26c61a40767f`, version `0.3.0-rc.2`. The release tag `3c8592f541` differs slightly from the branch head (sync merges); D-253 records the branch-head pin.
+- Plan: `.kilo/plans/1797318129239-upstream-dsh-v0.3.0-rc.2-linux.md`. Wave 12 rows in `PORT_MAP.md`.
+- W12.0 done: updated `VERSION.md` and `AGENTS.md`; installed `@deepseek-ai/dsh@0.3.0-rc.2` in `tools/oracle` and mock-llm `0.3.0-rc.2`; replaced `vendor/dsh-frontend` with the published frontend tarball and regenerated 30 client modules from the 0.3.0-rc.2 client package roster; added `compat/parity/refresh-official.mjs` (474 official packages, 9 API Remote packages, 175 Rust endpoints) and `compat/parity/check-pin.mjs`; refreshed `parity/*.json` and `compat/parity/matrix.json` (171 client endpoints, 175 Rust, 8 missing, 12 Rust-only, 30 modules).
+- W12.1 done: `0.3.0-rc.2` across Rust/CLI/sidecar version constants; sidecar Cordis `4.2.0`/loader+include `1.2.0` built and 41/41 tests pass; profile templates add `sdk-preset`/`cua-mcp`; `dsh-host::profile` drops retired bundles, normalizes the old headless tuple and migrates `cua-bundle` to `ui-cua.enabled` (16 tests); official bundle tables/catalog refreshed to 0.3.0 (19 optional/11 hidden/12 more/19 experimental); `check-pin` green; `dsh-cli` 122 lib tests pass, plugin-manager/preflight tests pass.
+- W12.2/W12.3 in progress checkpoint: `agent-preset/selected` event alignment; added the 8 endpoints reported missing by the 0.3.0 client (`agentPresets/composed`, `desktopFiles/canOpen|open|applications`, `models/catalog|initializeDefaultModel`, `terminal/handBack`, `workspace/archiveAllSessions`); `cargo check -p dsh-web -p dsh-host --offline` and `compat/parity/check-pin.mjs` pass. Next: rerun `audit.mjs`, run dsh-web/host tests, re-record rust-anything app corpus against 0.3.0-rc.2 (build of rust-anything still pending), then continue endpoint/core parity.
+- Environment: system Node is 22.22.1; Node 24.22.3 is available via `npm exec --package=node@24.22.3` (cached at `/home/long/.npm/_npx/c9870267d9e0f935/node_modules/node/bin/node`), pnpm 11.28.5 via npm exec. Oracle requires Node `^24.22.3 || >=26.13.1`. rust-anything 6.1.0 is built from `/home/long/work/github/rust-anything` into `$HOME/.cache/kilo/rust-anything-target/release/rust-anything` (build in progress while W12.2 recording is prepared).
+
 ## Current state
 
 Wave 0 is complete. Wave 1 is complete.

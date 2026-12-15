@@ -17,13 +17,78 @@ use std::process::Command;
 use serde_json::{Value, json};
 
 /// The Harness product version the bundles and preflight use.
-pub const PRODUCT_VERSION: &str = "0.2.3-alpha.3";
+pub const PRODUCT_VERSION: &str = "0.3.0-rc.2";
 
 /// The shipped web profile name.
 pub const WEB_PROFILE_NAME: &str = "web";
 
 /// The bundles the shipped web profile selects (`PROFILE_TEMPLATES.web`).
 pub const WEB_PROFILE_BUNDLES: &[&str] = &["@deepseek-ai/dsh-base", "@deepseek-ai/dsh-web-app"];
+
+/// Bundles an earlier release shipped that the installation no longer carries.
+pub const RETIRED_BUNDLES: &[&str] = &[
+    "@deepseek-ai/dsh-experimental-schedule-bundle",
+    "@deepseek-ai/dsh-experimental-agent-team-profile",
+    "@deepseek-ai/dsh-personalized-recommendations",
+    "@deepseek-ai/dsh-deepseek-chat-import",
+];
+
+/// The retired Computer Use bundle migrated to the built-in `ui-cua` setting.
+pub const CUA_BUNDLE: &str = "@deepseek-ai/dsh-cua-bundle";
+
+/// The Web composition's Computer Use patch rows, matching `dsh-web-app/cua.patch.yml`.
+pub const CUA_PATCH_ROWS: &str = "- insert:
+    - id: ui-cua
+      name: '@deepseek-ai/dsh-cua'
+      disabled: !!js \"process.platform !== 'darwin' && process.platform !== 'win32'\"
+    - id: cua-runtime
+      name: '@deepseek-ai/dsh-cua/runtime-group'
+      group: true
+      config:
+        - id: cua-provider-registry
+          name: '@deepseek-ai/dsh-computer-use'
+          inject: [cuaEnabled]
+        - id: cua-macos
+          name: '@deepseek-ai/dsh-cua-macos'
+          inject: [cuaEnabled]
+          disabled: !!js process.platform !== 'darwin'
+          config:
+            agentPreset: ptc
+        - id: cua-windows
+          name: '@deepseek-ai/dsh-cua-windows'
+          inject: [cuaEnabled]
+          disabled: !!js process.platform !== 'win32'
+          config:
+            agentPreset: ptc
+        - id: frame-forwarding
+          name: '@deepseek-ai/dsh-frame-forwarding'
+          inject: [cuaEnabled]
+        - id: app-cast
+          name: '@deepseek-ai/dsh-app-cast'
+          inject: [cuaEnabled]
+        - id: cua-animations
+          name: '@deepseek-ai/dsh-cua-animations'
+          inject: [cuaEnabled]
+";
+
+/// The bundles a shipped profile selects, matching the oracle's `PROFILE_TEMPLATES`.
+#[must_use]
+pub fn profile_bundles(profile: &str) -> &'static [&'static str] {
+    match profile {
+        "acp" => &["@deepseek-ai/dsh-base", "@deepseek-ai/dsh-acp-app"],
+        "web" => WEB_PROFILE_BUNDLES,
+        "headless" => &["@deepseek-ai/dsh-base", "@deepseek-ai/dsh-headless"],
+        "sdk" => &["@deepseek-ai/dsh-base", "@deepseek-ai/dsh-sdk-app"],
+        "sdk-preset" => &[
+            "@deepseek-ai/dsh-base",
+            "@deepseek-ai/dsh-sdk-app",
+            "@deepseek-ai/dsh-sdk-preset",
+        ],
+        "sdk-minimal" => &["@deepseek-ai/dsh-sdk-minimal"],
+        "cua-mcp" => &["@deepseek-ai/dsh-cua-mcp"],
+        _ => &["@deepseek-ai/dsh-base"],
+    }
+}
 
 /// The packages the profile must carry for those bundles to load.
 ///
@@ -100,7 +165,7 @@ fn ensure_patch_row(path: &Path, id: &str) -> Result<(), String> {
 // The oracle template sets `autoInstallPeers: false` because its profile
 // resolves bundles from the installation's node_modules; this profile hosts the
 // installation itself, so pnpm must auto-install the peer closure (D-107).
-pub const PROFILE_WORKSPACE_CONFIG: &str = "packages:\n  - .\n\nnodeLinker: hoisted\nautoInstallPeers: true\n\nallowBuilds:\n  '@deepseek-ai/dsh-subprocess-local': true\n  koffi: true\n  node-pty: true\n  protobufjs: true\n\noverrides:\n  '@deepseek-ai/cordis': 4.2.0-alpha.3\n\npeerDependencyRules:\n  allowedVersions:\n    '@deepseek-ai/cordis': 4.2.0-alpha.3\n";
+pub const PROFILE_WORKSPACE_CONFIG: &str = "packages:\n  - .\n\nnodeLinker: hoisted\nautoInstallPeers: true\n\nallowBuilds:\n  '@deepseek-ai/dsh-subprocess-local': true\n  koffi: true\n  node-pty: true\n  protobufjs: true\n\noverrides:\n  '@deepseek-ai/cordis': 4.2.0\n\npeerDependencyRules:\n  allowedVersions:\n    '@deepseek-ai/cordis': 4.2.0\n";
 
 /// One profile bootstrap result.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -146,6 +211,168 @@ fn profile_manifest(name: &str, bundles: &[String]) -> Value {
     })
 }
 
+fn is_meaningful_empty_patch(text: &str) -> bool {
+    let meaningful: String = text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .collect();
+    meaningful.is_empty() || meaningful == "[]"
+}
+
+fn append_cua_override(patch: &mut String) {
+    if !patch.is_empty() && !patch.ends_with('\n') {
+        patch.push('\n');
+    }
+    patch.push_str("- id: ui-cua\n  name: '@deepseek-ai/dsh-cua'\n  config:\n    enabled: true\n");
+}
+
+fn ensure_cua_enabled(mut patch: String) -> String {
+    let lines: Vec<String> = patch.lines().map(str::to_owned).collect();
+    for (index, line) in lines.iter().enumerate() {
+        if line.starts_with(' ') || line.trim_end() != "- id: ui-cua" {
+            continue;
+        }
+        let mut end = index + 1;
+        while end < lines.len() && !(lines[end].starts_with("- ") || lines[end].starts_with("-\t"))
+        {
+            end += 1;
+        }
+        let block = &lines[index + 1..end];
+        if block
+            .iter()
+            .any(|line| line.trim_start().starts_with("enabled:"))
+        {
+            return patch;
+        }
+        if let Some(config_offset) = block
+            .iter()
+            .position(|line| line.trim_start().starts_with("config:"))
+        {
+            let config_index = index + 1 + config_offset;
+            let config_line = &lines[config_index];
+            if config_line.trim_end() == "config:" {
+                let indent = " ".repeat(config_line.len() - config_line.trim_start().len() + 2);
+                let mut updated = Vec::with_capacity(lines.len() + 1);
+                updated.extend(lines[..=config_index].iter().cloned());
+                updated.push(format!("{indent}enabled: true"));
+                updated.extend(lines[config_index + 1..].iter().cloned());
+                patch = updated.join("\n");
+                patch.push('\n');
+                return patch;
+            }
+        }
+        append_cua_override(&mut patch);
+        return patch;
+    }
+    append_cua_override(&mut patch);
+    patch
+}
+
+fn migrate_profile(dir: &Path, name: &str, bundles: &[&str]) -> Result<(), String> {
+    let manifest_path = dir.join("package.json");
+    let text = std::fs::read_to_string(&manifest_path)
+        .map_err(|error| format!("cannot read {}: {error}", manifest_path.display()))?;
+    let mut manifest: Value = serde_json::from_str(&text)
+        .map_err(|error| format!("cannot parse {}: {error}", manifest_path.display()))?;
+    let mut changed = false;
+
+    if name == "headless" {
+        let tuple = [
+            "@deepseek-ai/dsh-base",
+            "@deepseek-ai/dsh-web-app",
+            "@deepseek-ai/dsh-headless",
+        ];
+        if let Some(selected) = manifest
+            .pointer_mut("/dsh/profile/bundles")
+            .and_then(Value::as_array_mut)
+        {
+            let exact = selected.len() == tuple.len()
+                && selected
+                    .iter()
+                    .zip(tuple.iter())
+                    .all(|(value, expected)| value.as_str() == Some(*expected));
+            if exact {
+                *selected = bundles.iter().map(|bundle| json!(bundle)).collect();
+                changed = true;
+            }
+        }
+    }
+
+    let mut selected_cua = false;
+    if let Some(selected) = manifest
+        .pointer_mut("/dsh/profile/bundles")
+        .and_then(Value::as_array_mut)
+    {
+        selected_cua = selected
+            .iter()
+            .any(|value| value.as_str() == Some(CUA_BUNDLE));
+        let before = selected.len();
+        selected.retain(|value| {
+            let name = value.as_str().unwrap_or_default();
+            name != CUA_BUNDLE && !RETIRED_BUNDLES.contains(&name)
+        });
+        changed |= selected.len() != before;
+    }
+    let has_cua_dependency = manifest
+        .get("dependencies")
+        .and_then(Value::as_object)
+        .is_some_and(|dependencies| dependencies.contains_key(CUA_BUNDLE));
+
+    if selected_cua {
+        let patch_path = dir.join("cordis.patch.yml");
+        let mut patch = if patch_path.is_file() {
+            std::fs::read_to_string(&patch_path)
+                .map_err(|error| format!("cannot read {}: {error}", patch_path.display()))?
+        } else {
+            "[]\n".to_owned()
+        };
+        let includes_web = manifest
+            .pointer("/dsh/profile/bundles")
+            .and_then(Value::as_array)
+            .is_some_and(|bundles| {
+                bundles
+                    .iter()
+                    .any(|value| value.as_str() == Some("@deepseek-ai/dsh-web-app"))
+            });
+        if !includes_web && !patch.contains("id: cua-runtime") {
+            if is_meaningful_empty_patch(&patch) {
+                patch = CUA_PATCH_ROWS.to_owned();
+            } else {
+                if !patch.ends_with('\n') {
+                    patch.push('\n');
+                }
+                patch.push_str(CUA_PATCH_ROWS);
+            }
+        }
+        let next_patch = ensure_cua_enabled(patch);
+        if next_patch != std::fs::read_to_string(&patch_path).unwrap_or_default()
+            || !patch_path.is_file()
+        {
+            std::fs::write(&patch_path, next_patch)
+                .map_err(|error| format!("cannot write {}: {error}", patch_path.display()))?;
+        }
+    }
+
+    if has_cua_dependency {
+        if let Some(dependencies) = manifest
+            .get_mut("dependencies")
+            .and_then(Value::as_object_mut)
+        {
+            dependencies.remove(CUA_BUNDLE);
+            changed = true;
+        }
+    }
+
+    if changed {
+        let text = serde_json::to_string_pretty(&manifest)
+            .map_err(|error| format!("cannot encode profile manifest: {error}"))?;
+        std::fs::write(&manifest_path, format!("{text}\n"))
+            .map_err(|error| format!("cannot write {}: {error}", manifest_path.display()))?;
+    }
+    Ok(())
+}
+
 /// Create or upgrade one profile directory, preserving existing fields.
 ///
 /// # Errors
@@ -164,6 +391,7 @@ pub fn ensure_profile(home: &Path, name: &str, bundles: &[&str]) -> Result<PathB
         std::fs::write(&manifest_path, format!("{text}\n"))
             .map_err(|error| format!("cannot write {}: {error}", manifest_path.display()))?;
     } else {
+        migrate_profile(&dir, name, bundles)?;
         upgrade_manifest(&manifest_path, bundles)?;
     }
     write_if_absent(&dir.join("pnpm-workspace.yaml"), PROFILE_WORKSPACE_CONFIG)?;
@@ -180,7 +408,7 @@ pub fn ensure_profile(home: &Path, name: &str, bundles: &[&str]) -> Result<PathB
 /// The official app writes `autoInstallPeers: false` and resolves the peer
 /// closure from its own installation. This port hosts the profile itself, so it
 /// enables peer installation, adds the native build allowlist, and pins the
-/// published cordis alpha that older plugin peer ranges still accept.
+/// published Cordis 4.2 runtime shared by the installation and plugins.
 fn upgrade_workspace_config(path: &Path) -> Result<(), String> {
     let text = std::fs::read_to_string(path)
         .map_err(|error| format!("cannot read {}: {error}", path.display()))?;
@@ -196,16 +424,21 @@ fn upgrade_workspace_config(path: &Path) -> Result<(), String> {
             "allowBuilds:\n  '@deepseek-ai/dsh-subprocess-local': true\n  koffi: true\n  node-pty: true\n  protobufjs: true",
         );
     }
+    next = next.replace(
+        "'@deepseek-ai/cordis': 4.2.0-alpha.3",
+        "'@deepseek-ai/cordis': 4.2.0",
+    );
+    next = next.replace(
+        "'@deepseek-ai/cordis': 4.2.0-alpha.2",
+        "'@deepseek-ai/cordis': 4.2.0",
+    );
     if !next.contains("overrides:") {
-        append_workspace_block(
-            &mut next,
-            "overrides:\n  '@deepseek-ai/cordis': 4.2.0-alpha.3",
-        );
+        append_workspace_block(&mut next, "overrides:\n  '@deepseek-ai/cordis': 4.2.0");
     }
     if !next.contains("peerDependencyRules:") {
         append_workspace_block(
             &mut next,
-            "peerDependencyRules:\n  allowedVersions:\n    '@deepseek-ai/cordis': 4.2.0-alpha.3",
+            "peerDependencyRules:\n  allowedVersions:\n    '@deepseek-ai/cordis': 4.2.0",
         );
     }
     if next != text {
@@ -545,6 +778,8 @@ mod tests {
         assert!(workspace.contains("node-pty: true"));
         assert!(workspace.contains("overrides:"));
         assert!(workspace.contains("peerDependencyRules:"));
+        assert!(workspace.contains("'@deepseek-ai/cordis': 4.2.0"));
+        assert!(!workspace.contains("4.2.0-alpha"));
         // Running again must not append a second block.
         ensure_profile(home.path(), WEB_PROFILE_NAME, WEB_PROFILE_BUNDLES).expect("ensure again");
         let upgraded = read(&profile.join("pnpm-workspace.yaml"));
@@ -715,5 +950,109 @@ mod tests {
         let error = ensure_profile(home.path(), WEB_PROFILE_NAME, WEB_PROFILE_BUNDLES)
             .expect_err("object required");
         assert!(error.contains("must hold a JSON object"), "{error}");
+    }
+
+    #[test]
+    fn migrates_selected_cua_bundle_to_the_built_in_setting() {
+        let home = tempfile::tempdir().expect("home");
+        let profile = home.path().join("profiles/web");
+        std::fs::create_dir_all(&profile).expect("dir");
+        std::fs::write(
+            profile.join("package.json"),
+            r#"{"name":"custom","dependencies":{"@deepseek-ai/dsh-cua-bundle":"0.3.0-rc.2","zod":"1"},"dsh":{"profile":{"bundles":["@deepseek-ai/dsh-base","@deepseek-ai/dsh-web-app","@deepseek-ai/dsh-cua-bundle"]}}}"#,
+        )
+        .expect("manifest");
+        std::fs::write(
+            profile.join("cordis.patch.yml"),
+            "- id: keep\n  disabled: true\n",
+        )
+        .expect("patch");
+        ensure_profile(home.path(), WEB_PROFILE_NAME, WEB_PROFILE_BUNDLES).expect("upgrade");
+        let manifest: Value =
+            serde_json::from_str(&read(&profile.join("package.json"))).expect("json");
+        assert_eq!(
+            manifest["dsh"]["profile"]["bundles"],
+            json!(["@deepseek-ai/dsh-base", "@deepseek-ai/dsh-web-app"])
+        );
+        assert!(manifest["dependencies"].get(CUA_BUNDLE).is_none());
+        assert_eq!(manifest["dependencies"]["zod"], "1");
+        let patch = read(&profile.join("cordis.patch.yml"));
+        assert!(patch.contains("- id: keep"));
+        assert!(patch.contains("- id: ui-cua"));
+        assert!(patch.contains("enabled: true"));
+        assert!(!patch.contains("cua-runtime"));
+        ensure_profile(home.path(), WEB_PROFILE_NAME, WEB_PROFILE_BUNDLES).expect("again");
+        let again = read(&profile.join("cordis.patch.yml"));
+        assert_eq!(again.matches("config:\n    enabled: true").count(), 1);
+    }
+
+    #[test]
+    fn migrates_cua_bundle_for_a_custom_profile_without_web() {
+        let home = tempfile::tempdir().expect("home");
+        let profile = home.path().join("profiles/custom");
+        std::fs::create_dir_all(&profile).expect("dir");
+        std::fs::write(
+            profile.join("package.json"),
+            r#"{"dependencies":{"@deepseek-ai/dsh-cua-bundle":"0.3.0-rc.2"},"dsh":{"profile":{"bundles":["@deepseek-ai/dsh-cua-bundle"]}}}"#,
+        )
+        .expect("manifest");
+        ensure_profile(home.path(), "custom", profile_bundles("custom")).expect("upgrade");
+        let manifest: Value =
+            serde_json::from_str(&read(&profile.join("package.json"))).expect("json");
+        assert_eq!(
+            manifest["dsh"]["profile"]["bundles"],
+            json!(["@deepseek-ai/dsh-base"])
+        );
+        let patch = read(&profile.join("cordis.patch.yml"));
+        assert!(patch.contains("id: cua-runtime"));
+        assert!(patch.contains("- id: ui-cua"));
+        assert!(patch.contains("enabled: true"));
+    }
+
+    #[test]
+    fn drops_retired_bundles_and_normalizes_the_old_headless_tuple() {
+        let home = tempfile::tempdir().expect("home");
+        let headless = home.path().join("profiles/headless");
+        std::fs::create_dir_all(&headless).expect("dir");
+        std::fs::write(
+            headless.join("package.json"),
+            r#"{"dsh":{"profile":{"bundles":["@deepseek-ai/dsh-base","@deepseek-ai/dsh-web-app","@deepseek-ai/dsh-headless"]}}}"#,
+        )
+        .expect("manifest");
+        ensure_profile(home.path(), "headless", profile_bundles("headless")).expect("upgrade");
+        let manifest: Value =
+            serde_json::from_str(&read(&headless.join("package.json"))).expect("json");
+        assert_eq!(
+            manifest["dsh"]["profile"]["bundles"],
+            json!(["@deepseek-ai/dsh-base", "@deepseek-ai/dsh-headless"])
+        );
+
+        let web = home.path().join("profiles/web");
+        std::fs::create_dir_all(&web).expect("dir");
+        std::fs::write(
+            web.join("package.json"),
+            r#"{"dsh":{"profile":{"bundles":["@deepseek-ai/dsh-base","@deepseek-ai/dsh-web-app","@deepseek-ai/dsh-deepseek-chat-import"]}}}"#,
+        )
+        .expect("manifest");
+        ensure_profile(home.path(), WEB_PROFILE_NAME, WEB_PROFILE_BUNDLES).expect("upgrade web");
+        let manifest: Value = serde_json::from_str(&read(&web.join("package.json"))).expect("json");
+        assert_eq!(
+            manifest["dsh"]["profile"]["bundles"],
+            json!(["@deepseek-ai/dsh-base", "@deepseek-ai/dsh-web-app"])
+        );
+    }
+
+    #[test]
+    fn profile_templates_match_the_oracle_catalog() {
+        assert_eq!(
+            profile_bundles("sdk-preset"),
+            &[
+                "@deepseek-ai/dsh-base",
+                "@deepseek-ai/dsh-sdk-app",
+                "@deepseek-ai/dsh-sdk-preset"
+            ]
+        );
+        assert_eq!(profile_bundles("cua-mcp"), &["@deepseek-ai/dsh-cua-mcp"]);
+        assert_eq!(profile_bundles("unknown"), &["@deepseek-ai/dsh-base"]);
     }
 }

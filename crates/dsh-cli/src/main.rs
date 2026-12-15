@@ -28,7 +28,7 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 ///
 /// This stays at the oracle compatibility version while the package has its
 /// own release version; plugin engine ranges name the oracle harness version.
-const HARNESS_VERSION: &str = "0.2.3-alpha.3";
+const HARNESS_VERSION: &str = "0.3.0-rc.2";
 
 /// The model route this build uses when no explicit selection is configured.
 const DEFAULT_PROVIDER: &str = "deepseek-official";
