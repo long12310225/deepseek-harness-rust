@@ -1,8 +1,8 @@
 # DeepSeek Harness Rust
 
 Port of the DeepSeek Harness product behavior to Rust + Tauri 2. The pinned
-read-only oracle is `/e/work/github/deepseek-harness` at
-`841f76d3c51966375ebed9b25512ebce4ac02079`.
+read-only oracle is `/home/long/work/github/deepseek-harness` at
+`5cbf6b8d614020bb10f4c1343b0f26c61a40767f`.
 
 ## Read first
 

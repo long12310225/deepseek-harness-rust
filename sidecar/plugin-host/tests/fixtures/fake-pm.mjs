@@ -91,8 +91,8 @@ if (command === "add") {
     process.stdout.write(`${JSON.stringify({
       name,
       version: exact,
-      engines: { dsh: "^0.2.3-alpha.3" },
-      peerDependencies: { "@deepseek-ai/dsh": "^0.2.3-alpha.3" },
+      engines: { dsh: "^0.3.0-rc.2" },
+      peerDependencies: { "@deepseek-ai/dsh": "^0.3.0-rc.2" },
       dsh: { bundle: {} },
       ...(exact === "1.1.0" ? { deprecated: "use 2.0.0" } : {}),
     })}\n`);

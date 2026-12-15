@@ -187,6 +187,141 @@ pub fn workspace_path_applications() -> Value {
     Value::Array(Vec::new())
 }
 
+fn desktop_request(
+    endpoint: &str,
+    args: &Map<String, Value>,
+) -> Result<Map<String, Value>, RpcFailure> {
+    let Some(request) = args.get("request").and_then(Value::as_object) else {
+        return Err(RpcFailure::gateway(
+            "gateway/arguments-invalid",
+            endpoint,
+            "args field \"request\" must be a plain object",
+        ));
+    };
+    Ok(request.clone())
+}
+
+fn desktop_request_path(
+    endpoint: &str,
+    request: &Map<String, Value>,
+) -> Result<String, RpcFailure> {
+    request
+        .get("path")
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .ok_or_else(|| {
+            RpcFailure::gateway(
+                "gateway/arguments-invalid",
+                endpoint,
+                "request field \"path\" must be a string",
+            )
+        })
+}
+
+/// Dispatch `desktopFiles/canOpen`.
+#[must_use]
+pub fn desktop_files_can_open() -> Value {
+    Value::Bool(can_open(std::env::consts::OS))
+}
+
+/// Dispatch `desktopFiles/open`.
+///
+/// # Errors
+///
+/// Malformed request, unverified path, unsupported action, or opener failure.
+pub fn desktop_files_open(args: &Map<String, Value>) -> Result<Value, RpcFailure> {
+    let endpoint = "desktopFiles/open";
+    let request = desktop_request(endpoint, args)?;
+    let path = desktop_request_path(endpoint, &request)?;
+    let verified = verify_path(&path)?;
+    let action = match request.get("action").and_then(Value::as_str) {
+        None | Some("open") => PathAction::Open,
+        Some("reveal") => PathAction::Reveal,
+        Some(_) => {
+            return Err(RpcFailure::new(
+                "gateway/bad-request",
+                "Unknown desktop file action",
+                json!({}),
+            ));
+        }
+    };
+    let application = request
+        .get("application")
+        .and_then(Value::as_str)
+        .filter(|application| !application.is_empty());
+    let plan = if action == PathAction::Open
+        && let Some(application) = application
+    {
+        match std::env::consts::OS {
+            "linux" => OpenPlan {
+                program: "gtk-launch".to_owned(),
+                arguments: vec![
+                    application.to_owned(),
+                    verified.to_string_lossy().into_owned(),
+                ],
+            },
+            "darwin" | "macos" => OpenPlan {
+                program: "open".to_owned(),
+                arguments: vec![
+                    "-a".to_owned(),
+                    application.to_owned(),
+                    verified.to_string_lossy().into_owned(),
+                ],
+            },
+            other => {
+                return Err(RpcFailure::new(
+                    "gateway/bad-request",
+                    format!("opening with a chosen application is unsupported on {other}"),
+                    json!({}),
+                ));
+            }
+        }
+    } else {
+        plan_open(&verified, std::env::consts::OS, action)
+            .map_err(|error| RpcFailure::new("gateway/internal", error, json!({})))?
+    };
+    spawn_open(&plan).map_err(|error| RpcFailure::new("gateway/internal", error, json!({})))?;
+    Ok(json!({ "opened": true }))
+}
+
+/// Dispatch `desktopFiles/applications`.
+///
+/// # Errors
+///
+/// Malformed request or an unverified path.
+pub fn desktop_files_applications(args: &Map<String, Value>) -> Result<Value, RpcFailure> {
+    let endpoint = "desktopFiles/applications";
+    let request = desktop_request(endpoint, args)?;
+    let path = desktop_request_path(endpoint, &request)?;
+    let _ = verify_path(&path)?;
+    if !can_open(std::env::consts::OS) {
+        return Ok(Value::Array(Vec::new()));
+    }
+    Ok(Value::Array(Vec::new()))
+}
+
+/// The `desktopFiles` namespace method specs.
+pub const DESKTOP_FILES_METHODS: &[MethodSpec] = &[
+    MethodSpec {
+        endpoint: "desktopFiles/canOpen",
+        parameters: &[],
+        required: &[],
+        stream: false,
+    },
+    MethodSpec {
+        endpoint: "desktopFiles/open",
+        parameters: &["request"],
+        required: &["request"],
+        stream: false,
+    },
+    MethodSpec {
+        endpoint: "desktopFiles/applications",
+        parameters: &["request"],
+        required: &["request"],
+        stream: false,
+    },
+];
+
 /// The three path-action method specs the session namespace adds.
 pub const PATH_ACTION_METHODS: &[MethodSpec] = &[
     MethodSpec {

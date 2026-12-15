@@ -684,8 +684,8 @@ test("reads one version's manifest facts", async () => {
     assert.deepEqual(facts.result, {
       name: "fixture-installed-plugin",
       version: "1.1.0",
-      engines: { dsh: "^0.2.3-alpha.3" },
-      peerDependencies: { "@deepseek-ai/dsh": "^0.2.3-alpha.3" },
+      engines: { dsh: "^0.3.0-rc.2" },
+      peerDependencies: { "@deepseek-ai/dsh": "^0.3.0-rc.2" },
       deprecated: "use 2.0.0",
       bundle: true,
     });

@@ -55,9 +55,7 @@ pub const CONNECTOR_BUNDLES: [&str; 7] = [
 ];
 
 /// Bundles the installation ships switched off and the plugin manager offers.
-pub const OPTIONAL_BUNDLES: [&str; 20] = [
-    "@deepseek-ai/dsh-cua-bundle",
-    "@deepseek-ai/dsh-cua-mcp",
+pub const OPTIONAL_BUNDLES: [&str; 19] = [
     "@deepseek-ai/dsh-timeline",
     "@deepseek-ai/dsh-office-frame-forwarding-bundle",
     "@deepseek-ai/dsh-experimental-session-search",
@@ -74,8 +72,9 @@ pub const OPTIONAL_BUNDLES: [&str; 20] = [
     "@deepseek-ai/dsh-experimental-plugin-market-bundle",
     "@deepseek-ai/dsh-experimental-tool-worktree",
     "@deepseek-ai/dsh-experimental-forge-bundle",
-    "@deepseek-ai/dsh-deepseek-chat-import",
+    "@deepseek-ai/dsh-session-auto-resume",
     "@deepseek-ai/dsh-client-ui-connectors",
+    "@deepseek-ai/dsh-client-ui-exec-host",
 ];
 
 /// Plugin packages the plugin manager refuses to disable or remove.
@@ -98,16 +97,19 @@ pub const PROTECTED_PLUGINS: [&str; 16] = [
     "@deepseek-ai/dsh-hmr",
 ];
 
-/// Built-in profile bundles and worktree/CUA entries with no plugin-manager page.
-pub const HIDDEN_BUNDLES: [&str; 8] = [
+/// Built-in profile bundles and worktree/exec-host entries with no plugin-manager page.
+pub const HIDDEN_BUNDLES: [&str; 11] = [
     "@deepseek-ai/dsh-base",
     "@deepseek-ai/dsh-web-app",
+    "@deepseek-ai/dsh-desktop-host",
     "@deepseek-ai/dsh-headless",
     "@deepseek-ai/dsh-sdk-app",
+    "@deepseek-ai/dsh-sdk-preset",
     "@deepseek-ai/dsh-acp-app",
     "@deepseek-ai/dsh-sdk-minimal",
-    "@deepseek-ai/dsh-experimental-tool-worktree",
     "@deepseek-ai/dsh-cua-mcp",
+    "@deepseek-ai/dsh-experimental-tool-worktree",
+    "@deepseek-ai/dsh-client-ui-exec-host",
 ];
 
 /// Bundles whose cards and details require the Desktop renderer.
@@ -122,9 +124,8 @@ pub const EXTENSION_BUNDLES: [&str; 4] = [
 ];
 
 /// Optional bundles that the main list leaves out until enabled, in order.
-pub const MORE_BUNDLES: [&str; 13] = [
+pub const MORE_BUNDLES: [&str; 12] = [
     "@deepseek-ai/dsh-experimental-inspector-profile",
-    "@deepseek-ai/dsh-cua-bundle",
     "@deepseek-ai/dsh-timeline",
     "@deepseek-ai/dsh-experimental-terminal-bundle",
     "@deepseek-ai/dsh-experimental-cot-translation-bundle",
@@ -132,16 +133,14 @@ pub const MORE_BUNDLES: [&str; 13] = [
     "@deepseek-ai/dsh-experimental-session-titles-bundle",
     "@deepseek-ai/dsh-experimental-badge-skill-bundle",
     "@deepseek-ai/dsh-experimental-ralph-bundle",
-    "@deepseek-ai/dsh-deepseek-chat-import",
     "@deepseek-ai/dsh-office-frame-forwarding-bundle",
+    "@deepseek-ai/dsh-session-auto-resume",
     "@deepseek-ai/dsh-subagent-codex",
     "@deepseek-ai/dsh-subagent-claude-code",
 ];
 
 /// Official bundles the plugin manager marks with the Experimental badge.
-pub const EXPERIMENTAL_BUNDLES: [&str; 20] = [
-    "@deepseek-ai/dsh-cua-bundle",
-    "@deepseek-ai/dsh-cua-mcp",
+pub const EXPERIMENTAL_BUNDLES: [&str; 19] = [
     "@deepseek-ai/dsh-timeline",
     "@deepseek-ai/dsh-experimental-terminal-bundle",
     "@deepseek-ai/dsh-experimental-voice-input-bundle",
@@ -157,8 +156,9 @@ pub const EXPERIMENTAL_BUNDLES: [&str; 20] = [
     "@deepseek-ai/dsh-experimental-ralph-bundle",
     "@deepseek-ai/dsh-experimental-plugin-market-bundle",
     "@deepseek-ai/dsh-experimental-liveshare",
-    "@deepseek-ai/dsh-deepseek-chat-import",
+    "@deepseek-ai/dsh-session-auto-resume",
     "@deepseek-ai/dsh-client-ui-connectors",
+    "@deepseek-ai/dsh-client-ui-exec-host",
     "@deepseek-ai/dsh-office-frame-forwarding-bundle",
 ];
 

@@ -30,9 +30,9 @@ Dependencies are the published packages, not `vendor/`:
 
 | Package | Version |
 |---|---|
-| `@deepseek-ai/cordis` | `4.2.0-alpha.2` |
-| `@deepseek-ai/cordis-plugin-loader` | `1.2.0-alpha.2` |
-| `@deepseek-ai/cordis-plugin-include` | `1.2.0-alpha.2` |
+| `@deepseek-ai/cordis` | `4.2.0` |
+| `@deepseek-ai/cordis-plugin-loader` | `1.2.0` |
+| `@deepseek-ai/cordis-plugin-include` | `1.2.0` |
 
 ## What it reproduces from the oracle
 

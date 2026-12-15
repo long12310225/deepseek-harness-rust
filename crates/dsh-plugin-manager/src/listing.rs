@@ -371,7 +371,7 @@ mod tests {
         };
         let rows = with_official_install_targets(
             list_bundles(&ProfileSnapshot::default(), &context),
-            "0.2.3-alpha.3",
+            "0.3.0-rc.2",
         );
         let row = rows
             .iter()
@@ -382,7 +382,7 @@ mod tests {
             row.install_target
                 .as_ref()
                 .map(|target| target.spec.as_str()),
-            Some("@deepseek-ai/dsh-subagent-claude-code@0.2.3-alpha.3")
+            Some("@deepseek-ai/dsh-subagent-claude-code@0.3.0-rc.2")
         );
     }
 }

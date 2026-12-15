@@ -1,6 +1,6 @@
 {
-  "generatedAt": "2026-12-05T00:15:42.201Z",
-  "clientEndpoints": 168,
+  "generatedAt": "2026-12-15T07:45:11.800Z",
+  "clientEndpoints": 171,
   "rustEndpoints": 175,
   "servedNamespaces": [
     "$events",
@@ -45,8 +45,23 @@
     "workspace",
     "workspaceFiles"
   ],
-  "missingNamespaces": [],
-  "missing": [],
+  "missingNamespaces": [
+    "agentPresets",
+    "desktopFiles",
+    "models",
+    "terminal",
+    "workspace"
+  ],
+  "missing": [
+    "agentPresets/composed",
+    "desktopFiles/applications",
+    "desktopFiles/canOpen",
+    "desktopFiles/open",
+    "models/catalog",
+    "models/initializeDefaultModel",
+    "terminal/handBack",
+    "workspace/archiveAllSessions"
+  ],
   "unexpected": [
     "$events",
     "$events/result",
@@ -54,7 +69,12 @@
     "readAloud/follow",
     "readAloud/plan",
     "readAloud/sample",
-    "readAloud/synthesize"
+    "readAloud/synthesize",
+    "session/canOpenWorkspacePath",
+    "session/initializeDefaultModel",
+    "session/modelCatalog",
+    "session/openWorkspacePath",
+    "session/workspacePathApplications"
   ],
   "clientModules": {
     "count": 30,
@@ -103,7 +123,8 @@
     "openExternal",
     "protocolVersion",
     "shortcuts",
-    "window"
+    "window",
+    "windowOpen"
   ],
   "endpoints": [
     {
@@ -159,6 +180,10 @@
       "served": true
     },
     {
+      "endpoint": "agentPresets/composed",
+      "served": false
+    },
+    {
       "endpoint": "agentPresets/list",
       "served": true
     },
@@ -205,6 +230,18 @@
     {
       "endpoint": "credentials/unset",
       "served": true
+    },
+    {
+      "endpoint": "desktopFiles/applications",
+      "served": false
+    },
+    {
+      "endpoint": "desktopFiles/canOpen",
+      "served": false
+    },
+    {
+      "endpoint": "desktopFiles/open",
+      "served": false
     },
     {
       "endpoint": "directoryPicker/createDirectory",
@@ -349,6 +386,14 @@
     {
       "endpoint": "messageFeedback/put",
       "served": true
+    },
+    {
+      "endpoint": "models/catalog",
+      "served": false
+    },
+    {
+      "endpoint": "models/initializeDefaultModel",
+      "served": false
     },
     {
       "endpoint": "officeKit/generation",
@@ -511,10 +556,6 @@
       "served": true
     },
     {
-      "endpoint": "session/canOpenWorkspacePath",
-      "served": true
-    },
-    {
       "endpoint": "session/cancel",
       "served": true
     },
@@ -539,15 +580,7 @@
       "served": true
     },
     {
-      "endpoint": "session/initializeDefaultModel",
-      "served": true
-    },
-    {
       "endpoint": "session/list",
-      "served": true
-    },
-    {
-      "endpoint": "session/modelCatalog",
       "served": true
     },
     {
@@ -560,10 +593,6 @@
     },
     {
       "endpoint": "session/observeState",
-      "served": true
-    },
-    {
-      "endpoint": "session/openWorkspacePath",
       "served": true
     },
     {
@@ -600,10 +629,6 @@
     },
     {
       "endpoint": "session/wait",
-      "served": true
-    },
-    {
-      "endpoint": "session/workspacePathApplications",
       "served": true
     },
     {
@@ -675,6 +700,10 @@
       "served": true
     },
     {
+      "endpoint": "terminal/handBack",
+      "served": false
+    },
+    {
       "endpoint": "terminal/list",
       "served": true
     },
@@ -709,6 +738,10 @@
     {
       "endpoint": "web/listProviders",
       "served": true
+    },
+    {
+      "endpoint": "workspace/archiveAllSessions",
+      "served": false
     },
     {
       "endpoint": "workspace/archiveSession",
@@ -778,5 +811,145 @@
       "endpoint": "workspaceFiles/stat",
       "served": true
     }
+  ],
+  "oracleServices": [
+    "actionCards",
+    "agentDefaultModel",
+    "agentLoop",
+    "agentPresets",
+    "agentTeams",
+    "agents",
+    "approval",
+    "attachments",
+    "authorization",
+    "browserUse",
+    "claudeCodeMods",
+    "cliAccounts",
+    "clientModules",
+    "commands",
+    "compaction",
+    "computerUse",
+    "config",
+    "configEditor",
+    "connection",
+    "connection.authentication",
+    "connectorAccounts",
+    "connectors",
+    "cotTranslation",
+    "credentials",
+    "credentialsController",
+    "cuaAccess",
+    "cuaCompanionLauncher",
+    "cuaPrograms",
+    "deepseekAccount",
+    "deepseekAuth",
+    "deepseekChatImport",
+    "deepseekLlmApiExtensions",
+    "desktopFiles",
+    "deviceHub",
+    "directoryPicker",
+    "directoryPickerController",
+    "execHostOption",
+    "execHosts",
+    "fileReferences",
+    "fileUploads",
+    "forge",
+    "forgePanel",
+    "forgeSession",
+    "fs",
+    "goals",
+    "headlessStartup",
+    "hmr",
+    "im",
+    "imConnector",
+    "imConnectorController",
+    "inspector",
+    "jobController",
+    "jobs",
+    "liveshareShares",
+    "llm",
+    "lsp",
+    "mcpAccounts",
+    "mcpClientHost",
+    "mcpManager",
+    "mcpResources",
+    "messageFeedback",
+    "modelController",
+    "officeKit",
+    "otel",
+    "permissionPresets",
+    "piAiProviders",
+    "planMode",
+    "pluginManager",
+    "pluginMarket",
+    "pluginRecommendations",
+    "pluginRegistryProbe",
+    "productAnalytics",
+    "productTelemetry",
+    "profileContext",
+    "ptcRuntime",
+    "readAloud",
+    "remoteAccess",
+    "remoteConfig",
+    "remoteConnection",
+    "sandbox",
+    "sandboxPolicy",
+    "schedule",
+    "sessionAutoResume",
+    "sessionController",
+    "sessionData",
+    "sessionFeedback",
+    "sessionLogDeepSeek",
+    "sessionPersistence",
+    "sessionProjectionCache",
+    "sessionProjections",
+    "sessionQuery",
+    "sessionReferenceResolver",
+    "sessionSkillCatalog",
+    "sessionStatus",
+    "sessionTelemetry",
+    "sessionTitle",
+    "sessions",
+    "settings",
+    "settingsController",
+    "sharedTexture",
+    "shell",
+    "shellEnv",
+    "sidechat",
+    "skills",
+    "speechController",
+    "speechToText",
+    "spillStore",
+    "ssh",
+    "storage",
+    "storageDomain",
+    "subagentModelSelection",
+    "subagents",
+    "subprocess",
+    "systemPrompt",
+    "terminalController",
+    "terminals",
+    "textToSpeech",
+    "timer",
+    "tokenMeter",
+    "toolExecHosts",
+    "toolResultPruner",
+    "tools",
+    "translator",
+    "typert",
+    "typertGateway",
+    "upstreamSkills",
+    "userQuestions",
+    "web",
+    "webApp",
+    "webServer",
+    "webhookRuntime",
+    "workflowEngine",
+    "workingDirectory",
+    "workspaceChanges",
+    "workspaceController",
+    "workspaceFiles",
+    "workspaceRegistry",
+    "worktrees"
   ]
 }

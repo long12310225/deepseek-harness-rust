@@ -71,6 +71,12 @@ pub const TERMINAL_METHODS: &[MethodSpec] = &[
         stream: false,
     },
     MethodSpec {
+        endpoint: "terminal/handBack",
+        parameters: &["agentId", "id", "confirmed"],
+        required: &["agentId", "id", "confirmed"],
+        stream: false,
+    },
+    MethodSpec {
         endpoint: "terminal/retain",
         parameters: &["sessionId", "id"],
         required: &["sessionId", "id"],
@@ -379,6 +385,31 @@ impl TerminalApi {
                         .remove(index);
                 }
                 Ok(Value::Null)
+            }
+            "terminal/handBack" => {
+                let agent_id = args
+                    .get("agentId")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                let client_id = args.get("id").and_then(Value::as_str).unwrap_or_default();
+                let _confirmed =
+                    args.get("confirmed")
+                        .and_then(Value::as_bool)
+                        .ok_or_else(|| {
+                            RpcFailure::gateway(
+                                "gateway/arguments-invalid",
+                                endpoint,
+                                "args field \"confirmed\" must be a boolean",
+                            )
+                        })?;
+                if self.find(agent_id, client_id).is_none() {
+                    return Err(RpcFailure::new(
+                        "terminal/unavailable",
+                        "Terminal no longer exists in this Session",
+                        json!({}),
+                    ));
+                }
+                Ok(Value::String("unavailable".to_owned()))
             }
             "terminal/attach" => Err(RpcFailure::new(
                 "gateway/invocation-unavailable",

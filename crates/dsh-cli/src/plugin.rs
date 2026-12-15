@@ -8,14 +8,7 @@ use crate::launcher::{PluginInvocation, dsh_home};
 /// Bundle layers for a shipped profile, matching the oracle's `PROFILE_TEMPLATES`.
 #[must_use]
 pub fn profile_bundles(profile: &str) -> &'static [&'static str] {
-    match profile {
-        "acp" => &["@deepseek-ai/dsh-base", "@deepseek-ai/dsh-acp-app"],
-        "web" => &["@deepseek-ai/dsh-base", "@deepseek-ai/dsh-web-app"],
-        "headless" => &["@deepseek-ai/dsh-base", "@deepseek-ai/dsh-headless"],
-        "sdk" => &["@deepseek-ai/dsh-base", "@deepseek-ai/dsh-sdk-app"],
-        "sdk-minimal" => &["@deepseek-ai/dsh-sdk-minimal"],
-        _ => &["@deepseek-ai/dsh-base"],
-    }
+    dsh_host::profile::profile_bundles(profile)
 }
 
 /// Run `dsh plugin --profile <name> <pnpm args...>`.
@@ -374,7 +367,16 @@ mod tests {
         let temp = tempfile::tempdir().expect("tempdir");
         let home = temp.path().join("home");
         let script = shell_script(temp.path(), "fake-pnpm.sh", "exit 0\n");
-        for profile in ["acp", "web", "headless", "sdk", "sdk-minimal", "custom"] {
+        for profile in [
+            "acp",
+            "web",
+            "headless",
+            "sdk",
+            "sdk-preset",
+            "sdk-minimal",
+            "cua-mcp",
+            "custom",
+        ] {
             run_with(
                 profile,
                 &with_script(&script, &["add", "x"]),

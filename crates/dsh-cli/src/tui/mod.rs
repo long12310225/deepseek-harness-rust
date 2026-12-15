@@ -37,7 +37,7 @@ use tee::{TeeAdapter, UiEvent};
 use theme::Theme;
 
 /// Harness version the plugin sidecar and profile preflight understand.
-const HARNESS_VERSION: &str = "0.2.3-alpha.3";
+const HARNESS_VERSION: &str = "0.3.0-rc.2";
 /// Background events are drained at least this often.
 const TICK: Duration = Duration::from_millis(33);
 

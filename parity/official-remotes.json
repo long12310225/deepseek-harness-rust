@@ -11,20 +11,16 @@
   "dsh-api-remotes": [],
   "dsh-api-session-controller": [
     "attachment",
-    "canOpenWorkspacePath",
     "cancel",
     "control",
     "create",
     "events",
     "follow",
     "fork",
-    "initializeDefaultModel",
     "list",
-    "modelCatalog",
     "observeEvent",
     "observeProjections",
     "observeState",
-    "openWorkspacePath",
     "page",
     "projections",
     "prompt",
@@ -33,11 +29,12 @@
     "selectModel",
     "state",
     "updateQueue",
-    "wait",
-    "workspacePathApplications"
+    "wait"
   ],
   "dsh-api-settings-controller": [
+    "catalog",
     "describe",
+    "initializeDefaultModel",
     "mutate",
     "openSettingsDocument",
     "replace",
@@ -50,6 +47,7 @@
     "close",
     "create",
     "environment",
+    "handBack",
     "list",
     "rename",
     "retain",
@@ -57,6 +55,7 @@
     "watch"
   ],
   "dsh-api-workspace-controller": [
+    "archiveAllSessions",
     "archiveSession",
     "create",
     "createDirectory",
@@ -73,8 +72,11 @@
     "unpinSession"
   ],
   "dsh-api-workspace-files": [
+    "applications",
+    "canOpen",
     "changes",
     "list",
+    "open",
     "read",
     "readBytes",
     "search",

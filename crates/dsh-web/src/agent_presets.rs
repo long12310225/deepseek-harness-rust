@@ -30,6 +30,12 @@ pub const AGENT_PRESETS_METHODS: &[MethodSpec] = &[
         required: &["agentId", "agentPreset"],
         stream: false,
     },
+    MethodSpec {
+        endpoint: "agentPresets/composed",
+        parameters: &["agentId"],
+        required: &["agentId"],
+        stream: false,
+    },
 ];
 
 /// One shipped preset.
@@ -197,11 +203,40 @@ impl AgentPresetsApi {
                 sessions
                     .append_event(
                         session_id,
-                        "session/agent-preset",
+                        "agent-preset/selected",
                         json!({ "agentPreset": agent_preset }),
                     )
                     .map_err(RpcFailure::from)?;
                 Ok(Value::String(agent_preset.to_owned()))
+            }
+            "agentPresets/composed" => {
+                let session_id = args.get("agentId").and_then(Value::as_str).ok_or_else(|| {
+                    RpcFailure::gateway(
+                        "gateway/arguments-invalid",
+                        endpoint,
+                        "args field \"agentId\" must be a string",
+                    )
+                })?;
+                let artifact = sessions.artifact(session_id).map_err(|_| {
+                    RpcFailure::new(
+                        "gateway/bad-request",
+                        format!("session \"{session_id}\" is not live"),
+                        json!({ "sessionId": session_id }),
+                    )
+                })?;
+                let preset = artifact
+                    .events
+                    .iter()
+                    .rev()
+                    .find(|event| {
+                        event.event_type == "agent-preset/selected"
+                            || event.event_type == "session/agent-preset"
+                    })
+                    .and_then(|event| event.data.get("agentPreset"))
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+                    .or_else(|| artifact.header.agent_preset.clone());
+                Ok(preset.map_or(Value::Null, Value::String))
             }
             other => Err(RpcFailure::gateway(
                 "gateway/invocation-unavailable",
@@ -277,7 +312,7 @@ mod tests {
             .expect("select");
         assert_eq!(selected, "minimal");
         let artifact = sessions.artifact("s-1").expect("artifact");
-        assert_eq!(artifact.events[0].event_type, "session/agent-preset");
+        assert_eq!(artifact.events[0].event_type, "agent-preset/selected");
         assert_eq!(artifact.events[0].data["agentPreset"], "minimal");
 
         sessions

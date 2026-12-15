@@ -4,8 +4,8 @@
 # full monorepo library build; until that is available this npm pin is the
 # oracle with identical version metadata.
 set -eu
-NODE_BIN="${DSH_ORACLE_NODE_BIN:-/e/opt/node24/bin}"
-ORACLE_PACKAGE="${DSH_ORACLE_PACKAGE:-@deepseek-ai/dsh@0.2.3-alpha.3}"
+NODE_BIN="${DSH_ORACLE_NODE_BIN:-/home/long/.npm/_npx/c9870267d9e0f935/node_modules/node/bin}"
+ORACLE_PACKAGE="${DSH_ORACLE_PACKAGE:-@deepseek-ai/dsh@0.3.0-rc.2}"
 PATH="$NODE_BIN:/usr/local/bin:/usr/bin:/bin"
 export PATH
 exec "$NODE_BIN/npx" --yes "$ORACLE_PACKAGE" "$@"

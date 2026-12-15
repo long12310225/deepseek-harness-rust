@@ -67,6 +67,12 @@ pub const WORKSPACE_NAMESPACE_METHODS: &[MethodSpec] = &[
         stream: false,
     },
     MethodSpec {
+        endpoint: "workspace/archiveAllSessions",
+        parameters: &["request"],
+        required: &["request"],
+        stream: false,
+    },
+    MethodSpec {
         endpoint: "workspace/pinSession",
         parameters: &["request"],
         required: &["request"],
@@ -220,6 +226,16 @@ pub trait WorkspaceSource: Send + Sync {
     ///
     /// A storage failure.
     fn unarchive_session(&self, session_id: &str) -> Result<Vec<String>, WorkspaceFailure>;
+
+    /// Archive every unarchived Session accounted to one Workspace.
+    ///
+    /// # Errors
+    ///
+    /// Unknown Workspace or a storage failure.
+    fn archive_all_sessions(
+        &self,
+        workspace_id: &str,
+    ) -> Result<Option<Vec<String>>, WorkspaceFailure>;
 
     /// Pin one unarchived Session.
     ///
@@ -406,6 +422,24 @@ impl WorkspaceApi {
                     .unarchive_session(&session_id)
                     .map_err(RpcFailure::from)?;
                 Ok(json!({ "archivedSessionIds": archived }))
+            }
+            "workspace/archiveAllSessions" => {
+                let workspace_id = request_string(spec, &request, "workspaceId")?;
+                let newly = source
+                    .archive_all_sessions(&workspace_id)
+                    .map_err(RpcFailure::from)?
+                    .ok_or_else(|| {
+                        RpcFailure::new(
+                            "workspace/not-found",
+                            format!("Workspace \"{workspace_id}\" not found"),
+                            json!({ "workspaceId": workspace_id }),
+                        )
+                    })?;
+                let baseline = source.baseline();
+                Ok(json!({
+                    "archivedSessionIds": baseline.archived_session_ids,
+                    "newlyArchivedSessionIds": newly,
+                }))
             }
             "workspace/pinSession" => {
                 let session_id = request_string(spec, &request, "sessionId")?;
@@ -668,6 +702,16 @@ mod tests {
 
         fn unarchive_session(&self, _session_id: &str) -> Result<Vec<String>, WorkspaceFailure> {
             Ok(Vec::new())
+        }
+
+        fn archive_all_sessions(
+            &self,
+            workspace_id: &str,
+        ) -> Result<Option<Vec<String>>, WorkspaceFailure> {
+            if workspace_id != "ws-1" {
+                return Ok(None);
+            }
+            Ok(Some(vec!["s-1".to_owned()]))
         }
 
         fn pin_session(&self, session_id: &str) -> Result<Vec<String>, WorkspaceFailure> {

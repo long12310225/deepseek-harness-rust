@@ -15,7 +15,7 @@ use dsh_web::WebServerConfig;
 use serde_json::json;
 
 /// The product version the sidecar preflight compares against.
-const PRODUCT_VERSION: &str = "0.2.3-alpha.3";
+const PRODUCT_VERSION: &str = "0.3.0-rc.2";
 
 pub async fn run(args: Args) -> Result<(), String> {
     if args.registry_only {

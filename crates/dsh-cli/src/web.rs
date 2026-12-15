@@ -7,7 +7,7 @@ use std::process::{Command, Stdio};
 use crate::launcher::{ProfileInvocation, dsh_home};
 
 /// Version the profile bootstrap and sidecar use.
-const HARNESS_VERSION: &str = "0.2.3-alpha.3";
+const HARNESS_VERSION: &str = "0.3.0-rc.2";
 
 const WEB_HELP: &str = "Usage: dsh web [options]\n\nOptions:\n  --no-open             print the URL without opening a browser\n  --port <port>         bind port (0 chooses an ephemeral port)\n  --static-dir <dir>    serve a different built client\n  -h, --help            show this help\n";
 

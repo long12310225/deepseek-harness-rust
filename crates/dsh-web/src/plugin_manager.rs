@@ -762,7 +762,7 @@ mod tests {
 
         async fn version_exemptions(&self) -> Result<Value, String> {
             Ok(json!({
-                "exemptions": {"extra@1.0.0": ["0.2.3-alpha.3"]},
+                "exemptions": {"extra@1.0.0": ["0.3.0-rc.2"]},
                 "warnings": [],
             }))
         }
@@ -831,7 +831,7 @@ mod tests {
                     incompatible: Some(json!({
                         "name": "extra",
                         "version": "1.2.0",
-                        "runtimeVersion": "0.2.3-alpha.3",
+                        "runtimeVersion": "0.3.0-rc.2",
                         "requirements": {"engines.dsh": "^0.3.0"},
                     })),
                 },
@@ -1172,12 +1172,12 @@ mod tests {
             .call("pluginManager/listVersionExemptions", &Map::new())
             .await
             .expect("list");
-        assert_eq!(value["exemptions"]["extra@1.0.0"][0], "0.2.3-alpha.3");
+        assert_eq!(value["exemptions"]["extra@1.0.0"][0], "0.3.0-rc.2");
         assert_eq!(value["warnings"], json!([]));
 
         let mut args = Map::new();
         args.insert("packageVersion".to_owned(), json!("extra@1.0.0"));
-        args.insert("runtimeVersion".to_owned(), json!("0.2.3-alpha.3"));
+        args.insert("runtimeVersion".to_owned(), json!("0.3.0-rc.2"));
         args.insert("enabled".to_owned(), json!(true));
         args.insert("acceptRisk".to_owned(), json!(true));
         let value = api()
@@ -1186,7 +1186,7 @@ mod tests {
             .expect("set");
         assert_eq!(value["changed"], true);
         assert_eq!(value["target"], "extra@1.0.0");
-        assert_eq!(value["runtimeVersion"], "0.2.3-alpha.3");
+        assert_eq!(value["runtimeVersion"], "0.3.0-rc.2");
 
         let mut missing = Map::new();
         missing.insert("packageVersion".to_owned(), json!("extra@1.0.0"));

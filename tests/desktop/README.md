@@ -59,7 +59,7 @@ mkdir -p "$HOME/.dsh/profiles/web"
 # package.json: dsh.profile.bundles = ["@deepseek-ai/dsh-base", "@deepseek-ai/dsh-web-app"]
 # pnpm-workspace.yaml: nodeLinker: hoisted, autoInstallPeers: true
 cd "$HOME/.dsh/profiles/web"
-pnpm add --save-exact @deepseek-ai/dsh@0.2.3-alpha.3 @deepseek-ai/dsh-shell-env@0.2.3-alpha.3
+pnpm add --save-exact @deepseek-ai/dsh@0.3.0-rc.2 @deepseek-ai/dsh-shell-env@0.3.0-rc.2
 ```
 
 Then:
@@ -70,9 +70,10 @@ DSH_DESKTOP_NODE="$HOME/.local/share/pnpm/bin/node" \
 xvfb-run -a node tests/desktop/bridge.mjs
 ```
 
-The run passes when the webview serves more than the 30 core rows (83 with the
-0.2.3-alpha.3 profile) and shows no "Failed to load plugins" panel. Without
-`DSH_DESKTOP_BRIDGE_HOME` the script prints `skipped` and exits 0.
+The run passes when the webview serves more than the 30 core rows (the exact
+count depends on the installed 0.3.0-rc.2 profile bundles) and shows no
+"Failed to load plugins" panel. Without `DSH_DESKTOP_BRIDGE_HOME` the script
+prints `skipped` and exits 0.
 
 ## Native IPC
 

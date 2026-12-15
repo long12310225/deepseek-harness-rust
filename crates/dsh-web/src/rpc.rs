@@ -355,6 +355,22 @@ pub const CREDENTIAL_METHODS: &[MethodSpec] = &[
     },
 ];
 
+/// The `models` namespace methods this host implements.
+pub const MODEL_METHODS: &[MethodSpec] = &[
+    MethodSpec {
+        endpoint: "models/catalog",
+        parameters: &[],
+        required: &[],
+        stream: false,
+    },
+    MethodSpec {
+        endpoint: "models/initializeDefaultModel",
+        parameters: &[],
+        required: &[],
+        stream: false,
+    },
+];
+
 /// The `workspaceFiles` namespace methods this host implements.
 pub const WORKSPACE_METHODS: &[MethodSpec] = &[MethodSpec {
     endpoint: workspace_bytes::READ_BYTES_ENDPOINT,
@@ -390,6 +406,8 @@ pub fn method_specs() -> impl Iterator<Item = &'static MethodSpec> {
         .chain(crate::plugin_inventory::PLUGIN_INVENTORY_METHODS)
         .chain(crate::plugin_registry_probe::PLUGIN_REGISTRY_PROBE_METHODS)
         .chain(crate::path_actions::PATH_ACTION_METHODS)
+        .chain(crate::path_actions::DESKTOP_FILES_METHODS)
+        .chain(MODEL_METHODS)
         .chain(crate::commands::COMMANDS_METHODS)
         .chain(crate::product_analytics::PRODUCT_ANALYTICS_METHODS)
         .chain(crate::session_status::SESSION_STATUS_METHODS)
@@ -818,7 +836,10 @@ fn session_projection_values(artifact: &dsh_session::SessionArtifact) -> Map<Str
         .events
         .iter()
         .rev()
-        .find(|event| event.event_type == "session/agent-preset")
+        .find(|event| {
+            event.event_type == "agent-preset/selected"
+                || event.event_type == "session/agent-preset"
+        })
         .and_then(|event| event.data.get("agentPreset"))
         .and_then(Value::as_str)
         .map(str::to_owned)
@@ -1807,7 +1828,9 @@ impl Dispatcher {
         if value.is_null()
             && matches!(
                 endpoint,
-                "workspace/initializeDefault" | "session/initializeDefaultModel"
+                "workspace/initializeDefault"
+                    | "session/initializeDefaultModel"
+                    | "models/initializeDefaultModel"
             )
         {
             return Ok(CallOutcome::Empty);
@@ -1963,14 +1986,15 @@ impl Dispatcher {
                 Ok(json!({ "accepted": true }))
             }
             "skills/list" => self.skills.call(endpoint, &args),
-            "agentPresets/list" | "agentPresets/read" | "agentPresets/select" => {
-                crate::agent_presets::AgentPresetsApi.call(
-                    &*self.sessions,
-                    self.agent_preset_dir.as_deref(),
-                    endpoint,
-                    &args,
-                )
-            }
+            "agentPresets/list"
+            | "agentPresets/read"
+            | "agentPresets/select"
+            | "agentPresets/composed" => crate::agent_presets::AgentPresetsApi.call(
+                &*self.sessions,
+                self.agent_preset_dir.as_deref(),
+                endpoint,
+                &args,
+            ),
             "connectorAccounts/start" | "connectorAccounts/cancel" => {
                 if let Some(fallback) = &self.remote_fallback {
                     let method = endpoint
@@ -2015,12 +2039,39 @@ impl Dispatcher {
             | "dynamicCordisRunner/undefineFromPanel" => {
                 crate::dynamic_runner::DynamicRunnerApi.call(endpoint, &args)
             }
+            "desktopFiles/canOpen" => Ok(crate::path_actions::desktop_files_can_open()),
+            "desktopFiles/open" => crate::path_actions::desktop_files_open(&args),
+            "desktopFiles/applications" => crate::path_actions::desktop_files_applications(&args),
+            "models/catalog" => {
+                let view = self.model_catalog_view()?;
+                serde_json::to_value(view).map_err(|error| {
+                    RpcFailure::new("gateway/internal", error.to_string(), json!({}))
+                })
+            }
+            "models/initializeDefaultModel" => {
+                if !self.official_model_configured() {
+                    let view = self.model_catalog_view()?;
+                    if let Some(group) = view
+                        .groups
+                        .iter()
+                        .find(|group| group.id == dsh_model_catalog::DEEPSEEK_ACCOUNT_PROVIDER)
+                        && let Some(model) = group.models.first()
+                    {
+                        self.save_default_model(&json!({
+                            "provider": dsh_model_catalog::DEEPSEEK_ACCOUNT_PROVIDER,
+                            "model": model.id,
+                        }));
+                    }
+                }
+                Ok(Value::Null)
+            }
             "terminal/environment"
             | "terminal/shells"
             | "terminal/list"
             | "terminal/create"
             | "terminal/rename"
-            | "terminal/close" => self.terminal.call(endpoint, &args),
+            | "terminal/close"
+            | "terminal/handBack" => self.terminal.call(endpoint, &args),
             "account/getState"
             | "account/getProfile"
             | "account/getBalance"
