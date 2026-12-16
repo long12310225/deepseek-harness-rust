@@ -1,4 +1,4 @@
 bin.name = "dsh"
-args = ["--profile", "héllo wörld", "--help"]
+args = ["--profile", "héllo wörld", "summarize this repository"]
 status.code = 1
 fs.sandbox = true

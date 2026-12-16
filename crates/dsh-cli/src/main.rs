@@ -21,14 +21,14 @@ use dsh_cli::headless_app::{self, HeadlessInvocation, HeadlessParse};
 use dsh_cli::launcher::{self, BootableProfile, Invocation, ProfileResolution};
 use dsh_cli::sdk_app::{self, Frame};
 
-/// Package version reported by `dsh --version`.
-const VERSION: &str = env!("CARGO_PKG_VERSION");
-
 /// Harness version the plugin sidecar and profile preflight understand.
 ///
 /// This stays at the oracle compatibility version while the package has its
 /// own release version; plugin engine ranges name the oracle harness version.
 const HARNESS_VERSION: &str = "0.3.0-rc.2";
+
+/// Version reported by `dsh --version`.
+const VERSION: &str = HARNESS_VERSION;
 
 /// The model route this build uses when no explicit selection is configured.
 const DEFAULT_PROVIDER: &str = "deepseek-official";
@@ -702,6 +702,10 @@ async fn run_sdk_prompt(
         .map_err(|error| error.to_string())?;
     let shell_sandbox =
         dsh_cli::wiring::ShellSandbox::from_setup(&sandbox, Arc::clone(&permissions.approval));
+    let start = current
+        .agent
+        .as_ref()
+        .map_or(0, |agent| agent.session.next_seq().get() as usize);
     if current.agent.is_none() {
         let mut header = SessionHeader::new(
             SessionId::new(session_id.clone()),
@@ -716,7 +720,6 @@ async fn run_sdk_prompt(
         current.agent = Some(agent);
     }
     let agent = current.agent.as_mut().expect("agent");
-    let start = agent.session.next_seq().get() as usize;
     write_frame(
         stdout,
         &sdk_app::notification(

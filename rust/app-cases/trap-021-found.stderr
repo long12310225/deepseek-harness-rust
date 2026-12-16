@@ -1,0 +1,1 @@
+Error: dsh: profile "found" does not exist; create it with 'dsh plugin --profile found add <package>'

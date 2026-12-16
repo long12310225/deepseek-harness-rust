@@ -1,0 +1,1 @@
+Error: dsh: profile "a b" does not exist; create it with 'dsh plugin --profile a b add <package>'

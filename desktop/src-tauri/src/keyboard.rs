@@ -38,12 +38,14 @@ pub fn reset() {
 }
 
 /// Forget every binding and recording flag for a rebuilt window.
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn reset_all() {
     router().reset_all();
 }
 
 /// Route one physical key event.
 #[must_use]
+#[cfg_attr(not(windows), allow(dead_code))]
 pub fn dispatch(event: KeyEvent) -> KeyOutcome {
     router().route(event)
 }

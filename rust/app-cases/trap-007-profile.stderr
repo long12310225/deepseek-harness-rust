@@ -1,1 +1,1 @@
-Error: dsh: profile "straße" does not exist; create it with 'dsh plugin --profile straße add <package>'
+Error: dsh: profile "héllo wörld" does not exist; create it with 'dsh plugin --profile héllo wörld add <package>'

@@ -163,6 +163,9 @@ pub struct ModelInfo {
     /// Selector label advertised by catalog discovery.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub badge: Option<ModelBadge>,
+    /// Selectable reasoning efforts for this model.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reasoning: Option<ModelReasoningInfo>,
 }
 
 /// Provider-owned context capacity for one exact route.

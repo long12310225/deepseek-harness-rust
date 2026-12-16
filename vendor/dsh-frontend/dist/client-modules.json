@@ -25,6 +25,11 @@
       "immediately": true
     },
     {
+      "id": "@deepseek-ai/dsh-client-ui-react",
+      "bundle": "client-modules/deepseek-ai+dsh-client-ui-react/client.js",
+      "immediately": true
+    },
+    {
       "id": "@deepseek-ai/dsh-client-ui-renderer",
       "bundle": "client-modules/deepseek-ai+dsh-client-ui-renderer/client.js",
       "inject": [

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Packaging configuration gate: the same static checks CI runs before a
 // release, collected in one script the full test runner can invoke.
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join, resolve, dirname } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
@@ -88,6 +88,34 @@ check('the deb recommends Node 24', (linux.bundle?.linux?.deb?.recommends ?? [])
 check('the deb bundles the plugin sidecar', String(sidecarConfig.bundle?.resources?.['../../dist/sidecar'] ?? '') === 'sidecar/plugin-host')
 check('package:deb is a one-command script', rootPackage.scripts?.['package:deb'] === 'bash scripts/package-linux.sh')
 check('release:github is a one-command script', rootPackage.scripts?.['release:github'] === 'bash scripts/publish-release.sh')
+
+const frontendModules = JSON.parse(
+  readFileSync(join(REPO_ROOT, 'vendor/dsh-frontend/dist/client-modules.json'), 'utf8'),
+)
+const moduleRows = frontendModules.rows ?? []
+const reactRowIndex = moduleRows.findIndex((row) => row.id === '@deepseek-ai/dsh-client-ui-react')
+const rendererRowIndex = moduleRows.findIndex((row) => row.id === '@deepseek-ai/dsh-client-ui-renderer')
+check(
+  'vendored frontend loads the React module before the renderer',
+  reactRowIndex >= 0 && rendererRowIndex >= 0 && reactRowIndex < rendererRowIndex,
+  { reactRowIndex, rendererRowIndex },
+)
+for (const chunk of [
+  'client.js',
+  'client.react.js',
+  'client.react-jsx-runtime.js',
+  'client.react-dom.js',
+  'client.react-dom-client.js',
+  'client.react-virtual.js',
+  'client.rolldown-runtime.js',
+]) {
+  const file = join(
+    REPO_ROOT,
+    'vendor/dsh-frontend/dist/client-modules/deepseek-ai+dsh-client-ui-react',
+    chunk,
+  )
+  check(`vendored React module has ${chunk}`, existsSync(file), file)
+}
 
 if (failures.length > 0) {
   for (const failure of failures) process.stderr.write(`packaging FAIL ${failure.name}: ${failure.detail ?? ''}\n`)

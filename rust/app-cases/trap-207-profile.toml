@@ -1,0 +1,4 @@
+bin.name = "dsh"
+args = ["--profile", "ılık ırmak", "summarize this repository"]
+status.code = 1
+fs.sandbox = true

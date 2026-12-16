@@ -20,7 +20,7 @@ import { fileURLToPath } from 'node:url'
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const CLI_BIN = process.env.DSH_CLI_BIN ?? join(REPO_ROOT, 'target/debug/dsh')
-const PACKAGE_VERSION = JSON.parse(readFileSync(join(REPO_ROOT, 'package.json'), 'utf8')).version
+const HARNESS_VERSION = /^upstream_version = (.+)$/m.exec(readFileSync(join(REPO_ROOT, 'VERSION.md'), 'utf8'))[1]
 
 if (!existsSync(CLI_BIN)) {
   process.stderr.write(`dsh CLI UAT: ${CLI_BIN} is missing; run \`cargo build -p dsh-cli\` first\n`)
@@ -76,7 +76,7 @@ function check(name, condition, detail) {
 
 const version = run(['--version'])
 check('--version exits 0', version.status === 0, version)
-check('--version prints the package version', version.stdout === `${PACKAGE_VERSION}\n`, version.stdout)
+check('--version prints the harness version', version.stdout === `${HARNESS_VERSION}\n`, version.stdout)
 check('--version writes no stderr', version.stderr === '', version.stderr)
 
 for (const help of [['--help'], ['-h'], ['--profile', 'headless', '--help'], ['headless', '--help']]) {

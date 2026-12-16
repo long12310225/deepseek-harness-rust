@@ -22,5 +22,5 @@
     "test:npm": "node tests/npm/validate.mjs",
     "release:npm": "node scripts/publish-npm.mjs"
   },
-  "version": "1.0.0"
+  "version": "1.0.3"
 }

@@ -162,7 +162,7 @@ jobs:
           node scripts/stage-npm.mjs "${args[@]}"
       - uses: actions/upload-artifact@v4
         with:
-          name: npm-cli-${{ matrix.platform }}
+          name: dsh-cli-${{ matrix.platform }}
           path: dist/npm
           if-no-files-found: error
           retention-days: 14
