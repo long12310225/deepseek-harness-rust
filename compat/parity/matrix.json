@@ -1,7 +1,7 @@
 {
-  "generatedAt": "2026-12-15T07:45:11.800Z",
+  "generatedAt": "2026-12-16T00:15:26.740Z",
   "clientEndpoints": 171,
-  "rustEndpoints": 175,
+  "rustEndpoints": 183,
   "servedNamespaces": [
     "$events",
     "account",
@@ -11,6 +11,7 @@
     "commands",
     "connectorAccounts",
     "credentials",
+    "desktopFiles",
     "directoryPicker",
     "dynamicCordisRunner",
     "fileReferences",
@@ -20,6 +21,7 @@
     "llm",
     "mcpManager",
     "messageFeedback",
+    "models",
     "officeKit",
     "permissionPresets",
     "pluginInventory",
@@ -45,23 +47,8 @@
     "workspace",
     "workspaceFiles"
   ],
-  "missingNamespaces": [
-    "agentPresets",
-    "desktopFiles",
-    "models",
-    "terminal",
-    "workspace"
-  ],
-  "missing": [
-    "agentPresets/composed",
-    "desktopFiles/applications",
-    "desktopFiles/canOpen",
-    "desktopFiles/open",
-    "models/catalog",
-    "models/initializeDefaultModel",
-    "terminal/handBack",
-    "workspace/archiveAllSessions"
-  ],
+  "missingNamespaces": [],
+  "missing": [],
   "unexpected": [
     "$events",
     "$events/result",
@@ -181,7 +168,7 @@
     },
     {
       "endpoint": "agentPresets/composed",
-      "served": false
+      "served": true
     },
     {
       "endpoint": "agentPresets/list",
@@ -233,15 +220,15 @@
     },
     {
       "endpoint": "desktopFiles/applications",
-      "served": false
+      "served": true
     },
     {
       "endpoint": "desktopFiles/canOpen",
-      "served": false
+      "served": true
     },
     {
       "endpoint": "desktopFiles/open",
-      "served": false
+      "served": true
     },
     {
       "endpoint": "directoryPicker/createDirectory",
@@ -389,11 +376,11 @@
     },
     {
       "endpoint": "models/catalog",
-      "served": false
+      "served": true
     },
     {
       "endpoint": "models/initializeDefaultModel",
-      "served": false
+      "served": true
     },
     {
       "endpoint": "officeKit/generation",
@@ -701,7 +688,7 @@
     },
     {
       "endpoint": "terminal/handBack",
-      "served": false
+      "served": true
     },
     {
       "endpoint": "terminal/list",
@@ -741,7 +728,7 @@
     },
     {
       "endpoint": "workspace/archiveAllSessions",
-      "served": false
+      "served": true
     },
     {
       "endpoint": "workspace/archiveSession",
@@ -811,145 +798,5 @@
       "endpoint": "workspaceFiles/stat",
       "served": true
     }
-  ],
-  "oracleServices": [
-    "actionCards",
-    "agentDefaultModel",
-    "agentLoop",
-    "agentPresets",
-    "agentTeams",
-    "agents",
-    "approval",
-    "attachments",
-    "authorization",
-    "browserUse",
-    "claudeCodeMods",
-    "cliAccounts",
-    "clientModules",
-    "commands",
-    "compaction",
-    "computerUse",
-    "config",
-    "configEditor",
-    "connection",
-    "connection.authentication",
-    "connectorAccounts",
-    "connectors",
-    "cotTranslation",
-    "credentials",
-    "credentialsController",
-    "cuaAccess",
-    "cuaCompanionLauncher",
-    "cuaPrograms",
-    "deepseekAccount",
-    "deepseekAuth",
-    "deepseekChatImport",
-    "deepseekLlmApiExtensions",
-    "desktopFiles",
-    "deviceHub",
-    "directoryPicker",
-    "directoryPickerController",
-    "execHostOption",
-    "execHosts",
-    "fileReferences",
-    "fileUploads",
-    "forge",
-    "forgePanel",
-    "forgeSession",
-    "fs",
-    "goals",
-    "headlessStartup",
-    "hmr",
-    "im",
-    "imConnector",
-    "imConnectorController",
-    "inspector",
-    "jobController",
-    "jobs",
-    "liveshareShares",
-    "llm",
-    "lsp",
-    "mcpAccounts",
-    "mcpClientHost",
-    "mcpManager",
-    "mcpResources",
-    "messageFeedback",
-    "modelController",
-    "officeKit",
-    "otel",
-    "permissionPresets",
-    "piAiProviders",
-    "planMode",
-    "pluginManager",
-    "pluginMarket",
-    "pluginRecommendations",
-    "pluginRegistryProbe",
-    "productAnalytics",
-    "productTelemetry",
-    "profileContext",
-    "ptcRuntime",
-    "readAloud",
-    "remoteAccess",
-    "remoteConfig",
-    "remoteConnection",
-    "sandbox",
-    "sandboxPolicy",
-    "schedule",
-    "sessionAutoResume",
-    "sessionController",
-    "sessionData",
-    "sessionFeedback",
-    "sessionLogDeepSeek",
-    "sessionPersistence",
-    "sessionProjectionCache",
-    "sessionProjections",
-    "sessionQuery",
-    "sessionReferenceResolver",
-    "sessionSkillCatalog",
-    "sessionStatus",
-    "sessionTelemetry",
-    "sessionTitle",
-    "sessions",
-    "settings",
-    "settingsController",
-    "sharedTexture",
-    "shell",
-    "shellEnv",
-    "sidechat",
-    "skills",
-    "speechController",
-    "speechToText",
-    "spillStore",
-    "ssh",
-    "storage",
-    "storageDomain",
-    "subagentModelSelection",
-    "subagents",
-    "subprocess",
-    "systemPrompt",
-    "terminalController",
-    "terminals",
-    "textToSpeech",
-    "timer",
-    "tokenMeter",
-    "toolExecHosts",
-    "toolResultPruner",
-    "tools",
-    "translator",
-    "typert",
-    "typertGateway",
-    "upstreamSkills",
-    "userQuestions",
-    "web",
-    "webApp",
-    "webServer",
-    "webhookRuntime",
-    "workflowEngine",
-    "workingDirectory",
-    "workspaceChanges",
-    "workspaceController",
-    "workspaceFiles",
-    "workspaceRegistry",
-    "worktrees"
   ]
 }

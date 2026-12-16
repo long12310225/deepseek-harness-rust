@@ -1,5 +1,4 @@
 bin.name = "dsh"
-args = ["--profile", "é", "--does-not-exist"]
-env.add.DSH_HOME = "/tmp/dsh-oracle-home/unknown-option"
+args = ["--profile", "ılık ırmak"]
 status.code = 1
 fs.sandbox = true

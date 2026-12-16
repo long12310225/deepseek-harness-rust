@@ -629,6 +629,8 @@ async fn a_follow_open_receives_the_opening_snapshot() {
             "asOfSeq": 0,
             "values": {
                 "workingDirectory": "/work/old",
+                "agentPreset": null,
+                "agentPresetSelectable": true,
                 "modelSelection": { "lastUsed": null, "next": null },
                 "permissions": { "currentValue": "workspace-write" },
                 "userQuestions": { "active": [], "settled": [] },

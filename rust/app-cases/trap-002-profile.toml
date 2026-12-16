@@ -1,4 +1,4 @@
 bin.name = "dsh"
-args = ["--profile", "👍🏽 thumbs", "--help"]
+args = ["--profile", "héllo wörld"]
 status.code = 1
 fs.sandbox = true

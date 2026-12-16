@@ -1,5 +1,4 @@
 bin.name = "dsh"
-args = ["--profile", ""]
-env.add.DSH_HOME = "/tmp/dsh-oracle-home/sdk-unknown"
+args = ["--profile", "headless", "é"]
 status.code = 1
 fs.sandbox = true

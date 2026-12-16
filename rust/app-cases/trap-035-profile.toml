@@ -1,5 +1,4 @@
 bin.name = "dsh"
-args = ["--profile", "İstanbul", "   "]
-env.add.DSH_HOME = "/tmp/dsh-oracle-home/whitespace-task"
+args = ["--profile", "👍🏽 thumbs", "summarize this repository"]
 status.code = 1
 fs.sandbox = true

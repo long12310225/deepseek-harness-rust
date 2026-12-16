@@ -1,0 +1,4 @@
+bin.name = "dsh"
+args = ["found", "on", "👨‍👩‍👧 family"]
+status.code = 1
+fs.sandbox = true

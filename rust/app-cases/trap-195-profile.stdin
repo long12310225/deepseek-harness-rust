@@ -1,1 +1,2 @@
-{"zebra":1,"apple":2,"10":3,"2":4,"é":5,"Apple":6}
+not json
+{"jsonrpc":"2.0","id":2,"method":"shutdown"}

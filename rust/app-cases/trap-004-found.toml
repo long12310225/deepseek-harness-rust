@@ -1,0 +1,4 @@
+bin.name = "dsh"
+args = ["found", "héllo wörld", "PATH."]
+status.code = 1
+fs.sandbox = true

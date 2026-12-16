@@ -9,31 +9,31 @@ authors.workspace = true
 repository.workspace = true
 
 [dependencies]
-dsh-skill = { path = "../dsh-skill", version = "1.0.0" }
-dsh-interaction = { path = "../dsh-interaction", version = "1.0.0" }
+dsh-skill = { path = "../dsh-skill", version = "1.0.3" }
+dsh-interaction = { path = "../dsh-interaction", version = "1.0.3" }
 async-trait.workspace = true
 base64 = "0.22"
-dsh-agent = { path = "../dsh-agent", version = "1.0.0" }
-dsh-account = { path = "../dsh-account", version = "1.0.0" }
-dsh-agent-loop = { path = "../dsh-agent-loop", version = "1.0.0" }
-dsh-llm = { path = "../dsh-llm", version = "1.0.0" }
-dsh-credentials = { path = "../dsh-credentials", version = "1.0.0" }
-dsh-plugin-bridge = { path = "../dsh-plugin-bridge", version = "1.0.0" }
-dsh-read-aloud = { path = "../dsh-read-aloud", version = "1.0.0" }
-dsh-plugin-detail = { path = "../dsh-plugin-detail", version = "1.0.0" }
-dsh-plugin-manager = { path = "../dsh-plugin-manager", version = "1.0.0" }
-dsh-plugin-market = { path = "../dsh-plugin-market", version = "1.0.0" }
-dsh-settings = { path = "../dsh-settings", version = "1.0.0" }
-dsh-text-to-speech = { path = "../dsh-text-to-speech", version = "1.0.0" }
-dsh-tools = { path = "../dsh-tools", version = "1.0.0" }
-dsh-permissions = { path = "../dsh-permissions", version = "1.0.0" }
-dsh-text-to-speech-deepseek = { path = "../dsh-text-to-speech-deepseek", version = "1.0.0" }
-dsh-types = { path = "../dsh-types", version = "1.0.0" }
-dsh-session = { path = "../dsh-session", version = "1.0.0" }
-dsh-subagent = { path = "../dsh-subagent", version = "1.0.0" }
-dsh-schedule = { path = "../dsh-schedule", version = "1.0.0" }
-dsh-web = { path = "../dsh-web", version = "1.0.0" }
-dsh-workspace-changes = { path = "../dsh-workspace-changes", version = "1.0.0" }
+dsh-agent = { path = "../dsh-agent", version = "1.0.3" }
+dsh-account = { path = "../dsh-account", version = "1.0.3" }
+dsh-agent-loop = { path = "../dsh-agent-loop", version = "1.0.3" }
+dsh-llm = { path = "../dsh-llm", version = "1.0.3" }
+dsh-credentials = { path = "../dsh-credentials", version = "1.0.3" }
+dsh-plugin-bridge = { path = "../dsh-plugin-bridge", version = "1.0.3" }
+dsh-read-aloud = { path = "../dsh-read-aloud", version = "1.0.3" }
+dsh-plugin-detail = { path = "../dsh-plugin-detail", version = "1.0.3" }
+dsh-plugin-manager = { path = "../dsh-plugin-manager", version = "1.0.3" }
+dsh-plugin-market = { path = "../dsh-plugin-market", version = "1.0.3" }
+dsh-settings = { path = "../dsh-settings", version = "1.0.3" }
+dsh-text-to-speech = { path = "../dsh-text-to-speech", version = "1.0.3" }
+dsh-tools = { path = "../dsh-tools", version = "1.0.3" }
+dsh-permissions = { path = "../dsh-permissions", version = "1.0.3" }
+dsh-text-to-speech-deepseek = { path = "../dsh-text-to-speech-deepseek", version = "1.0.3" }
+dsh-types = { path = "../dsh-types", version = "1.0.3" }
+dsh-session = { path = "../dsh-session", version = "1.0.3" }
+dsh-subagent = { path = "../dsh-subagent", version = "1.0.3" }
+dsh-schedule = { path = "../dsh-schedule", version = "1.0.3" }
+dsh-web = { path = "../dsh-web", version = "1.0.3" }
+dsh-workspace-changes = { path = "../dsh-workspace-changes", version = "1.0.3" }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

@@ -674,12 +674,32 @@ async fn serve_http(listener: tokio::net::TcpListener) {
     while let Ok((mut socket, _)) = listener.accept().await {
         let mut request = Vec::new();
         let mut buffer = [0_u8; 4096];
+        let mut header_end = None;
+        let mut content_length = 0_usize;
         while let Ok(read) = socket.read(&mut buffer).await {
             if read == 0 {
                 break;
             }
             request.extend_from_slice(&buffer[..read]);
-            if request.windows(4).any(|window| window == b"\r\n\r\n") {
+            if header_end.is_none()
+                && let Some(position) = request.windows(4).position(|window| window == b"\r\n\r\n")
+            {
+                let end = position + 4;
+                header_end = Some(end);
+                let headers = String::from_utf8_lossy(&request[..position]);
+                content_length = headers
+                    .lines()
+                    .find_map(|line| {
+                        let (name, value) = line.split_once(':')?;
+                        name.eq_ignore_ascii_case("content-length")
+                            .then(|| value.trim().parse::<usize>().ok())
+                            .flatten()
+                    })
+                    .unwrap_or(0);
+            }
+            if let Some(end) = header_end
+                && request.len() >= end + content_length
+            {
                 break;
             }
         }

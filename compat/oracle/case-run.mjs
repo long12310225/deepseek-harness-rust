@@ -12,6 +12,9 @@
 // filter, so the comparison keeps the product-level diagnostic and drops the
 // carrier's crash format.
 import { spawnSync } from "node:child_process";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 const spec = process.env.DSH_CASE_BIN;
 if (spec === undefined || spec.trim() === "") {
@@ -19,11 +22,24 @@ if (spec === undefined || spec.trim() === "") {
   process.exit(2);
 }
 const [command, ...prefix] = JSON.parse(spec);
+
+// Keep cases that rely on the default DSH_HOME independent from the host's
+// real profile and session history. Explicit DSH_HOME values from inputs win.
+let isolatedHome;
+let env = process.env;
+if (env.DSH_HOME === undefined || env.DSH_HOME === "") {
+  isolatedHome = mkdtempSync(join(tmpdir(), "dsh-app-case-"));
+  env = { ...env, DSH_HOME: isolatedHome };
+}
+
 const child = spawnSync(command, [...prefix, ...process.argv.slice(2)], {
   stdio: ["inherit", "pipe", "pipe"],
-  env: process.env,
+  env,
 });
 
+if (isolatedHome !== undefined) {
+  rmSync(isolatedHome, { recursive: true, force: true });
+}
 process.stdout.write(child.stdout ?? Buffer.alloc(0));
 process.stderr.write(filterStderr((child.stderr ?? Buffer.alloc(0)).toString("utf8")));
 process.exit(child.status ?? 1);

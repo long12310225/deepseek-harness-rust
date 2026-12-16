@@ -1,1 +1,1 @@
-Error: dsh: profile "ılık ırmak" does not exist; create it with 'dsh plugin --profile ılık ırmak add <package>'
+Error: dsh: profile "héllo wörld" does not exist; create it with 'dsh plugin --profile héllo wörld add <package>'

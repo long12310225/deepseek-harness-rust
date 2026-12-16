@@ -1,0 +1,5312 @@
+{
+  "schema": "dsh-upgrade-ledger/1",
+  "upgrade": "dsh-v0.3.0-rc.2",
+  "oracleFrom": {
+    "version": "0.2.3-alpha.3",
+    "commit": "841f76d3c51966375ebed9b25512ebce4ac02079"
+  },
+  "oracleTo": {
+    "version": "0.3.0-rc.2",
+    "commit": "5cbf6b8d614020bb10f4c1343b0f26c61a40767f"
+  },
+  "inventory": "delta.json",
+  "resume": [
+    "Read VERSION.md, this ledger, PORT_MAP.md Wave 12, and HANDOFF.md.",
+    "Pick the first open unit in priority order; never redo done or verified-only units.",
+    "Record an oracle fixture first, implement, test, then update status/evidence here."
+  ],
+  "units": [
+    {
+      "id": "W12.2a",
+      "kind": "baseline",
+      "title": "Restore trustworthy rc.2 baseline",
+      "priority": "P0",
+      "status": "done",
+      "evidence": [
+        "node compat/parity/check-pin.mjs ok",
+        "node compat/parity/audit.mjs --write: 171 client, 183 rust, 0 missing",
+        "tools/oracle and tools/mock-llm node_modules installed at 0.3.0-rc.2",
+        "cargo test -p dsh-web -p dsh-host --offline: 94 host + 263 web lib + integration green",
+        "rust-anything app replay oracle 261/261; Rust dsh 261/261 after CLI version/help fixes",
+        "compat/fixtures/sdk/initialize-prompt-wait.* re-recorded from rc.2"
+      ],
+      "next": null
+    },
+    {
+      "id": "W12.2b",
+      "kind": "baseline",
+      "title": "Generate incremental delta ledger",
+      "priority": "P0",
+      "status": "done",
+      "evidence": [
+        "node compat/upgrades/dsh-v0.3.0-rc.2/collect-delta.mjs: 5425 product files, 456 packages, 694 host source files"
+      ],
+      "next": null
+    },
+    {
+      "id": "W12.2c-sdk-events",
+      "kind": "behavior",
+      "title": "Complete SDK session event sequence",
+      "priority": "P0",
+      "status": "in-progress",
+      "details": [
+        "fixed permission/preset, sandbox/mode, approval/policy stream ordering",
+        "remaining: skill-catalog user/message, time-context user/message, session/title fallback event"
+      ],
+      "evidence": [
+        "node compat/oracle/replay-sdk.mjs: responses/status/exit match; event stream 15/18 types; permission/preset, sandbox/mode and approval/policy fixed"
+      ],
+      "next": "Port skill-catalog and time-context user messages plus fallback session/title event; skill catalog depends on bundled skills in profile"
+    },
+    {
+      "id": "W12.2c--root-",
+      "kind": "package-delta",
+      "package": "(root)",
+      "path": ".",
+      "classification": "needs-review",
+      "rustArea": null,
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "packages/client/tsdown.client.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-action-cards",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-action-cards",
+      "path": "packages/interaction/action-cards",
+      "classification": "needs-review",
+      "rustArea": null,
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/projection.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-agent",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-agent",
+      "path": "packages/core/agent",
+      "classification": "rust-area",
+      "rustArea": "crates/dsh-agent-loop + crates/dsh-agent",
+      "priority": "P1",
+      "status": "open",
+      "hostFiles": [
+        "src/dispatch.ts",
+        "src/index.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-agent-instructions",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-agent-instructions",
+      "path": "packages/context/agent-instructions",
+      "classification": "needs-review",
+      "rustArea": null,
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/files.ts",
+        "src/index.ts",
+        "src/render.ts",
+        "src/snapshot.ts",
+        "src/state.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-agent-loop",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-agent-loop",
+      "path": "packages/core/agent-loop",
+      "classification": "rust-area",
+      "rustArea": "crates/dsh-agent-loop + crates/dsh-agent",
+      "priority": "P1",
+      "status": "open",
+      "hostFiles": [
+        "src/agent.ts",
+        "src/index.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-agent-loop-testkit",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-agent-loop-testkit",
+      "path": "packages/test-support/agent-loop-testkit",
+      "classification": "rust-area",
+      "rustArea": "crates/dsh-agent-loop + crates/dsh-agent",
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/index.ts",
+        "src/session-checkpoint.ts",
+        "src/session-data.ts",
+        "src/session-fixtures.ts",
+        "src/working-directory-fixture.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-agent-preset-registry",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-agent-preset-registry",
+      "path": "packages/preset/agent-preset-registry",
+      "classification": "needs-review",
+      "rustArea": null,
+      "priority": "P0",
+      "status": "done",
+      "hostFiles": [
+        "src/display.ts",
+        "src/index.ts",
+        "src/session.ts",
+        "src/types.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [
+        "chat preset added at order 2; ptc/minimal/cordis shifted",
+        "select lock uses open turn + started commitment; unrecorded logs stay selectable",
+        "projection emits agentPreset null/value and agentPresetSelectable",
+        "cargo test -p dsh-web agent_preset; playwright 52/52"
+      ],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-api-gateway",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-api-gateway",
+      "path": "packages/api/gateway",
+      "classification": "frontend-vendored",
+      "rustArea": null,
+      "priority": "P3",
+      "status": "verified-only",
+      "hostFiles": [],
+      "clientFiles": [
+        "src/client/index.ts",
+        "src/client/remote-stream.ts",
+        "src/client/stream-client.ts"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-api-remotes",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-api-remotes",
+      "path": "packages/api/remotes",
+      "classification": "frontend-vendored",
+      "rustArea": "crates/dsh-web + crates/dsh-host",
+      "priority": "P3",
+      "status": "verified-only",
+      "hostFiles": [],
+      "clientFiles": [
+        "src/client/index.ts"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-api-session-controller",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-api-session-controller",
+      "path": "packages/api/session-controller",
+      "classification": "mixed-host-client",
+      "rustArea": "crates/dsh-web + crates/dsh-host",
+      "priority": "P0",
+      "status": "open",
+      "hostFiles": [
+        "src/agent.ts",
+        "src/catalog.ts",
+        "src/commands.ts",
+        "src/control.ts",
+        "src/file-references.ts",
+        "src/history/controller.ts",
+        "src/history/listener.ts",
+        "src/index.ts",
+        "src/list.ts",
+        "src/types.ts"
+      ],
+      "clientFiles": [
+        "src/client/contract/session.ts",
+        "src/client/contract/snapshot.ts",
+        "src/client/session-wire-event.ts",
+        "src/client/sessions/manager.ts",
+        "src/client/sessions/projection-store.ts",
+        "src/client/sessions/session.ts"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-api-settings-controller",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-api-settings-controller",
+      "path": "packages/api/settings-controller",
+      "classification": "rust-area",
+      "rustArea": "crates/dsh-settings",
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/index.ts",
+        "src/models.ts",
+        "src/types.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-api-terminal-controller",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-api-terminal-controller",
+      "path": "packages/api/terminal-controller",
+      "classification": "mixed-host-client",
+      "rustArea": "crates/dsh-terminal",
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/agent.ts",
+        "src/index.ts",
+        "src/terminal.ts",
+        "src/types.ts"
+      ],
+      "clientFiles": [
+        "src/client/model.ts"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-api-workspace-controller",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-api-workspace-controller",
+      "path": "packages/api/workspace-controller",
+      "classification": "mixed-host-client",
+      "rustArea": "crates/dsh-working-directory + crates/dsh-worktree + crates/dsh-host",
+      "priority": "P0",
+      "status": "open",
+      "hostFiles": [
+        "src/commands.ts",
+        "src/directory-picker.ts",
+        "src/index.ts",
+        "src/types.ts"
+      ],
+      "clientFiles": [
+        "src/client/model.ts",
+        "src/client/service.ts"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-api-workspace-files",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-api-workspace-files",
+      "path": "packages/api/workspace-files",
+      "classification": "rust-area",
+      "rustArea": "crates/dsh-working-directory + crates/dsh-worktree + crates/dsh-host",
+      "priority": "P0",
+      "status": "in-progress",
+      "hostFiles": [
+        "src/desktop-files.ts",
+        "src/index.ts",
+        "src/search.ts",
+        "src/types.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [
+        "Linux desktopFiles/applications gio/xdg discovery, localized names, icons; desktopFiles/open validates chosen app and uses gio launch",
+        "canOpen requires Linux display/WSL env",
+        "cargo test -p dsh-web path_actions"
+      ],
+      "next": "Verify workspace-files search/index deltas and add fixture for gio discovery edge cases"
+    },
+    {
+      "id": "W12.2c-dsh-app-boot",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-app-boot",
+      "path": "packages/boot/app-boot",
+      "classification": "rust-area",
+      "rustArea": "crates/dsh-host + crates/dsh-plugin-*",
+      "priority": "P0",
+      "status": "open",
+      "hostFiles": [
+        "src/index.ts",
+        "src/migrate-cua.ts",
+        "src/profile.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-bash-local",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-bash-local",
+      "path": "packages/shell/bash-local",
+      "classification": "rust-area",
+      "rustArea": "crates/dsh-shell",
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/index.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-cli-account",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-cli-account",
+      "path": "packages/connector/cli-account",
+      "classification": "rust-area",
+      "rustArea": "crates/dsh-connector-* + crates/dsh-host",
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/context.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-client-connection",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-client-connection",
+      "path": "packages/client/connection",
+      "classification": "frontend-vendored",
+      "rustArea": null,
+      "priority": "P3",
+      "status": "verified-only",
+      "hostFiles": [],
+      "clientFiles": [
+        "src/client/connection.ts",
+        "src/client/index.ts",
+        "src/http-bridge.ts",
+        "src/rpc.ts"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-client-file-upload",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-client-file-upload",
+      "path": "packages/client/file-upload",
+      "classification": "frontend-vendored",
+      "rustArea": null,
+      "priority": "P3",
+      "status": "verified-only",
+      "hostFiles": [],
+      "clientFiles": [
+        "src/protocol.ts"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-client-locale",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-client-locale",
+      "path": "packages/client/locale",
+      "classification": "frontend-vendored",
+      "rustArea": null,
+      "priority": "P3",
+      "status": "verified-only",
+      "hostFiles": [],
+      "clientFiles": [
+        "src/client/LanguageRow.tsx"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-client-modules",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-client-modules",
+      "path": "packages/client/modules",
+      "classification": "frontend-vendored",
+      "rustArea": null,
+      "priority": "P3",
+      "status": "verified-only",
+      "hostFiles": [],
+      "clientFiles": [
+        "src/client/manifest.ts",
+        "src/client/system.ts",
+        "src/index.ts"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-client-product-analytics",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-client-product-analytics",
+      "path": "packages/client/product-analytics",
+      "classification": "frontend-vendored",
+      "rustArea": null,
+      "priority": "P3",
+      "status": "verified-only",
+      "hostFiles": [],
+      "clientFiles": [
+        "src/events.ts",
+        "src/index.ts",
+        "tsconfig.client.json",
+        "tsconfig.host.json"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-client-remote-connection",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-client-remote-connection",
+      "path": "packages/client/remote-connection",
+      "classification": "frontend-vendored",
+      "rustArea": null,
+      "priority": "P3",
+      "status": "verified-only",
+      "hostFiles": [],
+      "clientFiles": [
+        "src/client/DeviceLogoutToast.tsx",
+        "src/client/DeviceSection.module.css",
+        "src/client/DeviceSection.tsx",
+        "src/client/LoginLinkToast.tsx",
+        "src/client/PairingRequests.tsx",
+        "src/client/RemoteConnectionSection.module.css",
+        "src/client/RemoteConnectionSection.tsx",
+        "src/client/RemoteConnectionSettings.tsx",
+        "src/client/device-locales.ts",
+        "src/client/device-operations.ts",
+        "src/client/index.ts",
+        "src/client/login-link-controller.ts",
+        "src/host-route.ts",
+        "src/index.ts",
+        "src/login-locales.ts",
+        "src/login-page.ts",
+        "src/pairing-requests.ts",
+        "src/pairing-routes.ts",
+        "src/remote-auth.ts",
+        "src/remote-credentials.ts",
+        "src/remote-sessions.ts",
+        "tsconfig.client.json",
+        "tsconfig.host.json"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-client-test-runtime",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-client-test-runtime",
+      "path": "packages/test-support/client-runtime",
+      "classification": "needs-review",
+      "rustArea": null,
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/assembly/index.ts",
+        "src/assembly/react-test-provider.ts",
+        "src/assembly/remote-default-responses.ts",
+        "src/assembly/remote-proxies.ts",
+        "src/workspaces.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-client-ui-account-notifications",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-client-ui-account-notifications",
+      "path": "packages/client/ui-account-notifications",
+      "classification": "frontend-vendored",
+      "rustArea": null,
+      "priority": "P3",
+      "status": "verified-only",
+      "hostFiles": [],
+      "clientFiles": [
+        "src/client/AccountNotifications.tsx"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-client-ui-action-cards",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-client-ui-action-cards",
+      "path": "packages/client/ui-action-cards",
+      "classification": "frontend-vendored",
+      "rustArea": null,
+      "priority": "P3",
+      "status": "verified-only",
+      "hostFiles": [],
+      "clientFiles": [
+        "src/client/Card.tsx",
+        "src/client/SettingsRow.tsx"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-client-ui-agent-preset",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-client-ui-agent-preset",
+      "path": "packages/client/ui-agent-preset",
+      "classification": "frontend-vendored",
+      "rustArea": null,
+      "priority": "P3",
+      "status": "verified-only",
+      "hostFiles": [],
+      "clientFiles": [
+        "src/client/AgentPresetComposerSeat.module.css",
+        "src/client/AgentPresetComposerSeat.tsx",
+        "src/client/AgentPresetLabel.tsx",
+        "src/client/AgentPresetSeat.module.css",
+        "src/client/AgentPresetSeat.tsx",
+        "src/client/AgentPresetSection.tsx",
+        "src/client/ComposerPresetNotice.module.css",
+        "src/client/ComposerPresetNotice.tsx",
+        "src/client/CreatePluginMenuItem.tsx",
+        "src/client/PresetGuideDialog.tsx",
+        "src/client/PresetPicker.module.css",
+        "src/client/PresetPicker.tsx",
+        "src/client/analytics.ts",
+        "src/client/composer-notice-store.ts",
+        "src/client/guide-locales.ts",
+        "src/client/index.ts",
+        "src/client/locales.ts",
+        "src/client/seat-store.ts"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-client-ui-agent-team",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-client-ui-agent-team",
+      "path": "packages/client/ui-agent-team",
+      "classification": "frontend-vendored",
+      "rustArea": null,
+      "priority": "P3",
+      "status": "verified-only",
+      "hostFiles": [],
+      "clientFiles": [
+        "src/client/TeamBoard.module.css",
+        "src/client/TeamBoard.tsx",
+        "src/client/TeamCommandRow.tsx",
+        "src/client/TeamDisableConfirmation.tsx",
+        "src/client/TeamModeToggle.tsx",
+        "src/client/index.ts",
+        "src/client/locales.ts",
+        "src/client/mount.ts",
+        "src/client/team-board-store.ts"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-client-ui-approval",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-client-ui-approval",
+      "path": "packages/client/ui-approval",
+      "classification": "frontend-vendored",
+      "rustArea": null,
+      "priority": "P3",
+      "status": "verified-only",
+      "hostFiles": [],
+      "clientFiles": [
+        "src/client/ApprovalCard.tsx",
+        "src/client/ApprovalPanel.module.css",
+        "src/client/ApprovalWarning.tsx",
+        "src/client/contract/slots.ts",
+        "src/client/locales.ts"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-client-ui-attachment",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-client-ui-attachment",
+      "path": "packages/client/ui-attachment",
+      "classification": "frontend-vendored",
+      "rustArea": null,
+      "priority": "P3",
+      "status": "verified-only",
+      "hostFiles": [],
+      "clientFiles": [
+        "src/client/ComposerAttachments.tsx",
+        "src/client/drop-events.ts"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-client-ui-chat",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-client-ui-chat",
+      "path": "packages/client/ui-chat",
+      "classification": "frontend-vendored",
+      "rustArea": null,
+      "priority": "P3",
+      "status": "verified-only",
+      "hostFiles": [],
+      "clientFiles": [
+        "src/client/apply.ts",
+        "src/client/chat/AssistantMarkdown.module.css",
+        "src/client/chat/AssistantMarkdown.tsx",
+        "src/client/chat/AssistantNodeView.tsx",
+        "src/client/chat/ChatGroupSeat.module.css",
+        "src/client/chat/ChatGroupSeat.tsx",
+        "src/client/chat/ChatNodeSeat.tsx",
+        "src/client/chat/ChatView.module.css",
+        "src/client/chat/ChatView.tsx",
+        "src/client/chat/ContextBody.tsx",
+        "src/client/chat/ContextInjectionRow.tsx",
+        "src/client/chat/MessageItem.tsx",
+        "src/client/chat/SystemPromptRow.tsx",
+        "src/client/chat/TurnNavigator.module.css",
+        "src/client/chat/TurnNavigator.tsx",
+        "src/client/chat/TurnTailNodeView.tsx",
+        "src/client/chat/TurnTriggerNodeView.tsx",
+        "src/client/chat/UserContent.tsx",
+        "src/client/chat/register-node-renderers.ts",
+        "src/client/chat/text-interaction.ts",
+        "src/client/chat/text-selection.ts",
+        "src/client/contract/slots.ts",
+        "src/client/conversation-nodes/command.ts",
+        "src/client/conversation-nodes/fallback.ts",
+        "src/client/conversation-nodes/message.ts",
+        "src/client/conversation-nodes/tool.ts",
+        "src/client/index.ts",
+        "src/client/presentation-policy.ts",
+        "src/client/settings/LinkOpeningRow.tsx",
+        "src/client/settings/PerformanceUsageRow.tsx",
+        "src/client/settings/PreferenceRow.tsx",
+        "src/client/settings/TranscriptViewRow.tsx"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-client-ui-commands",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-client-ui-commands",
+      "path": "packages/client/ui-commands",
+      "classification": "frontend-vendored",
+      "rustArea": null,
+      "priority": "P3",
+      "status": "verified-only",
+      "hostFiles": [],
+      "clientFiles": [
+        "src/client/PopupSelectView.tsx"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-client-ui-connector-account",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-client-ui-connector-account",
+      "path": "packages/client/ui-connector-account",
+      "classification": "frontend-vendored",
+      "rustArea": null,
+      "priority": "P3",
+      "status": "verified-only",
+      "hostFiles": [],
+      "clientFiles": [
+        "src/client/components.tsx"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-client-ui-connectors",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-client-ui-connectors",
+      "path": "packages/experimental/client-ui-connectors",
+      "classification": "mixed-host-client",
+      "rustArea": null,
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/import/adapter.ts",
+        "src/import/claude-code.ts",
+        "src/import/codex.ts",
+        "src/import/index.ts",
+        "src/index.ts",
+        "src/types.ts"
+      ],
+      "clientFiles": [
+        "src/client/AddServerAction.tsx",
+        "src/client/ConnectorPage.tsx",
+        "src/client/ConnectorsTab.module.css",
+        "src/client/ConnectorsTab.tsx",
+        "src/client/CustomServers.module.css",
+        "src/client/CustomServersSection.tsx",
+        "src/client/ImportServers.module.css",
+        "src/client/ImportServersAction.tsx",
+        "src/client/ImportServersDialog.tsx",
+        "src/client/ServerDetail.tsx",
+        "src/client/assets/previews/dingtalk.svg",
+        "src/client/assets/previews/dingtalk.zh.svg",
+        "src/client/assets/previews/feishu.svg",
+        "src/client/assets/previews/feishu.zh.svg",
+        "src/client/assets/previews/linear.svg",
+        "src/client/assets/previews/linear.zh.svg",
+        "src/client/assets/previews/notion.svg",
+        "src/client/assets/previews/notion.zh.svg",
+        "src/client/assets/previews/tencent-docs.svg",
+        "src/client/assets/previews/tencent-docs.zh.svg",
+        "src/client/assets/previews/tencent-meeting.svg",
+        "src/client/assets/previews/tencent-meeting.zh.svg",
+        "src/client/assets/previews/wecom.svg",
+        "src/client/assets/previews/wecom.zh.svg",
+        "src/client/connectors-store.ts",
+        "src/client/import-store.ts",
+        "src/client/index.ts",
+        "src/client/locales.ts",
+        "src/client/mount.ts"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-client-ui-context-menu",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-client-ui-context-menu",
+      "path": "packages/client/ui-context-menu",
+      "classification": "frontend-vendored",
+      "rustArea": null,
+      "priority": "P3",
+      "status": "verified-only",
+      "hostFiles": [],
+      "clientFiles": [
+        "src/client/View.tsx"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-client-ui-conversation",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-client-ui-conversation",
+      "path": "packages/client/ui-conversation",
+      "classification": "frontend-vendored",
+      "rustArea": null,
+      "priority": "P3",
+      "status": "verified-only",
+      "hostFiles": [],
+      "clientFiles": [
+        "src/client/apply.ts",
+        "src/client/contract/slots.ts",
+        "src/client/contract/snapshot.ts",
+        "src/client/contract/system-prompt.ts",
+        "src/client/conversation/assembly.ts",
+        "src/client/conversation/historical-images.ts",
+        "src/client/input/editor/runtime.ts",
+        "src/client/input/facade.ts",
+        "src/client/input/prompt.ts",
+        "src/client/input/submission-analytics.ts",
+        "src/client/locales.ts",
+        "src/client/queue/QueueDock.tsx",
+        "src/client/settings/EnterBehaviorRow.tsx",
+        "src/client/skeleton/ContextMeter.module.css",
+        "src/client/skeleton/ConversationContent.tsx",
+        "src/client/skeleton/ConversationRoot.module.css",
+        "src/client/skeleton/ConversationSession.tsx",
+        "src/client/skeleton/ConversationWidthControls.tsx",
+        "src/client/skeleton/EmptyHero.tsx",
+        "src/client/skeleton/InputBar.tsx",
+        "tsconfig.client.json"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-client-ui-cordis",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-client-ui-cordis",
+      "path": "packages/extensions/ui-cordis",
+      "classification": "frontend-vendored",
+      "rustArea": null,
+      "priority": "P3",
+      "status": "verified-only",
+      "hostFiles": [],
+      "clientFiles": [
+        "src/client/CordisActionRow.tsx",
+        "src/client/CordisCallHeader.tsx",
+        "src/client/CordisDefineRow.tsx",
+        "src/client/CordisPanel.tsx",
+        "src/client/CordisRunRow.module.css",
+        "src/client/CordisRunRow.tsx"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-client-ui-creation-recommendations",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-client-ui-creation-recommendations",
+      "path": "packages/client/ui-creation-recommendations",
+      "classification": "frontend-vendored",
+      "rustArea": null,
+      "priority": "P3",
+      "status": "verified-only",
+      "hostFiles": [],
+      "clientFiles": [
+        "src/client/Card.tsx"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-client-ui-deliverables",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-client-ui-deliverables",
+      "path": "packages/client/ui-deliverables",
+      "classification": "frontend-vendored",
+      "rustArea": null,
+      "priority": "P3",
+      "status": "verified-only",
+      "hostFiles": [],
+      "clientFiles": [
+        "src/changes.ts",
+        "src/client/ChangedFiles.tsx",
+        "src/client/Deliverables.tsx",
+        "src/client/PresentRow.tsx",
+        "src/client/ReviewTab.tsx",
+        "src/client/turn-deliverables.ts",
+        "src/index.ts",
+        "src/present-open.ts",
+        "src/presented.ts",
+        "tsconfig.client.json"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-client-ui-device-info",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-client-ui-device-info",
+      "path": "packages/client/ui-device-info",
+      "classification": "frontend-vendored",
+      "rustArea": null,
+      "priority": "P3",
+      "status": "verified-only",
+      "hostFiles": [],
+      "clientFiles": [
+        "src/browser.ts",
+        "src/client/index.ts",
+        "src/index.ts",
+        "src/types.ts",
+        "tsconfig.client.json",
+        "tsconfig.host.json"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-client-ui-directory-picker-browse",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-client-ui-directory-picker-browse",
+      "path": "packages/client/ui-directory-picker-browse",
+      "classification": "frontend-vendored",
+      "rustArea": null,
+      "priority": "P3",
+      "status": "verified-only",
+      "hostFiles": [],
+      "clientFiles": [
+        "src/client/DirectoryBrowser.tsx",
+        "src/client/flow.ts",
+        "src/client/index.ts",
+        "src/client/locales.ts"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-client-ui-directory-picker-native",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-client-ui-directory-picker-native",
+      "path": "packages/client/ui-directory-picker-native",
+      "classification": "frontend-vendored",
+      "rustArea": null,
+      "priority": "P3",
+      "status": "verified-only",
+      "hostFiles": [],
+      "clientFiles": [
+        "src/client/flow.ts",
+        "src/client/index.ts"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-client-ui-dockkit",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-client-ui-dockkit",
+      "path": "packages/client/ui-dockkit",
+      "classification": "frontend-vendored",
+      "rustArea": null,
+      "priority": "P3",
+      "status": "verified-only",
+      "hostFiles": [],
+      "clientFiles": [
+        "src/client/components/DockSurface.tsx",
+        "src/client/components/TabMenu.tsx",
+        "src/client/components/TabPanel.tsx",
+        "src/client/components/dockkit.module.css"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-client-ui-entry-customization",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-client-ui-entry-customization",
+      "path": "packages/client/ui-entry-customization",
+      "classification": "frontend-vendored",
+      "rustArea": null,
+      "priority": "P3",
+      "status": "verified-only",
+      "hostFiles": [],
+      "clientFiles": [
+        "src/client/EntryMenuContent.tsx"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-client-ui-exec-host",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-client-ui-exec-host",
+      "path": "packages/experimental/client-ui-exec-host",
+      "classification": "mixed-host-client",
+      "rustArea": null,
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/css-modules.d.ts",
+        "src/index.ts",
+        "src/types.ts"
+      ],
+      "clientFiles": [
+        "src/client/ExecHostOption.module.css",
+        "src/client/ExecHostOption.tsx",
+        "src/client/ExecHostRow.module.css",
+        "src/client/ExecHostRow.tsx",
+        "src/client/controller.ts",
+        "src/client/index.ts",
+        "src/client/locales.ts",
+        "src/client/mount.ts"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-client-ui-file-actions",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-client-ui-file-actions",
+      "path": "packages/client/ui-file-actions",
+      "classification": "frontend-vendored",
+      "rustArea": null,
+      "priority": "P3",
+      "status": "verified-only",
+      "hostFiles": [],
+      "clientFiles": [
+        "src/client/context-menus.tsx",
+        "src/client/index.ts"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-client-ui-goal",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-client-ui-goal",
+      "path": "packages/client/ui-goal",
+      "classification": "frontend-vendored",
+      "rustArea": null,
+      "priority": "P3",
+      "status": "verified-only",
+      "hostFiles": [],
+      "clientFiles": [
+        "src/client/GoalBar.tsx"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-client-ui-im-connector",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-client-ui-im-connector",
+      "path": "packages/experimental/client-ui-im-connector",
+      "classification": "mixed-host-client",
+      "rustArea": null,
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/css-modules.d.ts",
+        "src/index.ts",
+        "src/links.ts",
+        "src/types.ts"
+      ],
+      "clientFiles": [
+        "src/client/AddBotDialog.tsx",
+        "src/client/BotDialogs.tsx",
+        "src/client/BotsIcon.tsx",
+        "src/client/BotsPage.module.css",
+        "src/client/BotsPage.tsx",
+        "src/client/BotsToast.tsx",
+        "src/client/BundleSummary.tsx",
+        "src/client/Dialog.module.css",
+        "src/client/DialogParts.tsx",
+        "src/client/DispatchFields.tsx",
+        "src/client/PlatformIcon.tsx",
+        "src/client/QrCode.tsx",
+        "src/client/Readiness.tsx",
+        "src/client/actions.ts",
+        "src/client/copy.ts",
+        "src/client/index.ts",
+        "src/client/locales.ts",
+        "src/client/model.ts",
+        "src/client/mount.ts"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-client-ui-jobs",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-client-ui-jobs",
+      "path": "packages/client/ui-jobs",
+      "classification": "frontend-vendored",
+      "rustArea": null,
+      "priority": "P3",
+      "status": "verified-only",
+      "hostFiles": [],
+      "clientFiles": [
+        "src/client/JobActivityViews.module.css",
+        "src/client/JobActivityViews.tsx",
+        "src/client/JobsSection.module.css",
+        "src/client/JobsSection.tsx",
+        "src/client/index.ts",
+        "src/client/jobs-store.ts",
+        "src/client/locales.ts"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-client-ui-layout",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-client-ui-layout",
+      "path": "packages/client/ui-layout",
+      "classification": "frontend-vendored",
+      "rustArea": null,
+      "priority": "P3",
+      "status": "verified-only",
+      "hostFiles": [],
+      "clientFiles": [
+        "src/client/AppFrame.module.css",
+        "src/client/AppFrame.tsx",
+        "src/client/index.ts",
+        "src/client/stores.ts"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-client-ui-message-feedback",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-client-ui-message-feedback",
+      "path": "packages/client/ui-message-feedback",
+      "classification": "frontend-vendored",
+      "rustArea": null,
+      "priority": "P3",
+      "status": "verified-only",
+      "hostFiles": [],
+      "clientFiles": [
+        "src/client/FeedbackDialog.tsx",
+        "src/client/MessageFeedbackActions.tsx",
+        "src/client/controller.ts",
+        "src/client/index.ts",
+        "src/client/locales.ts",
+        "src/client/surface.ts"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-client-ui-model-selection",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-client-ui-model-selection",
+      "path": "packages/client/ui-model-selection",
+      "classification": "frontend-vendored",
+      "rustArea": null,
+      "priority": "P3",
+      "status": "verified-only",
+      "hostFiles": [],
+      "clientFiles": [
+        "src/client/ModelSelect.module.css",
+        "src/client/ModelSelect.tsx",
+        "src/client/catalog.ts",
+        "src/client/directory.ts",
+        "src/client/index.ts",
+        "src/client/service.ts",
+        "src/client/slots.ts"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-client-ui-office-frame-forwarding",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-client-ui-office-frame-forwarding",
+      "path": "packages/experimental/client-ui-office-frame-forwarding",
+      "classification": "mixed-host-client",
+      "rustArea": null,
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/types.ts"
+      ],
+      "clientFiles": [
+        "src/client/DocumentSurface.tsx",
+        "src/client/SheetTabs.tsx",
+        "src/client/ToolbarButton.tsx",
+        "src/client/View.tsx",
+        "src/client/viewport-renderer.ts"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-client-ui-open-in-app",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-client-ui-open-in-app",
+      "path": "packages/client/ui-open-in-app",
+      "classification": "frontend-vendored",
+      "rustArea": null,
+      "priority": "P3",
+      "status": "verified-only",
+      "hostFiles": [],
+      "clientFiles": [
+        "src/client/FileRouteAction.tsx",
+        "src/client/OpenInAppAction.tsx",
+        "src/client/OpenPathAction.tsx",
+        "src/client/OpenTargetButton.tsx",
+        "src/client/context-menus.tsx",
+        "src/client/file-applications.ts",
+        "src/client/index.ts",
+        "src/client/open-path.ts"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-client-ui-permission-presets",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-client-ui-permission-presets",
+      "path": "packages/client/ui-permission-presets",
+      "classification": "frontend-vendored",
+      "rustArea": null,
+      "priority": "P3",
+      "status": "verified-only",
+      "hostFiles": [],
+      "clientFiles": [
+        "src/client/PermissionRow.tsx",
+        "src/client/PermissionSelect.tsx"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-client-ui-plugin-manager",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-client-ui-plugin-manager",
+      "path": "packages/client/ui-plugin-manager",
+      "classification": "frontend-vendored",
+      "rustArea": null,
+      "priority": "P3",
+      "status": "verified-only",
+      "hostFiles": [],
+      "clientFiles": [
+        "src/client/BundleDetailSection.tsx",
+        "src/client/PluginManagerPage.module.css",
+        "src/client/PluginManagerPage.tsx",
+        "src/client/PluginsSettingsLink.tsx",
+        "src/client/index.ts",
+        "src/client/locales.ts",
+        "src/client/manager-store.ts",
+        "src/client/plugin-reference.ts",
+        "src/client/slot-contract.ts",
+        "src/client/versions.tsx"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-client-ui-plugin-market",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-client-ui-plugin-market",
+      "path": "packages/client/ui-plugin-market",
+      "classification": "frontend-vendored",
+      "rustArea": null,
+      "priority": "P3",
+      "status": "verified-only",
+      "hostFiles": [],
+      "clientFiles": [
+        "src/client/DiscoverSection.tsx",
+        "src/client/PluginDetailSection.tsx"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-client-ui-plugin-recommendations",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-client-ui-plugin-recommendations",
+      "path": "packages/client/ui-plugin-recommendations",
+      "classification": "frontend-vendored",
+      "rustArea": null,
+      "priority": "P3",
+      "status": "verified-only",
+      "hostFiles": [],
+      "clientFiles": [
+        "src/client/Card.tsx"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-client-ui-primitives",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-client-ui-primitives",
+      "path": "packages/client/ui-primitives",
+      "classification": "frontend-vendored",
+      "rustArea": null,
+      "priority": "P3",
+      "status": "verified-only",
+      "hostFiles": [],
+      "clientFiles": [
+        "src/client/Checkbox.module.css",
+        "src/client/Checkbox.tsx",
+        "src/client/ConnectionIndicator.module.css",
+        "src/client/DiffBlock.tsx",
+        "src/client/DisclosureRow.module.css",
+        "src/client/DisclosureRow.tsx",
+        "src/client/DropZone.module.css",
+        "src/client/DropZone.tsx",
+        "src/client/HoverCard.module.css",
+        "src/client/HoverCard.tsx",
+        "src/client/HoverCardGroup.tsx",
+        "src/client/JsonTree.tsx",
+        "src/client/Menu.module.css",
+        "src/client/Menu.tsx",
+        "src/client/ReadBlock.tsx",
+        "src/client/SegmentedTabs.tsx",
+        "src/client/StateDot.module.css",
+        "src/client/StateDot.tsx",
+        "src/client/SubmenuPanel.tsx",
+        "src/client/ZoomControls.tsx",
+        "src/client/icons/artwork.ts",
+        "src/client/icons/index.tsx",
+        "src/client/index.ts",
+        "src/client/markdown/CodeBlock.tsx",
+        "src/client/markdown/MarkdownText.module.css",
+        "src/client/markdown/highlight.ts",
+        "src/client/markdown/katex.tsx",
+        "src/client/markdown/math.ts",
+        "src/client/markdown/mathCompatibility.ts",
+        "src/client/markdown/parse.ts",
+        "src/client/markdown/render.tsx",
+        "src/client/ongoingLoaderClock.ts",
+        "src/client/useOngoingLoaderClock.ts"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-client-ui-react",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-client-ui-react",
+      "path": "packages/client/ui-react",
+      "classification": "frontend-vendored",
+      "rustArea": null,
+      "priority": "P3",
+      "status": "verified-only",
+      "hostFiles": [],
+      "clientFiles": [
+        "src/client/index.ts",
+        "src/client/react-dom-client.ts",
+        "src/client/react-dom.ts",
+        "src/client/react-jsx-runtime.ts",
+        "src/client/react-virtual.ts",
+        "src/client/react.ts",
+        "src/index.ts"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-client-ui-read-aloud",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-client-ui-read-aloud",
+      "path": "packages/experimental/client-ui-read-aloud",
+      "classification": "frontend-vendored",
+      "rustArea": null,
+      "priority": "P3",
+      "status": "verified-only",
+      "hostFiles": [],
+      "clientFiles": [
+        "src/client/ReadAloudAction.tsx",
+        "src/client/ReadAloudNotice.tsx",
+        "src/client/ReadAloudSettings.tsx"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-client-ui-reference",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-client-ui-reference",
+      "path": "packages/client/ui-reference",
+      "classification": "frontend-vendored",
+      "rustArea": null,
+      "priority": "P3",
+      "status": "verified-only",
+      "hostFiles": [],
+      "clientFiles": [
+        "src/client/FileReference.tsx",
+        "src/client/SessionDrop.tsx",
+        "src/client/index.ts",
+        "src/client/locales.ts",
+        "src/client/session-drop.ts"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-client-ui-renderer",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-client-ui-renderer",
+      "path": "packages/client/ui-renderer",
+      "classification": "frontend-vendored",
+      "rustArea": null,
+      "priority": "P3",
+      "status": "verified-only",
+      "hostFiles": [],
+      "clientFiles": [
+        "src/client/scoped-slots.tsx"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-client-ui-schedule",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-client-ui-schedule",
+      "path": "packages/client/ui-schedule",
+      "classification": "frontend-vendored",
+      "rustArea": null,
+      "priority": "P3",
+      "status": "verified-only",
+      "hostFiles": [],
+      "clientFiles": [
+        "src/client/CatalogFeedback.tsx",
+        "src/client/DeliveryHistory.tsx",
+        "src/client/NewSessionLimit.tsx",
+        "src/client/RuleSelectRow.tsx",
+        "src/client/ScheduleCreateCard.tsx",
+        "src/client/ScheduleRecommendations.tsx",
+        "src/client/ScheduleTaskTab.tsx",
+        "src/client/TaskDetail.tsx",
+        "src/client/TaskEditorFields.tsx",
+        "src/client/TaskManagerPage.tsx",
+        "src/client/TaskRuleControls.tsx",
+        "src/client/schedule-turn.ts"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-client-ui-session-panel",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-client-ui-session-panel",
+      "path": "packages/client/ui-session-panel",
+      "classification": "frontend-vendored",
+      "rustArea": null,
+      "priority": "P3",
+      "status": "verified-only",
+      "hostFiles": [],
+      "clientFiles": [
+        "src/client/ActivitySection.module.css",
+        "src/client/ActivitySection.tsx",
+        "src/client/ActivityStatusIcon.module.css",
+        "src/client/ActivityStatusIcon.tsx",
+        "src/client/PanelDetails.module.css",
+        "src/client/PanelDetails.tsx",
+        "src/client/PanelFold.tsx",
+        "src/client/SessionPanel.module.css",
+        "src/client/SessionPanel.tsx",
+        "src/client/SessionPanelToggle.module.css",
+        "src/client/SessionPanelToggle.tsx",
+        "src/client/activities.ts",
+        "src/client/glow.ts",
+        "src/client/index.ts",
+        "src/client/island.ts",
+        "src/client/locales.ts",
+        "src/client/sections.ts",
+        "src/client/slots.ts"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-client-ui-session-status",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-client-ui-session-status",
+      "path": "packages/client/ui-session-status",
+      "classification": "frontend-vendored",
+      "rustArea": null,
+      "priority": "P3",
+      "status": "verified-only",
+      "hostFiles": [],
+      "clientFiles": [
+        "src/client/status.ts",
+        "tsconfig.client.json",
+        "tsconfig.host.json"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-client-ui-settings",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-client-ui-settings",
+      "path": "packages/client/ui-settings",
+      "classification": "frontend-vendored",
+      "rustArea": null,
+      "priority": "P3",
+      "status": "verified-only",
+      "hostFiles": [],
+      "clientFiles": [
+        "src/client/index.ts"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-client-ui-settings-account",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-client-ui-settings-account",
+      "path": "packages/client/ui-settings-account",
+      "classification": "frontend-vendored",
+      "rustArea": null,
+      "priority": "P3",
+      "status": "verified-only",
+      "hostFiles": [],
+      "clientFiles": [
+        "src/client/AccountMenu.tsx",
+        "src/client/AccountOnboarding.tsx",
+        "src/client/AccountQuotaNotice.tsx",
+        "src/client/AccountSection.tsx",
+        "src/client/DesktopOnboarding.tsx",
+        "src/client/HeroGreeting.module.css",
+        "src/client/HeroGreeting.tsx",
+        "src/client/OnboardingProcessStep.tsx",
+        "src/client/OnboardingPurposeStep.tsx",
+        "src/client/PlatformOverlay.tsx",
+        "src/client/SignInDialog.tsx",
+        "src/client/SignOutDialog.tsx",
+        "src/client/index.ts",
+        "src/client/locales.ts"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-client-ui-settings-agent-loop",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-client-ui-settings-agent-loop",
+      "path": "packages/client/ui-settings-agent-loop",
+      "classification": "frontend-vendored",
+      "rustArea": null,
+      "priority": "P3",
+      "status": "verified-only",
+      "hostFiles": [],
+      "clientFiles": [
+        "src/client/AgentLoopCard.tsx"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-client-ui-settings-general",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-client-ui-settings-general",
+      "path": "packages/client/ui-settings-general",
+      "classification": "frontend-vendored",
+      "rustArea": null,
+      "priority": "P3",
+      "status": "verified-only",
+      "hostFiles": [],
+      "clientFiles": [
+        "src/client/CurrentVersionRow.tsx",
+        "src/client/DesktopChannelRow.tsx",
+        "src/client/DeveloperToolsRow.tsx",
+        "src/client/SettingsDocumentAction.tsx",
+        "src/client/SettingsRoot.tsx",
+        "src/client/desktop-channel-source.ts",
+        "src/client/index.ts",
+        "src/client/locales.ts",
+        "src/types.ts"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-client-ui-settings-models",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-client-ui-settings-models",
+      "path": "packages/client/ui-settings-models",
+      "classification": "frontend-vendored",
+      "rustArea": null,
+      "priority": "P3",
+      "status": "verified-only",
+      "hostFiles": [],
+      "clientFiles": [
+        "src/client/CustomProviderCard.tsx",
+        "src/client/DeepSeekModelsEditor.tsx",
+        "src/client/DeepSeekOnboardingDialog.tsx",
+        "src/client/ModelInputTypes.tsx",
+        "src/client/ModelListEditor.tsx",
+        "src/client/ModelReasoningEfforts.tsx",
+        "src/client/ModelsGuideLink.tsx",
+        "src/client/ModelsSection.module.css",
+        "src/client/ModelsSection.tsx",
+        "src/client/ProviderEditor.tsx",
+        "src/client/RetryPolicyEditor.tsx",
+        "src/client/WelcomeNotice.tsx",
+        "src/client/index.ts",
+        "src/client/locales.ts",
+        "src/client/protocol-rules.ts",
+        "src/client/store.ts"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-client-ui-settings-session-log",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-client-ui-settings-session-log",
+      "path": "packages/client/ui-settings-session-log",
+      "classification": "frontend-vendored",
+      "rustArea": null,
+      "priority": "P3",
+      "status": "verified-only",
+      "hostFiles": [],
+      "clientFiles": [
+        "src/client/UploadRow.tsx"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-client-ui-settings-shell",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-client-ui-settings-shell",
+      "path": "packages/client/ui-settings-shell",
+      "classification": "frontend-vendored",
+      "rustArea": null,
+      "priority": "P3",
+      "status": "verified-only",
+      "hostFiles": [],
+      "clientFiles": [
+        "src/client/ShellCard.tsx"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-client-ui-settings-subagent",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-client-ui-settings-subagent",
+      "path": "packages/client/ui-settings-subagent",
+      "classification": "frontend-vendored",
+      "rustArea": null,
+      "priority": "P3",
+      "status": "verified-only",
+      "hostFiles": [],
+      "clientFiles": [
+        "src/client/SubagentLimitsFields.tsx",
+        "src/client/SubagentModelSelectionFields.tsx",
+        "src/client/index.ts",
+        "src/client/subagent-model-selection-card-controller.ts"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-client-ui-settings-web-search",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-client-ui-settings-web-search",
+      "path": "packages/client/ui-settings-web-search",
+      "classification": "frontend-vendored",
+      "rustArea": null,
+      "priority": "P3",
+      "status": "verified-only",
+      "hostFiles": [],
+      "clientFiles": [
+        "src/client/WebSearchCard.tsx"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-client-ui-shortcuts",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-client-ui-shortcuts",
+      "path": "packages/client/ui-shortcuts",
+      "classification": "frontend-vendored",
+      "rustArea": null,
+      "priority": "P3",
+      "status": "verified-only",
+      "hostFiles": [],
+      "clientFiles": [
+        "src/client/Reference.tsx"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-client-ui-sidebar",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-client-ui-sidebar",
+      "path": "packages/client/ui-sidebar",
+      "classification": "frontend-vendored",
+      "rustArea": null,
+      "priority": "P3",
+      "status": "verified-only",
+      "hostFiles": [],
+      "clientFiles": [
+        "src/client/SidebarRoot.tsx"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-client-ui-sidebar-browser",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-client-ui-sidebar-browser",
+      "path": "packages/client/ui-sidebar-browser",
+      "classification": "frontend-vendored",
+      "rustArea": null,
+      "priority": "P3",
+      "status": "verified-only",
+      "hostFiles": [],
+      "clientFiles": [
+        "src/client/view/BrowserBody.tsx"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-client-ui-sidebar-documentpreview",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-client-ui-sidebar-documentpreview",
+      "path": "packages/client/ui-sidebar-documentpreview",
+      "classification": "frontend-vendored",
+      "rustArea": null,
+      "priority": "P3",
+      "status": "verified-only",
+      "hostFiles": [],
+      "clientFiles": [
+        "src/client/TextPreview.module.css",
+        "src/client/TextPreview.tsx",
+        "src/client/directory-handoff.ts",
+        "src/client/document/contract.ts",
+        "src/client/excel/excel.tsx",
+        "src/client/failure-line.ts",
+        "src/client/image/ImageBody.tsx",
+        "src/client/index.ts",
+        "src/client/office/FontNotice.tsx",
+        "src/client/pdf/pdf.tsx",
+        "src/client/source/SettingsRow.module.css",
+        "src/client/source/SettingsRow.tsx",
+        "src/client/source/SourceBody.module.css",
+        "src/client/source/SourceBody.tsx",
+        "src/client/source/editor.ts",
+        "src/client/source/index.ts",
+        "src/client/source/locales.ts",
+        "src/client/source/source-preview.tsx",
+        "src/index.ts",
+        "src/types.ts",
+        "tsconfig.client.json"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-client-ui-sidebar-files",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-client-ui-sidebar-files",
+      "path": "packages/client/ui-sidebar-files",
+      "classification": "frontend-vendored",
+      "rustArea": null,
+      "priority": "P3",
+      "status": "verified-only",
+      "hostFiles": [],
+      "clientFiles": [
+        "src/client/FileNavigator.tsx",
+        "src/client/FileTree.tsx",
+        "src/client/FilesBody.tsx",
+        "src/client/definition.tsx",
+        "src/client/face.ts",
+        "src/client/index.ts",
+        "src/client/store.ts",
+        "src/client/workspace-tree.ts"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-client-ui-sidebar-right",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-client-ui-sidebar-right",
+      "path": "packages/client/ui-sidebar-right",
+      "classification": "frontend-vendored",
+      "rustArea": null,
+      "priority": "P3",
+      "status": "verified-only",
+      "hostFiles": [],
+      "clientFiles": [
+        "src/client/service.ts",
+        "src/client/shell/ExpandButton.tsx",
+        "src/client/shell/SidebarRight.tsx",
+        "src/client/stores.ts",
+        "src/client/tabs/guide/GuideBody.tsx"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-client-ui-sidebar-terminal",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-client-ui-sidebar-terminal",
+      "path": "packages/client/ui-sidebar-terminal",
+      "classification": "frontend-vendored",
+      "rustArea": null,
+      "priority": "P3",
+      "status": "verified-only",
+      "hostFiles": [],
+      "clientFiles": [
+        "src/client/TerminalGuide.tsx",
+        "src/client/TerminalHandBack.tsx",
+        "src/client/locales.ts",
+        "src/client/terminal-ime.ts",
+        "src/client/terminal.module.css",
+        "src/client/terminal.tsx"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-client-ui-sidechat",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-client-ui-sidechat",
+      "path": "packages/experimental/client-ui-sidechat",
+      "classification": "mixed-host-client",
+      "rustArea": null,
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/archive.ts",
+        "src/fork.ts",
+        "src/index.ts",
+        "src/policy.ts",
+        "src/projection.ts",
+        "src/types.ts"
+      ],
+      "clientFiles": [
+        "src/client/control.ts",
+        "src/client/dialogs.tsx",
+        "src/client/guide.tsx",
+        "src/client/index.ts",
+        "src/client/locales.ts",
+        "src/client/mount.ts",
+        "src/client/resource.ts",
+        "src/client/section.tsx",
+        "src/client/views.module.css",
+        "src/client/views.tsx"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-client-ui-skill",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-client-ui-skill",
+      "path": "packages/client/ui-skill",
+      "classification": "frontend-vendored",
+      "rustArea": null,
+      "priority": "P3",
+      "status": "verified-only",
+      "hostFiles": [],
+      "clientFiles": [
+        "src/client/SkillRow.module.css",
+        "src/client/SkillRow.tsx"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-client-ui-slot-inspector",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-client-ui-slot-inspector",
+      "path": "packages/experimental/client-ui-slot-inspector",
+      "classification": "mixed-host-client",
+      "rustArea": null,
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/css-modules.d.ts",
+        "src/index.ts"
+      ],
+      "clientFiles": [
+        "src/client/SlotInspector.tsx",
+        "src/client/index.ts",
+        "src/client/inspect-value.ts",
+        "src/client/locales.ts",
+        "src/client/react-occurrence.ts",
+        "src/client/slot-dom.ts",
+        "src/client/slot-inspector.module.css",
+        "src/client/sources.ts"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-client-ui-subagent",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-client-ui-subagent",
+      "path": "packages/client/ui-subagent",
+      "classification": "frontend-vendored",
+      "rustArea": null,
+      "priority": "P3",
+      "status": "verified-only",
+      "hostFiles": [],
+      "clientFiles": [
+        "src/client/SubagentCatalog.module.css",
+        "src/client/SubagentCatalog.tsx",
+        "src/client/SubagentHeaderLineage.tsx",
+        "src/client/SubagentRowActions.tsx",
+        "src/client/SubagentsSection.tsx",
+        "src/client/index.ts",
+        "src/client/locales.ts",
+        "src/client/sidebar-chat/SessionDropZone.module.css",
+        "src/client/sidebar-chat/SessionDropZone.tsx",
+        "src/client/subagents-store.ts"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-client-ui-theme",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-client-ui-theme",
+      "path": "packages/client/ui-theme",
+      "classification": "frontend-vendored",
+      "rustArea": null,
+      "priority": "P3",
+      "status": "verified-only",
+      "hostFiles": [],
+      "clientFiles": [
+        "src/client/FontFamilyRow.tsx",
+        "src/client/FontSettingsGroup.tsx"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-client-ui-tool",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-client-ui-tool",
+      "path": "packages/client/ui-tool",
+      "classification": "frontend-vendored",
+      "rustArea": null,
+      "priority": "P3",
+      "status": "verified-only",
+      "hostFiles": [],
+      "clientFiles": [
+        "src/client/apply.ts",
+        "src/client/tool/ToolCallTree.module.css",
+        "src/client/tool/ToolCallTree.tsx",
+        "src/client/tool/components/ProgramCallRow.module.css",
+        "src/client/tool/components/ProgramCallRow.tsx",
+        "src/client/tool/models/sub-call-activity.ts",
+        "src/client/tool/toolviews/bash-sample.module.css",
+        "src/client/tool/toolviews/bash-sample.tsx",
+        "src/client/tool/toolviews/details-row.tsx",
+        "src/client/tool/toolviews/file-mutation-row.tsx",
+        "tsconfig.client.json",
+        "tsconfig.host.json"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-client-ui-trajectory",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-client-ui-trajectory",
+      "path": "packages/client/ui-trajectory",
+      "classification": "frontend-vendored",
+      "rustArea": null,
+      "priority": "P3",
+      "status": "verified-only",
+      "hostFiles": [],
+      "clientFiles": [
+        "src/client/TrajectoryTable.tsx",
+        "src/client/TrajectoryTimeline.tsx",
+        "src/client/TrajectoryView.tsx",
+        "src/client/layout.ts",
+        "src/client/trajectory-assistant-definition.ts",
+        "src/client/trajectory-message-definitions.ts",
+        "src/client/trajectory-request-header-definition.ts",
+        "src/client/trajectory-tool-definition.ts"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-client-ui-user-questions",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-client-ui-user-questions",
+      "path": "packages/client/ui-user-questions",
+      "classification": "frontend-vendored",
+      "rustArea": null,
+      "priority": "P3",
+      "status": "verified-only",
+      "hostFiles": [],
+      "clientFiles": [
+        "src/client/PlanReviewPanel.tsx",
+        "src/client/QuestionComposer.tsx",
+        "src/client/contract/slots.ts",
+        "src/client/index.ts",
+        "src/client/question-reply.ts",
+        "tsconfig.client.json",
+        "tsconfig.host.json"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-client-ui-workflow-run",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-client-ui-workflow-run",
+      "path": "packages/client/ui-workflow-run",
+      "classification": "frontend-vendored",
+      "rustArea": null,
+      "priority": "P3",
+      "status": "verified-only",
+      "hostFiles": [],
+      "clientFiles": [
+        "src/client/WorkflowRunPanel.tsx"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-client-ui-workspace",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-client-ui-workspace",
+      "path": "packages/client/ui-workspace",
+      "classification": "frontend-vendored",
+      "rustArea": null,
+      "priority": "P3",
+      "status": "verified-only",
+      "hostFiles": [],
+      "clientFiles": [
+        "src/client/WorkspacePicker.tsx",
+        "src/client/contract/slots.ts",
+        "src/client/contract/toast.ts",
+        "src/client/index.ts",
+        "src/client/locales.ts",
+        "src/client/navigation.ts",
+        "src/client/rows/Rows.tsx",
+        "src/client/rows/WorkspaceBrowser.tsx",
+        "src/client/rows/WorkspaceDialogs.tsx",
+        "src/client/session-actions/ArchiveSession.tsx",
+        "src/client/session-actions/RenameSession.tsx",
+        "src/client/toast/Toast.tsx",
+        "src/client/toast/register.ts"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-client-web",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-client-web",
+      "path": "packages/client/web",
+      "classification": "frontend-vendored",
+      "rustArea": null,
+      "priority": "P3",
+      "status": "verified-only",
+      "hostFiles": [],
+      "clientFiles": [
+        "src/platform.ts",
+        "src/seed.ts"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-commands",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-commands",
+      "path": "packages/interaction/commands",
+      "classification": "needs-review",
+      "rustArea": null,
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/index.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-compaction-basic",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-compaction-basic",
+      "path": "packages/compaction/compaction-basic",
+      "classification": "rust-area",
+      "rustArea": "crates/dsh-compaction + crates/dsh-spill",
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/summarizer.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-compaction-image-offload",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-compaction-image-offload",
+      "path": "packages/compaction/compaction-image-offload",
+      "classification": "rust-area",
+      "rustArea": "crates/dsh-compaction + crates/dsh-spill",
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/projection.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-config-editor",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-config-editor",
+      "path": "packages/boot/config-editor",
+      "classification": "needs-review",
+      "rustArea": null,
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/index.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-cordis-host-runner",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-cordis-host-runner",
+      "path": "packages/extensions/cordis-host-runner",
+      "classification": "needs-review",
+      "rustArea": null,
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/guard.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-creation-recommendations",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-creation-recommendations",
+      "path": "packages/extensions/creation-recommendations",
+      "classification": "needs-review",
+      "rustArea": null,
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/index.ts",
+        "src/skill.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-deepseek-account",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-deepseek-account",
+      "path": "packages/account/deepseek-account",
+      "classification": "rust-area",
+      "rustArea": "crates/dsh-credentials + crates/dsh-account",
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/chat-history.ts",
+        "src/client-identity.ts",
+        "src/client-metadata.ts",
+        "src/index.ts",
+        "src/protocol.ts",
+        "src/types.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-deepseek-auth",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-deepseek-auth",
+      "path": "packages/account/deepseek-auth",
+      "classification": "rust-area",
+      "rustArea": "crates/dsh-credentials + crates/dsh-account",
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/index.ts",
+        "src/types.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-deepseek-chat-import",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-deepseek-chat-import",
+      "path": "packages/account/deepseek-chat-import",
+      "classification": "mixed-host-client",
+      "rustArea": "crates/dsh-credentials + crates/dsh-account",
+      "priority": "P0",
+      "status": "open",
+      "hostFiles": [
+        "src/account-export.ts",
+        "src/archive.ts",
+        "src/archive.ts",
+        "src/conversation.ts",
+        "src/css-modules.d.ts",
+        "src/format.ts",
+        "src/importer.ts",
+        "src/index.ts",
+        "src/protocol.ts",
+        "src/protocol.ts",
+        "src/staged-archive.ts",
+        "src/types.ts",
+        "src/upload.ts",
+        "src/upload.ts"
+      ],
+      "clientFiles": [
+        "src/client/ImportSessions.module.css",
+        "src/client/ImportSessions.module.css",
+        "src/client/ImportSessions.tsx",
+        "src/client/ImportSessions.tsx",
+        "src/client/ImportToast.tsx",
+        "src/client/index.ts",
+        "src/client/locales.ts",
+        "src/client/locales.ts",
+        "src/client/mount.ts",
+        "src/client/mount.ts",
+        "src/client/upload.ts"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-deepseek-llm-api-extensions",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-deepseek-llm-api-extensions",
+      "path": "packages/llm/deepseek-llm-api-extensions",
+      "classification": "needs-review",
+      "rustArea": null,
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/types.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-desktop",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-desktop",
+      "path": "apps/desktop",
+      "classification": "mixed-host-client",
+      "rustArea": "desktop/src-tauri + crates/dsh-desktop",
+      "priority": "P0",
+      "status": "open",
+      "hostFiles": [
+        "native/shared-texture/scripts/build.ts",
+        "scripts/archive-desktop-ci.ts",
+        "scripts/build-cua-animator.ts",
+        "scripts/desktop-build-paths.mjs",
+        "scripts/desktop-package-environment.mjs",
+        "scripts/desktop-publication-summary.ts",
+        "scripts/desktop-toolchain-preflight.ts",
+        "scripts/desktop-upload-plan.ts",
+        "scripts/dev.ts",
+        "scripts/development-project.ts",
+        "scripts/native-package-builds.mjs",
+        "scripts/package-target.ts",
+        "scripts/prepare-cli.ts",
+        "scripts/prepare-dsh.ts",
+        "scripts/prepare-runtime-patches.ts",
+        "scripts/prepare-runtime.ts",
+        "scripts/publish-desktop-ci.ts",
+        "scripts/retain-desktop-ci.ts",
+        "scripts/rollback-desktop-channel.ts",
+        "scripts/runtime-file-policy.ts",
+        "scripts/runtime-patch-policy.ts",
+        "scripts/smoke-packaged-runtime.ts",
+        "scripts/verify-app-cast-helper.ts",
+        "scripts/verify-retained-desktop.ts",
+        "scripts/verify-windows-cua-helper.ts",
+        "src/core-package-set.ts",
+        "src/ipc.ts",
+        "src/main.ts",
+        "src/mandatory-update-policy.ts",
+        "src/platform-view.ts",
+        "src/preload-app.ts",
+        "src/project-manager.ts",
+        "src/settings-file.ts",
+        "src/shared-texture/import-cache.ts",
+        "src/shared-texture/ingress.ts",
+        "src/shared-texture/presenter.ts",
+        "src/shared-texture/transfer.ts",
+        "src/update-channel.ts",
+        "src/update-settings.ts",
+        "src/updates/electron-updater/channel.ts",
+        "src/updates/electron-updater/provider.ts"
+      ],
+      "clientFiles": [
+        "src/client/WelcomePage.tsx"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-desktop-publisher",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-desktop-publisher",
+      "path": "apps/desktop-publisher",
+      "classification": "rust-area",
+      "rustArea": "desktop/src-tauri + crates/dsh-desktop",
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/desktop-auto-update-environment.d.mts",
+        "src/desktop-auto-update-environment.mjs",
+        "src/desktop-publish-route.ts",
+        "src/desktop-publish-targets.ts",
+        "src/desktop-release-store.ts",
+        "src/desktop-rollout.ts",
+        "src/desktop-website-installer.ts",
+        "src/preflight-desktop-publish.d.mts",
+        "src/preflight-desktop-publish.mjs",
+        "src/publish-desktop-rollout-ci.ts",
+        "src/publish-website-ci.ts",
+        "src/resolve-retained-desktop-publish-ci.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-device-hub",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-device-hub",
+      "path": "packages/host/device-hub",
+      "classification": "mixed-host-client",
+      "rustArea": null,
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/browser-details.ts",
+        "src/browser-request.ts",
+        "src/device-logouts.ts",
+        "src/identity.ts",
+        "src/index.ts",
+        "src/lifecycle.ts",
+        "src/login-types.ts",
+        "src/recognition.ts",
+        "src/timing.ts",
+        "src/types.ts",
+        "src/wire-json.ts"
+      ],
+      "clientFiles": [
+        "src/client/browser-details.ts",
+        "src/client/browser-profile.ts",
+        "src/client/device-resource.ts",
+        "src/client/index.ts",
+        "src/client/presence.ts",
+        "src/client/retry.ts"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-dingtalk",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-dingtalk",
+      "path": "packages/connector/dingtalk",
+      "classification": "rust-area",
+      "rustArea": "crates/dsh-connector-* + crates/dsh-host",
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/release.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-environment",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-environment",
+      "path": "packages/experimental/environment",
+      "classification": "needs-review",
+      "rustArea": null,
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/daemon.ts",
+        "src/errors.ts",
+        "src/index.ts",
+        "src/types.ts",
+        "src/worker-loop.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-environment-ssh",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-environment-ssh",
+      "path": "packages/experimental/environment-ssh",
+      "classification": "needs-review",
+      "rustArea": null,
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/bootstrap.ts",
+        "src/errors.ts",
+        "src/index.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-error",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-error",
+      "path": "packages/util/error",
+      "classification": "needs-review",
+      "rustArea": null,
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/index.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-exec-host",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-exec-host",
+      "path": "packages/experimental/exec-host",
+      "classification": "needs-review",
+      "rustArea": null,
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/bootstrap-releases.ts",
+        "src/byte-stream.ts",
+        "src/copy.ts",
+        "src/daemon-entry.ts",
+        "src/daemon.ts",
+        "src/errors.ts",
+        "src/handle.ts",
+        "src/index.ts",
+        "src/protocol.ts",
+        "src/sandbox.ts",
+        "src/types.ts",
+        "src/version.ts",
+        "src/worker-entry.ts",
+        "src/worker-loop.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-exec-host-local",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-exec-host-local",
+      "path": "packages/experimental/exec-host-local",
+      "classification": "needs-review",
+      "rustArea": null,
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/index.ts",
+        "src/launch.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-exec-host-ssh",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-exec-host-ssh",
+      "path": "packages/experimental/exec-host-ssh",
+      "classification": "needs-review",
+      "rustArea": null,
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/bootstrap/binary-install.ts",
+        "src/bootstrap/daemon.ts",
+        "src/bootstrap/node-installer-posix.ts",
+        "src/bootstrap/node-installer-windows.ts",
+        "src/bootstrap/node-runtime.ts",
+        "src/bootstrap/ripgrep.ts",
+        "src/bootstrap/runtime-platform.ts",
+        "src/errors.ts",
+        "src/index.ts",
+        "src/openssh.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-exec-host-ssh-config",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-exec-host-ssh-config",
+      "path": "packages/experimental/exec-host-ssh-config",
+      "classification": "needs-review",
+      "rustArea": null,
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/discover.ts",
+        "src/index.ts",
+        "src/watch.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-experimental-client-ui-claude-code-mods",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-experimental-client-ui-claude-code-mods",
+      "path": "packages/experimental/client-ui-claude-code-mods",
+      "classification": "frontend-vendored",
+      "rustArea": null,
+      "priority": "P3",
+      "status": "verified-only",
+      "hostFiles": [],
+      "clientFiles": [
+        "src/client/Band.tsx"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-experimental-client-ui-cot-translation",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-experimental-client-ui-cot-translation",
+      "path": "packages/experimental/client-ui-cot-translation",
+      "classification": "frontend-vendored",
+      "rustArea": null,
+      "priority": "P3",
+      "status": "verified-only",
+      "hostFiles": [],
+      "clientFiles": [
+        "src/client/TranslationBody.tsx",
+        "src/client/TranslationSettings.tsx"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-experimental-client-ui-forge",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-experimental-client-ui-forge",
+      "path": "packages/experimental/client-ui-forge",
+      "classification": "mixed-host-client",
+      "rustArea": null,
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/index.ts",
+        "src/local-diff.ts",
+        "src/panel.ts",
+        "src/types.ts",
+        "src/viewer-lists.ts",
+        "src/worktree.ts"
+      ],
+      "clientFiles": [
+        "src/client/AttentionIndicator.tsx",
+        "src/client/BaseMenu.module.css",
+        "src/client/BranchPicker.tsx",
+        "src/client/ChangeRequestCard.tsx",
+        "src/client/ChangeRequestOverview.tsx",
+        "src/client/ChangeRequestsSection.tsx",
+        "src/client/ChangeStatus.module.css",
+        "src/client/ChangeStatus.tsx",
+        "src/client/ChangedFiles.tsx",
+        "src/client/ChangesTab.module.css",
+        "src/client/ChangesTab.tsx",
+        "src/client/CommitMenu.tsx",
+        "src/client/CopyCommandButton.tsx",
+        "src/client/DiffFile.tsx",
+        "src/client/EnvironmentRows.tsx",
+        "src/client/FileLabel.module.css",
+        "src/client/FileLabel.tsx",
+        "src/client/Forge.module.css",
+        "src/client/HostSettings.tsx",
+        "src/client/LensFilter.tsx",
+        "src/client/ReviewComposer.tsx",
+        "src/client/ReviewControls.tsx",
+        "src/client/ReviewTab.tsx",
+        "src/client/ReviewThread.tsx",
+        "src/client/ReviewThreads.tsx",
+        "src/client/SubmitReview.tsx",
+        "src/client/ThreadList.module.css",
+        "src/client/ThreadList.tsx",
+        "src/client/ViewOptionsMenu.tsx",
+        "src/client/WorktreeNameDialog.tsx",
+        "src/client/WorktreeProgress.tsx",
+        "src/client/WorktreeSettings.tsx",
+        "src/client/WorktreeToggle.tsx",
+        "src/client/changes-store.ts",
+        "src/client/diff-rows.ts",
+        "src/client/forge-tools.ts",
+        "src/client/glyphs.tsx",
+        "src/client/index.ts",
+        "src/client/locales.ts",
+        "src/client/minute-clock.ts",
+        "src/client/mount.ts",
+        "src/client/overlay-dismiss.ts",
+        "src/client/review-address.ts",
+        "src/client/review-page/ReviewActivity.tsx",
+        "src/client/review-page/ReviewChat.tsx",
+        "src/client/review-page/ReviewDetail.tsx",
+        "src/client/review-page/ReviewDetailPane.tsx",
+        "src/client/review-page/ReviewList.tsx",
+        "src/client/review-page/ReviewPage.module.css",
+        "src/client/review-page/ReviewPage.tsx",
+        "src/client/review-page/ReviewStatus.tsx",
+        "src/client/review-page/review-lists.ts",
+        "src/client/review-page/review-mount.ts",
+        "src/client/review-page/review-store.ts",
+        "src/client/review-place.ts",
+        "src/client/review-threads.ts",
+        "src/client/slots.ts",
+        "src/client/status.ts",
+        "src/client/thread-state.ts",
+        "src/client/toolbar-fold.ts",
+        "src/client/worktree-prefix-store.ts"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-experimental-client-ui-stats",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-experimental-client-ui-stats",
+      "path": "packages/experimental/client-ui-stats",
+      "classification": "frontend-vendored",
+      "rustArea": null,
+      "priority": "P3",
+      "status": "verified-only",
+      "hostFiles": [],
+      "clientFiles": [
+        "src/client/StatsTable.tsx",
+        "src/client/StatsView.tsx",
+        "src/client/locales.ts",
+        "src/client/stats.module.css"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-experimental-client-ui-voice-input",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-experimental-client-ui-voice-input",
+      "path": "packages/experimental/client-ui-voice-input",
+      "classification": "frontend-vendored",
+      "rustArea": null,
+      "priority": "P3",
+      "status": "verified-only",
+      "hostFiles": [],
+      "clientFiles": [
+        "src/client/PreparationCard.tsx",
+        "src/client/VoiceInput.tsx",
+        "src/client/VoiceSetupPrompt.tsx"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-experimental-forge",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-experimental-forge",
+      "path": "packages/experimental/forge",
+      "classification": "rust-area",
+      "rustArea": "crates/dsh-forge*",
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/index.ts",
+        "src/types.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-experimental-forge-github",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-experimental-forge-github",
+      "path": "packages/experimental/forge-github",
+      "classification": "rust-area",
+      "rustArea": "crates/dsh-forge*",
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/gh.ts",
+        "src/graphql.ts",
+        "src/provider.ts",
+        "src/viewer.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-experimental-forge-session",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-experimental-forge-session",
+      "path": "packages/experimental/forge-session",
+      "classification": "rust-area",
+      "rustArea": "crates/dsh-session + crates/dsh-session-query",
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/index.ts",
+        "src/projection.ts",
+        "src/reference-lookup.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-experimental-inspector",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-experimental-inspector",
+      "path": "packages/experimental/inspector",
+      "classification": "mixed-host-client",
+      "rustArea": null,
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "scripts/devtools/vite.ts",
+        "skills/inspector-trace/scripts/captures.mjs",
+        "src/host/bridge/controller.ts",
+        "src/host/bridge/lifecycle.ts",
+        "src/host/inspection/network.ts",
+        "src/host/plugin.ts",
+        "src/index.ts",
+        "src/shared/bridge/control-codec.ts",
+        "src/shared/bridge/messages/control.ts",
+        "src/shared/bridge/messages/query/codec.ts",
+        "src/shared/bridge/messages/query/commands.ts",
+        "src/shared/bridge/messages/query/stalls.ts",
+        "src/shared/bridge/publisher.ts",
+        "src/shared/bridge/rpc.ts",
+        "src/shared/error.ts",
+        "src/shared/index.ts",
+        "src/shared/service.ts",
+        "src/shared/stalls.ts",
+        "src/shared/web.ts",
+        "src/skill/index.ts",
+        "src/worker/bridge/endpoint.ts",
+        "src/worker/bridge/stall-http.ts",
+        "src/worker/cdp/domains/native.ts",
+        "src/worker/cdp/session.ts",
+        "src/worker/cdp/target.ts",
+        "src/worker/entry.ts",
+        "src/worker/inspection/cordis-query.ts",
+        "src/worker/inspection/query-router.ts",
+        "src/worker/inspection/stall-capture.ts",
+        "src/worker/inspection/stall-profiler.ts",
+        "src/worker/inspection/stall-tracker.ts",
+        "src/worker/realms/host/index.ts",
+        "src/worker/realms/host/sources.ts",
+        "src/worker/server.ts"
+      ],
+      "clientFiles": [
+        "src/client/bottom/keyboard.ts",
+        "src/client/bottom/locales.ts",
+        "src/client/bottom/page.module.css",
+        "src/client/bottom/page.tsx",
+        "src/client/bridge/controller.ts",
+        "src/client/bridge/transport.ts",
+        "src/client/contract.ts",
+        "src/client/index.ts",
+        "src/client/launcher/launcher.module.css",
+        "src/client/launcher/launcher.tsx",
+        "src/client/launcher/locales.ts",
+        "src/client/plugin.ts",
+        "src/client/settings/form.ts",
+        "src/client/settings/locales.ts",
+        "src/client/settings/settings.module.css",
+        "src/client/settings/settings.tsx"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-experimental-liveshare",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-experimental-liveshare",
+      "path": "packages/experimental/liveshare",
+      "classification": "mixed-host-client",
+      "rustArea": null,
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/endpoint-classification.ts",
+        "src/host/bundle-titles.ts",
+        "src/host/fork-enforcement.ts",
+        "src/host/owner-host-claim.ts",
+        "src/host/owner-share-operations.ts",
+        "src/host/share-host.ts",
+        "src/host/share-operations.ts",
+        "src/host/share-remote.ts",
+        "src/host/shareable-catalog.ts",
+        "src/host/source-access.ts",
+        "src/host/viewer-access-policy.ts",
+        "src/host/viewer-capability-selection.ts",
+        "src/host/viewer-capability-types.ts",
+        "src/host/viewer-dispatch.ts",
+        "src/host/viewer-image.ts",
+        "src/host/viewer-read.ts",
+        "src/share-api-types.ts",
+        "src/viewer-channel.ts"
+      ],
+      "clientFiles": [
+        "src/client/ManageSharesDialog.tsx",
+        "src/client/ShareAction.tsx",
+        "src/client/ShareCapabilitiesPicker.tsx",
+        "src/client/ShareCreateForm.tsx",
+        "src/client/ShareDialog.tsx",
+        "src/client/ShareEditPanel.tsx",
+        "src/client/index.ts",
+        "src/client/owner-shares.ts",
+        "src/client/viewer-images.ts",
+        "src/client/viewer-model.tsx"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-experimental-session-inspector",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-experimental-session-inspector",
+      "path": "packages/experimental/session-inspector",
+      "classification": "frontend-vendored",
+      "rustArea": null,
+      "priority": "P3",
+      "status": "verified-only",
+      "hostFiles": [],
+      "clientFiles": [
+        "src/client/views/InspectorTable.tsx",
+        "src/client/views/TypeFilter.tsx"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-experimental-tool-subagent-oar",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-experimental-tool-subagent-oar",
+      "path": "packages/experimental/tool-subagent-oar",
+      "classification": "rust-area",
+      "rustArea": "crates/dsh-subagent + crates/dsh-team",
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/index.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-experimental-translator",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-experimental-translator",
+      "path": "packages/experimental/translator",
+      "classification": "needs-review",
+      "rustArea": null,
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/storage.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-experimental-webworker-runtime",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-experimental-webworker-runtime",
+      "path": "packages/experimental/webworker-runtime",
+      "classification": "needs-review",
+      "rustArea": null,
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/module-proxies.ts",
+        "src/node/builtin_modules/implemented/crypto.ts",
+        "src/node/builtin_modules/mock/v8.ts",
+        "src/node/builtins.ts",
+        "src/node/external_packages/pi-ai.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-experimental-worktree",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-experimental-worktree",
+      "path": "packages/experimental/worktree",
+      "classification": "rust-area",
+      "rustArea": "crates/dsh-working-directory + crates/dsh-worktree + crates/dsh-host",
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/archive.ts",
+        "src/index.ts",
+        "src/projection.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-file-reference",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-file-reference",
+      "path": "packages/context/file-reference",
+      "classification": "needs-review",
+      "rustArea": null,
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/index.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-forge-gitlab",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-forge-gitlab",
+      "path": "packages/experimental/forge-gitlab",
+      "classification": "rust-area",
+      "rustArea": "crates/dsh-forge*",
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/api.ts",
+        "src/glab.ts",
+        "src/index.ts",
+        "src/provider.ts",
+        "src/sign-ins.ts",
+        "src/status.ts",
+        "src/viewer.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-frame-forwarding",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-frame-forwarding",
+      "path": "packages/shared-texture/frame-forwarding",
+      "classification": "mixed-host-client",
+      "rustArea": null,
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/host/forwarder.ts",
+        "src/host/native.ts",
+        "src/host/service.ts",
+        "src/host/validation.ts",
+        "src/index.ts",
+        "src/types.ts"
+      ],
+      "clientFiles": [
+        "src/client/api.ts",
+        "src/client/content.ts",
+        "src/client/element-mount.ts",
+        "src/client/errors.ts",
+        "src/client/index.ts",
+        "src/client/mount.ts",
+        "src/client/presenters.ts",
+        "src/client/rx.ts",
+        "src/client/service.ts",
+        "src/client/wire.ts"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-fs",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-fs",
+      "path": "packages/fs/fs",
+      "classification": "needs-review",
+      "rustArea": null,
+      "priority": "P1",
+      "status": "open",
+      "hostFiles": [
+        "src/index.ts",
+        "src/types.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-fs-exec-host",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-fs-exec-host",
+      "path": "packages/fs/fs-exec-host",
+      "classification": "needs-review",
+      "rustArea": null,
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/index.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-fs-local",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-fs-local",
+      "path": "packages/fs/fs-local",
+      "classification": "rust-area",
+      "rustArea": "crates/dsh-fs + crates/dsh-sandbox",
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/fsio.ts",
+        "src/index.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-harness-dev-context",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-harness-dev-context",
+      "path": "packages/context/harness-dev-context",
+      "classification": "needs-review",
+      "rustArea": null,
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/index.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-hmr",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-hmr",
+      "path": "packages/boot/hmr",
+      "classification": "needs-review",
+      "rustArea": null,
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/index.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-host-authentication-token",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-host-authentication-token",
+      "path": "packages/host/authentication-token",
+      "classification": "rust-area",
+      "rustArea": "crates/dsh-credentials + crates/dsh-account",
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/browser-auth.ts",
+        "src/index.ts",
+        "src/login-management.ts",
+        "src/login-peers.ts",
+        "src/login-store.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-host-directory-picker-auto",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-host-directory-picker-auto",
+      "path": "packages/host/directory-picker-auto",
+      "classification": "mixed-host-client",
+      "rustArea": null,
+      "priority": "P0",
+      "status": "open",
+      "hostFiles": [
+        "src/advertisement.ts",
+        "src/index.ts",
+        "src/resolve.ts",
+        "src/types.ts"
+      ],
+      "clientFiles": [
+        "src/client/flow.tsx",
+        "src/client/index.ts",
+        "src/client/outlet.tsx"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-host-environment",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-host-environment",
+      "path": "packages/telemetry/host-environment",
+      "classification": "needs-review",
+      "rustArea": null,
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/environment-query.ts",
+        "src/environment.ts",
+        "src/index.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-host-open-in-app",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-host-open-in-app",
+      "path": "packages/host/open-in-app",
+      "classification": "needs-review",
+      "rustArea": null,
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/shared.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-host-plugin-inventory",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-host-plugin-inventory",
+      "path": "packages/host/plugin-inventory",
+      "classification": "needs-review",
+      "rustArea": null,
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/index.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-im",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-im",
+      "path": "packages/experimental/im",
+      "classification": "needs-review",
+      "rustArea": null,
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/api.ts",
+        "src/dispatcher.ts",
+        "src/index.ts",
+        "src/intake.ts",
+        "src/send.ts",
+        "src/sources.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-im-connector",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-im-connector",
+      "path": "packages/experimental/im-connector",
+      "classification": "rust-area",
+      "rustArea": "crates/dsh-connector-* + crates/dsh-host",
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/error.ts",
+        "src/index.ts",
+        "src/keys.ts",
+        "src/state.ts",
+        "src/types.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-im-connector-lark",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-im-connector-lark",
+      "path": "packages/experimental/im-connector-lark",
+      "classification": "rust-area",
+      "rustArea": "crates/dsh-connector-* + crates/dsh-host",
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/index.ts",
+        "src/manifest.ts",
+        "src/platform.ts",
+        "src/readiness.ts",
+        "src/registration.ts",
+        "src/transport.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-im-connector-qq",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-im-connector-qq",
+      "path": "packages/experimental/im-connector-qq",
+      "classification": "rust-area",
+      "rustArea": "crates/dsh-connector-* + crates/dsh-host",
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/binding.ts",
+        "src/index.ts",
+        "src/options.ts",
+        "src/platform.ts",
+        "src/readiness.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-im-telegram-store",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-im-telegram-store",
+      "path": "packages/experimental/im-telegram-store",
+      "classification": "needs-review",
+      "rustArea": null,
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/index.ts",
+        "src/store.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-latest-reminder",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-latest-reminder",
+      "path": "packages/context/latest-reminder",
+      "classification": "needs-review",
+      "rustArea": null,
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/index.ts",
+        "src/reminder.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-llm",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-llm",
+      "path": "packages/llm/llm",
+      "classification": "needs-review",
+      "rustArea": null,
+      "priority": "P1",
+      "status": "open",
+      "hostFiles": [
+        "src/index.ts",
+        "src/types.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-llm-deepseek",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-llm-deepseek",
+      "path": "packages/llm/llm-deepseek",
+      "classification": "rust-area",
+      "rustArea": "crates/dsh-llm-deepseek",
+      "priority": "P0",
+      "status": "open",
+      "hostFiles": [
+        "src/adapter.ts",
+        "src/file-store.ts",
+        "src/files-api.ts",
+        "src/host.ts",
+        "src/listing-cache.ts",
+        "src/listing.ts",
+        "src/request-extensions.ts",
+        "src/translate.ts",
+        "src/types.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-llm-deepseek-account",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-llm-deepseek-account",
+      "path": "packages/llm/llm-deepseek-account",
+      "classification": "rust-area",
+      "rustArea": "crates/dsh-llm-deepseek",
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/index.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-llm-pi-ai",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-llm-pi-ai",
+      "path": "packages/llm/llm-pi-ai",
+      "classification": "rust-area",
+      "rustArea": "crates/dsh-llm-openai + crates/dsh-llm",
+      "priority": "P0",
+      "status": "open",
+      "hostFiles": [
+        "scripts/gen-provider-data.ts",
+        "src/adapter.ts",
+        "src/catalog.ts",
+        "src/context.ts",
+        "src/image-policy.ts",
+        "src/index.ts",
+        "src/prefix-binding.ts",
+        "src/provider-data.generated.ts",
+        "src/stream.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-llm-replay",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-llm-replay",
+      "path": "packages/test-support/llm-replay",
+      "classification": "needs-review",
+      "rustArea": null,
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/index.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-llm-retry",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-llm-retry",
+      "path": "packages/llm/llm-retry",
+      "classification": "needs-review",
+      "rustArea": null,
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/index.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-loader-smoke",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-loader-smoke",
+      "path": "packages/test-support/loader-smoke",
+      "classification": "needs-review",
+      "rustArea": null,
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/agent-turn.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-message-feedback",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-message-feedback",
+      "path": "packages/feedback/message-feedback",
+      "classification": "needs-review",
+      "rustArea": null,
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/index.ts",
+        "src/message-feedback-projection.ts",
+        "src/types.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-message-quotes",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-message-quotes",
+      "path": "packages/session/message-quotes",
+      "classification": "frontend-vendored",
+      "rustArea": null,
+      "priority": "P3",
+      "status": "verified-only",
+      "hostFiles": [],
+      "clientFiles": [
+        "src/client/QuoteSelection.module.css",
+        "src/client/QuoteSelection.tsx",
+        "src/client/index.ts",
+        "src/client/quote-rule.ts"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-official-bundles",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-official-bundles",
+      "path": "packages/util/official-bundles",
+      "classification": "rust-area",
+      "rustArea": "crates/dsh-host + crates/dsh-plugin-*",
+      "priority": "P0",
+      "status": "open",
+      "hostFiles": [
+        "src/bundles.ts",
+        "src/plugin-manager.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-otel",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-otel",
+      "path": "packages/telemetry/otel",
+      "classification": "needs-review",
+      "rustArea": null,
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/execution-environment.ts",
+        "src/index.ts",
+        "src/probe.ts",
+        "src/session-log-batch.ts",
+        "src/session-log.ts",
+        "src/types.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-package-manifest",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-package-manifest",
+      "path": "packages/util/package-manifest",
+      "classification": "needs-review",
+      "rustArea": null,
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/client-module.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-permission-presets",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-permission-presets",
+      "path": "packages/interaction/permission-presets",
+      "classification": "needs-review",
+      "rustArea": null,
+      "priority": "P0",
+      "status": "open",
+      "hostFiles": [
+        "src/index.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-plan-mode",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-plan-mode",
+      "path": "packages/plan/plan-mode",
+      "classification": "rust-area",
+      "rustArea": "crates/dsh-goal + crates/dsh-plan",
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/index.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-plugin-manager",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-plugin-manager",
+      "path": "packages/boot/plugin-manager",
+      "classification": "rust-area",
+      "rustArea": "crates/dsh-host + crates/dsh-plugin-*",
+      "priority": "P1",
+      "status": "open",
+      "hostFiles": [
+        "src/index.ts",
+        "src/types.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-plugin-market",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-plugin-market",
+      "path": "packages/boot/plugin-market",
+      "classification": "rust-area",
+      "rustArea": "crates/dsh-host + crates/dsh-plugin-*",
+      "priority": "P1",
+      "status": "open",
+      "hostFiles": [
+        "src/index.ts",
+        "src/tools.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-plugin-recommendations",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-plugin-recommendations",
+      "path": "packages/extensions/plugin-recommendations",
+      "classification": "needs-review",
+      "rustArea": null,
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/index.ts",
+        "src/skill.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-ptc-runtime",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-ptc-runtime",
+      "path": "packages/ptc-runtime/ptc-runtime",
+      "classification": "rust-area",
+      "rustArea": "crates/dsh-ptc",
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/index.ts",
+        "src/types.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-ptc-runtime-node",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-ptc-runtime-node",
+      "path": "packages/ptc-runtime/ptc-runtime-node",
+      "classification": "rust-area",
+      "rustArea": "crates/dsh-ptc",
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/bindings.ts",
+        "src/evaluators/index.ts",
+        "src/evaluators/repl.ts",
+        "src/evaluators/scoped-repl-evaluator.ts",
+        "src/evaluators/types.ts",
+        "src/evaluators/vm-script.ts",
+        "src/execution.ts",
+        "src/imports/module-hooks.ts",
+        "src/imports/vm-modules.ts",
+        "src/index.ts",
+        "src/node-api-policy.ts",
+        "src/process.ts",
+        "src/protocol.ts",
+        "src/worker.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-pwsh-local",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-pwsh-local",
+      "path": "packages/shell/pwsh-local",
+      "classification": "rust-area",
+      "rustArea": "crates/dsh-shell",
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/index.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-read-aloud",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-read-aloud",
+      "path": "packages/experimental/read-aloud",
+      "classification": "rust-area",
+      "rustArea": "crates/dsh-read-aloud + crates/dsh-speech-to-text + crates/dsh-text-to-speech",
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/segments.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-remote-config",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-remote-config",
+      "path": "packages/boot/remote-config",
+      "classification": "needs-review",
+      "rustArea": null,
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/cache.ts",
+        "src/controller.ts",
+        "src/index.ts",
+        "src/logger.ts",
+        "src/protocol.ts",
+        "src/request.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-sandbox",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-sandbox",
+      "path": "packages/sandbox/sandbox",
+      "classification": "rust-area",
+      "rustArea": "crates/dsh-sandbox + crates/dsh-permissions",
+      "priority": "P1",
+      "status": "open",
+      "hostFiles": [
+        "src/escalation.ts",
+        "src/index.ts",
+        "src/locales.ts",
+        "src/remote-policy.ts",
+        "src/roots.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-sandbox-local",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-sandbox-local",
+      "path": "packages/sandbox/sandbox-local",
+      "classification": "rust-area",
+      "rustArea": "crates/dsh-sandbox + crates/dsh-permissions",
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/index.ts",
+        "src/profiles.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-sandbox-policy",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-sandbox-policy",
+      "path": "packages/sandbox/sandbox-policy",
+      "classification": "rust-area",
+      "rustArea": "crates/dsh-sandbox + crates/dsh-permissions",
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/index.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-sandbox-ssh",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-sandbox-ssh",
+      "path": "packages/ssh/sandbox-ssh",
+      "classification": "rust-area",
+      "rustArea": "crates/dsh-sandbox + crates/dsh-permissions",
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/index.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-schedule",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-schedule",
+      "path": "packages/schedule/schedule",
+      "classification": "rust-area",
+      "rustArea": "crates/dsh-schedule",
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/index.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-sdk-client",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-sdk-client",
+      "path": "packages/sdk/client",
+      "classification": "needs-review",
+      "rustArea": null,
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/client.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-sdk-jsonrpc-server",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-sdk-jsonrpc-server",
+      "path": "packages/sdk/server",
+      "classification": "needs-review",
+      "rustArea": null,
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/index.ts",
+        "src/query-activity.ts",
+        "src/server.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-sdk-preset",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-sdk-preset",
+      "path": "packages/bundle/sdk-preset",
+      "classification": "needs-review",
+      "rustArea": null,
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/index.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-session",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-session",
+      "path": "packages/core/session",
+      "classification": "rust-area",
+      "rustArea": "crates/dsh-session + crates/dsh-session-query",
+      "priority": "P0",
+      "status": "open",
+      "hostFiles": [
+        "src/index.ts",
+        "src/session.ts",
+        "src/store.ts",
+        "src/surface.ts",
+        "src/tool-history.ts",
+        "src/types.ts",
+        "src/validation.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-session-auto-resume",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-session-auto-resume",
+      "path": "packages/experimental/session-auto-resume",
+      "classification": "mixed-host-client",
+      "rustArea": null,
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/css-modules.d.ts",
+        "src/domain.ts",
+        "src/index.ts",
+        "src/types.ts"
+      ],
+      "clientFiles": [
+        "src/client/RecoveryCard.module.css",
+        "src/client/RecoveryCard.tsx",
+        "src/client/index.ts",
+        "src/client/locales.ts",
+        "src/client/mount.ts"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-session-data",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-session-data",
+      "path": "packages/core/session-data",
+      "classification": "needs-review",
+      "rustArea": null,
+      "priority": "P1",
+      "status": "open",
+      "hostFiles": [
+        "src/augment-session.ts",
+        "src/augment.ts",
+        "src/data-array.ts",
+        "src/data.ts",
+        "src/index.ts",
+        "src/state.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-session-data-persisted",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-session-data-persisted",
+      "path": "packages/session/session-data-persisted",
+      "classification": "needs-review",
+      "rustArea": null,
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/data.ts",
+        "src/index.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-session-format",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-session-format",
+      "path": "packages/session/session-format",
+      "classification": "rust-area",
+      "rustArea": "crates/dsh-session + crates/dsh-session-query",
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/types.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-session-format-catalog",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-session-format-catalog",
+      "path": "packages/session/session-format-catalog",
+      "classification": "rust-area",
+      "rustArea": "crates/dsh-session + crates/dsh-session-query",
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/current.ts",
+        "src/message-projections.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-session-format-v3-to-v4",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-session-format-v3-to-v4",
+      "path": "packages/session/session-format-v3-to-v4",
+      "classification": "rust-area",
+      "rustArea": "crates/dsh-session + crates/dsh-session-query",
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/codec.ts",
+        "src/relationships.ts",
+        "src/validation.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-session-log-deepseek",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-session-log-deepseek",
+      "path": "packages/session/session-log-deepseek",
+      "classification": "rust-area",
+      "rustArea": "crates/dsh-session + crates/dsh-session-query",
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/custom-endpoints.ts",
+        "src/environment.ts",
+        "src/index.ts",
+        "src/types.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-session-log-export",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-session-log-export",
+      "path": "packages/session-query/session-log-export",
+      "classification": "mixed-host-client",
+      "rustArea": "crates/dsh-session + crates/dsh-session-query",
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/routes.ts"
+      ],
+      "clientFiles": [
+        "src/client/Dialog.tsx"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-session-persistence-jsonl",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-session-persistence-jsonl",
+      "path": "packages/session/session-persistence-jsonl",
+      "classification": "rust-area",
+      "rustArea": "crates/dsh-session + crates/dsh-session-query",
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/format.ts",
+        "src/generation.ts",
+        "src/index.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-session-persistence-sqlite",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-session-persistence-sqlite",
+      "path": "packages/session/session-persistence-sqlite",
+      "classification": "rust-area",
+      "rustArea": "crates/dsh-session + crates/dsh-session-query",
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/codec.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-session-projection",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-session-projection",
+      "path": "packages/session/session-projection",
+      "classification": "needs-review",
+      "rustArea": null,
+      "priority": "P1",
+      "status": "open",
+      "hostFiles": [
+        "src/index.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-session-projection-cache",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-session-projection-cache",
+      "path": "packages/session/session-projection-cache",
+      "classification": "needs-review",
+      "rustArea": null,
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/index.ts",
+        "src/spec.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-session-query",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-session-query",
+      "path": "packages/session-query/session-query",
+      "classification": "rust-area",
+      "rustArea": "crates/dsh-session + crates/dsh-session-query",
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/documents.ts",
+        "src/index.ts",
+        "src/observation.ts",
+        "src/tracing.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-session-reference",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-session-reference",
+      "path": "packages/context/session-reference",
+      "classification": "needs-review",
+      "rustArea": null,
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/grammar.ts",
+        "src/index.ts",
+        "src/uri.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-session-snapshot",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-session-snapshot",
+      "path": "packages/test-support/session-snapshot",
+      "classification": "needs-review",
+      "rustArea": null,
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/index.ts",
+        "src/manifest.ts",
+        "src/normalize.ts",
+        "src/suite.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-session-store",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-session-store",
+      "path": "packages/core/session-store",
+      "classification": "needs-review",
+      "rustArea": null,
+      "priority": "P0",
+      "status": "open",
+      "hostFiles": [
+        "src/index.ts",
+        "src/preparation.ts",
+        "src/request-header.ts",
+        "src/surface.ts",
+        "src/tool-history.ts",
+        "src/validation.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-session-telemetry",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-session-telemetry",
+      "path": "packages/session/session-telemetry",
+      "classification": "needs-review",
+      "rustArea": null,
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/coordinator.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-session-telemetry-otel",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-session-telemetry-otel",
+      "path": "packages/session/session-telemetry-otel",
+      "classification": "needs-review",
+      "rustArea": null,
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/batch.ts",
+        "src/environment.ts",
+        "src/index.ts",
+        "src/record-format.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-session-title",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-session-title",
+      "path": "packages/session/session-title",
+      "classification": "needs-review",
+      "rustArea": null,
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/index.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-settings",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-settings",
+      "path": "packages/settings/settings",
+      "classification": "rust-area",
+      "rustArea": "crates/dsh-settings",
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/index.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-shell",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-shell",
+      "path": "packages/shell/shell",
+      "classification": "rust-area",
+      "rustArea": "crates/dsh-shell",
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/index.ts",
+        "src/types.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-skill",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-skill",
+      "path": "packages/skill/skill",
+      "classification": "rust-area",
+      "rustArea": "crates/dsh-skill + crates/dsh-upstream-skills",
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/index.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-skill-filesystem",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-skill-filesystem",
+      "path": "packages/skill/skill-filesystem",
+      "classification": "rust-area",
+      "rustArea": "crates/dsh-skill + crates/dsh-upstream-skills",
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/discover.ts",
+        "src/index.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-speech-to-text-deepseek",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-speech-to-text-deepseek",
+      "path": "packages/experimental/speech-to-text-deepseek",
+      "classification": "rust-area",
+      "rustArea": "crates/dsh-read-aloud + crates/dsh-speech-to-text + crates/dsh-text-to-speech",
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/request.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-ssh",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-ssh",
+      "path": "packages/ssh/ssh",
+      "classification": "needs-review",
+      "rustArea": null,
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/helper.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-storage-domain",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-storage-domain",
+      "path": "packages/storage/storage-domain",
+      "classification": "needs-review",
+      "rustArea": null,
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/domain.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-storage-json",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-storage-json",
+      "path": "packages/storage/storage-json",
+      "classification": "needs-review",
+      "rustArea": null,
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/format.ts",
+        "src/index.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-subagent",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-subagent",
+      "path": "packages/subagent/subagent",
+      "classification": "rust-area",
+      "rustArea": "crates/dsh-agent-loop + crates/dsh-agent",
+      "priority": "P0",
+      "status": "open",
+      "hostFiles": [
+        "src/activation.ts",
+        "src/child-agent.ts",
+        "src/index.ts",
+        "src/list-children.ts",
+        "src/manager.ts",
+        "src/projection-types.ts",
+        "src/projection.ts",
+        "src/structured.ts",
+        "src/types.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-subagent-codex",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-subagent-codex",
+      "path": "packages/subagent/subagent-codex",
+      "classification": "rust-area",
+      "rustArea": "crates/dsh-subagent + crates/dsh-team",
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/wire.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-subagent-fork-in-process",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-subagent-fork-in-process",
+      "path": "packages/subagent/subagent-fork-in-process",
+      "classification": "rust-area",
+      "rustArea": "crates/dsh-subagent + crates/dsh-team",
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/index.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-subagent-spawn-in-process",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-subagent-spawn-in-process",
+      "path": "packages/subagent/subagent-spawn-in-process",
+      "classification": "rust-area",
+      "rustArea": "crates/dsh-subagent + crates/dsh-team",
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/index.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-subprocess-local",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-subprocess-local",
+      "path": "packages/subprocess/subprocess-local",
+      "classification": "needs-review",
+      "rustArea": null,
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/index.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-system-prompt",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-system-prompt",
+      "path": "packages/core/system-prompt",
+      "classification": "rust-area",
+      "rustArea": "crates/dsh-system-prompt",
+      "priority": "P1",
+      "status": "open",
+      "hostFiles": [
+        "src/index.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-tencent-meeting",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-tencent-meeting",
+      "path": "packages/connector/tencent-meeting",
+      "classification": "rust-area",
+      "rustArea": "crates/dsh-connector-* + crates/dsh-host",
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/account.ts",
+        "src/locales.ts",
+        "src/presentation.ts",
+        "src/skills.ts",
+        "src/types.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-terminal",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-terminal",
+      "path": "packages/terminal/terminal",
+      "classification": "rust-area",
+      "rustArea": "crates/dsh-terminal",
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/index.ts",
+        "src/types.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-terminal-panel",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-terminal-panel",
+      "path": "packages/experimental/terminal-panel",
+      "classification": "rust-area",
+      "rustArea": "crates/dsh-terminal",
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/backend.ts",
+        "src/index.ts",
+        "src/session.ts",
+        "src/tools.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-text-to-speech-deepseek",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-text-to-speech-deepseek",
+      "path": "packages/experimental/text-to-speech-deepseek",
+      "classification": "rust-area",
+      "rustArea": "crates/dsh-read-aloud + crates/dsh-speech-to-text + crates/dsh-text-to-speech",
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/request.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-timeline",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-timeline",
+      "path": "packages/experimental/timeline",
+      "classification": "mixed-host-client",
+      "rustArea": null,
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/projection.ts",
+        "src/storage.ts"
+      ],
+      "clientFiles": [
+        "src/client/Annotations.tsx",
+        "src/client/Details.tsx",
+        "src/client/Panel.tsx",
+        "src/client/ReportDetails.tsx",
+        "src/client/Schedule.tsx",
+        "src/client/Settings.tsx",
+        "src/client/TaskActions.tsx",
+        "src/client/TaskCard.tsx",
+        "src/client/TaskDock.tsx",
+        "src/client/TaskTree.tsx",
+        "src/client/TreeTransfer.tsx"
+      ],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-token-meter",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-token-meter",
+      "path": "packages/llm/token-meter",
+      "classification": "needs-review",
+      "rustArea": null,
+      "priority": "P1",
+      "status": "open",
+      "hostFiles": [
+        "src/breakdown-projection.ts",
+        "src/index.ts",
+        "src/measurement-projection.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-tool-agent-team",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-tool-agent-team",
+      "path": "packages/team/tool-agent-team",
+      "classification": "rust-area",
+      "rustArea": "crates/dsh-subagent + crates/dsh-team",
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/index.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-tool-ask-user",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-tool-ask-user",
+      "path": "packages/interaction/tool-ask-user",
+      "classification": "needs-review",
+      "rustArea": null,
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/index.ts",
+        "src/timed.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-tool-bash",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-tool-bash",
+      "path": "packages/shell/tool-bash",
+      "classification": "rust-area",
+      "rustArea": "crates/dsh-shell",
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/background.ts",
+        "src/exec-host.ts",
+        "src/index.ts",
+        "src/render.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-tool-cordis",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-tool-cordis",
+      "path": "packages/extensions/tool-cordis",
+      "classification": "needs-review",
+      "rustArea": null,
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/index.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-tool-exec-host",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-tool-exec-host",
+      "path": "packages/experimental/tool-exec-host",
+      "classification": "needs-review",
+      "rustArea": null,
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/aliases.ts",
+        "src/change-host.ts",
+        "src/index.ts",
+        "src/list-host.ts",
+        "src/parameter-style.ts",
+        "src/prefix-style.ts",
+        "src/selection.ts",
+        "src/service.ts",
+        "src/style.ts",
+        "src/switch-style.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-tool-fs",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-tool-fs",
+      "path": "packages/fs/tool-fs",
+      "classification": "rust-area",
+      "rustArea": "crates/dsh-fs + crates/dsh-sandbox",
+      "priority": "P0",
+      "status": "open",
+      "hostFiles": [
+        "src/apply-patch.ts",
+        "src/edit.ts",
+        "src/exec-host.ts",
+        "src/index.ts",
+        "src/mutation-result.ts",
+        "src/patch/execute.ts",
+        "src/patch/index.ts",
+        "src/patch/plan.ts",
+        "src/patch/preflight.ts",
+        "src/patch/types.ts",
+        "src/read-image.ts",
+        "src/read-target.ts",
+        "src/read.ts",
+        "src/sandbox.ts",
+        "src/write.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-tool-fs-search",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-tool-fs-search",
+      "path": "packages/fs/tool-fs-search",
+      "classification": "rust-area",
+      "rustArea": "crates/dsh-fs + crates/dsh-sandbox",
+      "priority": "P0",
+      "status": "open",
+      "hostFiles": [
+        "src/direct-call.ts",
+        "src/exec-host.ts",
+        "src/glob.ts",
+        "src/grep.ts",
+        "src/index.ts",
+        "src/search-core.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-tool-goal",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-tool-goal",
+      "path": "packages/goal/tool-goal",
+      "classification": "rust-area",
+      "rustArea": "crates/dsh-goal + crates/dsh-plan",
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/authority.ts",
+        "src/index.ts",
+        "src/projection.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-tool-jobs",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-tool-jobs",
+      "path": "packages/jobs/tool-jobs",
+      "classification": "rust-area",
+      "rustArea": "crates/dsh-jobs",
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/index.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-tool-ralph",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-tool-ralph",
+      "path": "packages/experimental/tool-ralph",
+      "classification": "needs-review",
+      "rustArea": null,
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/index.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-tool-registry-ptc",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-tool-registry-ptc",
+      "path": "packages/core/tool-registry-ptc",
+      "classification": "rust-area",
+      "rustArea": "crates/dsh-ptc",
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/index.ts",
+        "src/ptc-calls.ts",
+        "src/ptc.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-tool-schedule",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-tool-schedule",
+      "path": "packages/schedule/tool-schedule",
+      "classification": "rust-area",
+      "rustArea": "crates/dsh-schedule",
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/index.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-tool-session-control",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-tool-session-control",
+      "path": "packages/session/tool-session-control",
+      "classification": "needs-review",
+      "rustArea": null,
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/index.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-tool-session-list",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-tool-session-list",
+      "path": "packages/session-query/tool-session-list",
+      "classification": "rust-area",
+      "rustArea": "crates/dsh-session + crates/dsh-session-query",
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/index.ts",
+        "src/list.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-tool-session-query",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-tool-session-query",
+      "path": "packages/experimental/tool-session-query",
+      "classification": "rust-area",
+      "rustArea": "crates/dsh-session + crates/dsh-session-query",
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/index.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-tool-skill",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-tool-skill",
+      "path": "packages/skill/tool-skill",
+      "classification": "rust-area",
+      "rustArea": "crates/dsh-skill + crates/dsh-upstream-skills",
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/index.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-tool-subagent",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-tool-subagent",
+      "path": "packages/subagent/tool-subagent",
+      "classification": "rust-area",
+      "rustArea": "crates/dsh-agent-loop + crates/dsh-agent",
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/index.ts",
+        "src/list-models.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-tool-subagent-control",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-tool-subagent-control",
+      "path": "packages/subagent/tool-subagent-control",
+      "classification": "rust-area",
+      "rustArea": "crates/dsh-subagent + crates/dsh-team",
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/index.ts",
+        "src/list-agents.ts",
+        "src/wait-agent.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-tool-terminal",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-tool-terminal",
+      "path": "packages/experimental/tool-terminal",
+      "classification": "rust-area",
+      "rustArea": "crates/dsh-terminal",
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/index.ts",
+        "src/render.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-tool-todo",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-tool-todo",
+      "path": "packages/todo/tool-todo",
+      "classification": "needs-review",
+      "rustArea": null,
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/index.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-tool-web",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-tool-web",
+      "path": "packages/web/tool-web",
+      "classification": "rust-area",
+      "rustArea": "crates/dsh-web",
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/fetch.ts",
+        "src/search.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-tool-workflow",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-tool-workflow",
+      "path": "packages/workflow/tool-workflow",
+      "classification": "rust-area",
+      "rustArea": "crates/dsh-ptc",
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/index.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-tools",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-tools",
+      "path": "packages/core/tools",
+      "classification": "needs-review",
+      "rustArea": null,
+      "priority": "P0",
+      "status": "open",
+      "hostFiles": [
+        "src/contracts.ts",
+        "src/error-codes.ts",
+        "src/events.ts",
+        "src/index.ts",
+        "src/pipeline.ts",
+        "src/schema.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-typert-generator",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-typert-generator",
+      "path": "packages/typert/generator",
+      "classification": "needs-review",
+      "rustArea": null,
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/renderer.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-user-questions",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-user-questions",
+      "path": "packages/interaction/user-questions",
+      "classification": "needs-review",
+      "rustArea": null,
+      "priority": "P0",
+      "status": "open",
+      "hostFiles": [
+        "src/index.ts",
+        "src/types.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-util-bwrap",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-util-bwrap",
+      "path": "packages/util/bwrap",
+      "classification": "rust-area",
+      "rustArea": "crates/dsh-sandbox + crates/dsh-permissions",
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/index.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-util-crypto",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-util-crypto",
+      "path": "packages/util/crypto",
+      "classification": "needs-review",
+      "rustArea": null,
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/index.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-util-file-operations",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-util-file-operations",
+      "path": "packages/util/file-operations",
+      "classification": "needs-review",
+      "rustArea": null,
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/index.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-util-values",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-util-values",
+      "path": "packages/util/values",
+      "classification": "needs-review",
+      "rustArea": null,
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/browser-user-agent.ts",
+        "src/index.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-util-workspace-path",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-util-workspace-path",
+      "path": "packages/util/workspace-path",
+      "classification": "rust-area",
+      "rustArea": "crates/dsh-working-directory + crates/dsh-worktree + crates/dsh-host",
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/index.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-web-deepseek-api",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-web-deepseek-api",
+      "path": "packages/web/web-deepseek-api",
+      "classification": "rust-area",
+      "rustArea": "crates/dsh-web",
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/index.ts",
+        "src/transport.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-web-frontend",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-web-frontend",
+      "path": "apps/web",
+      "classification": "needs-review",
+      "rustArea": null,
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "reject-react.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-wecom",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-wecom",
+      "path": "packages/connector/wecom",
+      "classification": "rust-area",
+      "rustArea": "crates/dsh-connector-* + crates/dsh-host",
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/skills.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-win32-process",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-win32-process",
+      "path": "packages/subprocess/win32-process",
+      "classification": "needs-review",
+      "rustArea": null,
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/abi.ts",
+        "src/process.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-working-directory",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-working-directory",
+      "path": "packages/session/working-directory",
+      "classification": "rust-area",
+      "rustArea": "crates/dsh-working-directory + crates/dsh-worktree + crates/dsh-host",
+      "priority": "P1",
+      "status": "open",
+      "hostFiles": [
+        "src/error.ts",
+        "src/index.ts",
+        "src/types.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-working-directory-context",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-working-directory-context",
+      "path": "packages/context/working-directory-context",
+      "classification": "rust-area",
+      "rustArea": "crates/dsh-working-directory + crates/dsh-worktree + crates/dsh-host",
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/index.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-workspace",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-workspace",
+      "path": "packages/workspace/workspace",
+      "classification": "rust-area",
+      "rustArea": "crates/dsh-working-directory + crates/dsh-worktree + crates/dsh-host",
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/index.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-dsh-workspace-changes",
+      "kind": "package-delta",
+      "package": "@deepseek-ai/dsh-workspace-changes",
+      "path": "packages/deliverables/workspace-changes",
+      "classification": "rust-area",
+      "rustArea": "crates/dsh-working-directory + crates/dsh-worktree + crates/dsh-host",
+      "priority": "P2",
+      "status": "open",
+      "hostFiles": [
+        "src/index.ts"
+      ],
+      "clientFiles": [],
+      "evidence": [],
+      "next": null
+    },
+    {
+      "id": "W12.2c-cli-version-help",
+      "kind": "behavior",
+      "package": "@deepseek-ai/dsh-cli",
+      "priority": "P0",
+      "status": "done",
+      "evidence": [
+        "dsh --version reports 0.3.0-rc.2; top help omits removed bare-dsh example",
+        "rc.2 app corpus 261/261 on oracle and Rust dsh; tests/cli/uat.mjs aligned with VERSION.md"
+      ]
+    },
+    {
+      "id": "W12.3a-desktop-react",
+      "kind": "behavior",
+      "package": "@deepseek-ai/dsh-web-frontend",
+      "priority": "P0",
+      "status": "done",
+      "evidence": [
+        "vendored @deepseek-ai/dsh-client-ui-react row before renderer plus client.react*.js chunks",
+        "vendor script includes React in CORE and copies package chunks",
+        "packaging validate checks row order and chunk files",
+        "desktop smoke 31 boot entries, bridge 93/94 entries"
+      ]
+    },
+    {
+      "id": "W12.3a-desktop-host-rpc",
+      "kind": "behavior",
+      "package": "@deepseek-ai/dsh-web",
+      "priority": "P0",
+      "status": "done",
+      "evidence": [
+        "models/initializeDefaultModel strict credentials/provider semantics and reasoningEffort default",
+        "catalog models include reasoning info; agentPresetSelectable projection added",
+        "agent presets chat/order 2 + selectable/commitment lock; Linux gio desktop app discovery/open",
+        "cargo test -p dsh-web -p dsh-host -p dsh-model-catalog; full workspace clippy and rust tests green"
+      ]
+    },
+    {
+      "id": "W12.3a-workspace-archive-active",
+      "kind": "behavior",
+      "package": "@deepseek-ai/dsh-api-workspace-controller",
+      "priority": "P0",
+      "status": "open",
+      "details": [
+        "archiveAllSessions still lacks active-session refusal workspace/sessions-active"
+      ],
+      "next": "Track active sessions in Host WorkspaceSource and return newlyArchivedSessionIds only when no active sessions block"
+    },
+    {
+      "id": "W12.3a-desktop-e2e",
+      "kind": "acceptance",
+      "priority": "P0",
+      "status": "done",
+      "evidence": [
+        "rc.2 profile /tmp/dsh-rc2-home installed @deepseek-ai/dsh@0.3.0-rc.2 + shell-env + plugin-market bundle",
+        "full tests/run-all.mjs: rust fmt/check/clippy/deny/audit, sidecar 41, CLI UAT 60, plugins/web/ACP/WebUI, web e2e 52/52, all 15 desktop suites, packaging/npm validators",
+        "MCP HTTP fixture now reads full request body; ACP test buffers split JSON-RPC lines"
+      ]
+    },
+    {
+      "id": "W12.4-release-1.0.3",
+      "kind": "release",
+      "title": "Package and publish v1.0.3 Linux release",
+      "status": "in-progress",
+      "evidence": [
+        "version 1.0.3 across Cargo workspace, package.json, sidecar and tauri.conf.json",
+        "scripts/package-linux.sh built dist/release/deepseek-harness_1.0.3_amd64.deb (15298994 bytes, sha256 bd86c21be432824a737a50c32d07298a1f57fec624f7b1f95dbf4e933ba59e43)",
+        "docs/releases/v1.0.3.md created; pnpm-lock refreshed for Cordis 4.2.0"
+      ],
+      "next": "Commit and push main, publish GitHub release + GHCR OCI artifact, trigger release/npm workflows for cross-platform packages and publish npm"
+    }
+  ]
+}

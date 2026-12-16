@@ -51,16 +51,20 @@ pub const SHIPPED_PRESETS: &[ShippedPreset] = &[
         order: 1,
     },
     ShippedPreset {
-        id: "ptc",
+        id: "chat",
         order: 2,
     },
     ShippedPreset {
-        id: "minimal",
+        id: "ptc",
         order: 3,
     },
     ShippedPreset {
-        id: "cordis",
+        id: "minimal",
         order: 4,
+    },
+    ShippedPreset {
+        id: "cordis",
+        order: 5,
     },
 ];
 
@@ -69,6 +73,45 @@ pub const DEFAULT_AGENT_PRESET: &str = "standard";
 
 fn preset_ids() -> Vec<&'static str> {
     SHIPPED_PRESETS.iter().map(|preset| preset.id).collect()
+}
+
+/// The effective preset identity, commitment state, and turn boundary of one
+/// Session log.
+///
+/// Commitment mirrors the oracle's `agentPresetSelectable` projection:
+/// unrecorded logs stay selectable across turns, a selected preset is recorded,
+/// and the first `turn/start` under that recorded preset starts it for good.
+pub(crate) fn agent_preset_state(
+    artifact: &dsh_session::SessionArtifact,
+) -> (Option<String>, &'static str, bool) {
+    let mut preset = artifact.header.agent_preset.clone();
+    let mut commitment = if preset.is_some() {
+        "recorded"
+    } else {
+        "unrecorded"
+    };
+    let mut open_turn = false;
+    for event in &artifact.events {
+        match event.event_type.as_str() {
+            "agent-preset/selected" => {
+                if commitment != "started" {
+                    commitment = "recorded";
+                    if let Some(selected) = event.data.get("agentPreset").and_then(Value::as_str) {
+                        preset = Some(selected.to_owned());
+                    }
+                }
+            }
+            "turn/start" => {
+                open_turn = true;
+                if commitment == "recorded" {
+                    commitment = "started";
+                }
+            }
+            "turn/end" => open_turn = false,
+            _ => {}
+        }
+    }
+    (preset, commitment, open_turn)
 }
 
 /// Extract the `plugins:` entry-list block from a preset patch file.
@@ -189,16 +232,16 @@ impl AgentPresetsApi {
                         json!({ "sessionId": session_id }),
                     )
                 })?;
-                if artifact
-                    .events
-                    .iter()
-                    .any(|event| event.event_type == "turn/end")
-                {
+                let (current, commitment, open_turn) = agent_preset_state(&artifact);
+                if open_turn || commitment == "started" {
                     return Err(RpcFailure::new(
                         "agent-preset/locked",
                         "This session has already started",
                         json!({ "sessionId": session_id, "agentPreset": agent_preset }),
                     ));
+                }
+                if commitment == "recorded" && current.as_deref() == Some(agent_preset) {
+                    return Ok(Value::String(agent_preset.to_owned()));
                 }
                 sessions
                     .append_event(
@@ -224,18 +267,7 @@ impl AgentPresetsApi {
                         json!({ "sessionId": session_id }),
                     )
                 })?;
-                let preset = artifact
-                    .events
-                    .iter()
-                    .rev()
-                    .find(|event| {
-                        event.event_type == "agent-preset/selected"
-                            || event.event_type == "session/agent-preset"
-                    })
-                    .and_then(|event| event.data.get("agentPreset"))
-                    .and_then(Value::as_str)
-                    .map(str::to_owned)
-                    .or_else(|| artifact.header.agent_preset.clone());
+                let (preset, _, _) = agent_preset_state(&artifact);
                 Ok(preset.map_or(Value::Null, Value::String))
             }
             other => Err(RpcFailure::gateway(
@@ -277,7 +309,9 @@ mod tests {
             .expect("list");
         assert_eq!(list["presets"][0]["id"], "standard");
         assert_eq!(list["presets"][0]["isDefault"], true);
-        assert_eq!(list["presets"][3]["id"], "cordis");
+        assert_eq!(list["presets"][1]["id"], "chat");
+        assert_eq!(list["presets"][2]["id"], "ptc");
+        assert_eq!(list["presets"][4]["id"], "cordis");
         let read = api
             .call(
                 &sessions(),
@@ -316,6 +350,9 @@ mod tests {
         assert_eq!(artifact.events[0].data["agentPreset"], "minimal");
 
         sessions
+            .append_event("s-1", "turn/start", json!({ "turn": 1 }))
+            .expect("turn start");
+        sessions
             .append_event("s-1", "turn/end", json!({ "turn": 1 }))
             .expect("turn end");
         let locked = api
@@ -327,6 +364,32 @@ mod tests {
             )
             .expect_err("locked");
         assert_eq!(locked.code, "agent-preset/locked");
+    }
+
+    #[test]
+    fn an_unrecorded_log_stays_selectable_after_turns() {
+        let sessions = MemorySessions::new();
+        let header = SessionHeader::new(SessionId::new("s-2"), 1);
+        sessions.insert(SessionArtifact {
+            header,
+            inherited_event_count: None,
+            events: Vec::new(),
+        });
+        sessions
+            .append_event("s-2", "turn/start", json!({ "turn": 1 }))
+            .expect("turn start");
+        sessions
+            .append_event("s-2", "turn/end", json!({ "turn": 1 }))
+            .expect("turn end");
+        let selected = AgentPresetsApi
+            .call(
+                &sessions,
+                None,
+                "agentPresets/select",
+                &args(json!({ "agentId": "s-2", "agentPreset": "chat" })),
+            )
+            .expect("selectable");
+        assert_eq!(selected, "chat");
     }
 
     #[test]

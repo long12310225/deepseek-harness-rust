@@ -47,6 +47,7 @@ for (const [name, value] of packages) {
 // can be appended here when the host composes their services.
 const CORE = [
   '@deepseek-ai/dsh-client-modules',
+  '@deepseek-ai/dsh-client-ui-react',
   '@deepseek-ai/dsh-api-session-controller',
   '@deepseek-ai/dsh-client-ui-renderer',
   '@deepseek-ai/dsh-client-ui-layout',
@@ -90,6 +91,13 @@ function visit(id) {
   order.push(id)
 }
 for (const id of [...byId.keys()].sort()) visit(id)
+const reactModule = '@deepseek-ai/dsh-client-ui-react'
+const reactIndex = order.indexOf(reactModule)
+if (reactIndex > 0) {
+  order.splice(reactIndex, 1)
+  const modulesIndex = order.indexOf('@deepseek-ai/dsh-client-modules')
+  order.splice(modulesIndex + 1, 0, reactModule)
+}
 
 rmSync(output, { recursive: true, force: true })
 mkdirSync(output, { recursive: true })
@@ -105,6 +113,10 @@ for (const id of order) {
     continue
   }
   cpSync(bundle, join(destination, 'client.js'))
+  const bundleDir = dirname(bundle)
+  for (const file of readdirSync(bundleDir)) {
+    if (/^client\..+\.js$/.test(file)) cpSync(join(bundleDir, file), join(destination, file))
+  }
   let assets
   if (typeof row.client.assets === 'string') {
     const source = join(row.dir, row.client.assets)

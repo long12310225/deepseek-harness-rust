@@ -832,21 +832,15 @@ fn session_projection_values(artifact: &dsh_session::SessionArtifact) -> Map<Str
     if let Some(cwd) = &artifact.header.cwd {
         values.insert("workingDirectory".to_owned(), json!(cwd));
     }
-    let preset = artifact
-        .events
-        .iter()
-        .rev()
-        .find(|event| {
-            event.event_type == "agent-preset/selected"
-                || event.event_type == "session/agent-preset"
-        })
-        .and_then(|event| event.data.get("agentPreset"))
-        .and_then(Value::as_str)
-        .map(str::to_owned)
-        .or_else(|| artifact.header.agent_preset.clone());
-    if let Some(preset) = preset {
-        values.insert("agentPreset".to_owned(), json!(preset));
-    }
+    let (preset, commitment, _) = crate::agent_presets::agent_preset_state(artifact);
+    values.insert(
+        "agentPreset".to_owned(),
+        preset.map_or(Value::Null, Value::String),
+    );
+    values.insert(
+        "agentPresetSelectable".to_owned(),
+        Value::Bool(commitment != "started"),
+    );
     if let Some(title) = latest_session_title(artifact) {
         values.insert("title".to_owned(), json!(title));
     }
@@ -2049,20 +2043,7 @@ impl Dispatcher {
                 })
             }
             "models/initializeDefaultModel" => {
-                if !self.official_model_configured() {
-                    let view = self.model_catalog_view()?;
-                    if let Some(group) = view
-                        .groups
-                        .iter()
-                        .find(|group| group.id == dsh_model_catalog::DEEPSEEK_ACCOUNT_PROVIDER)
-                        && let Some(model) = group.models.first()
-                    {
-                        self.save_default_model(&json!({
-                            "provider": dsh_model_catalog::DEEPSEEK_ACCOUNT_PROVIDER,
-                            "model": model.id,
-                        }));
-                    }
-                }
+                self.initialize_default_model()?;
                 Ok(Value::Null)
             }
             "terminal/environment"
@@ -2897,6 +2878,87 @@ impl Dispatcher {
         }
     }
 
+    /// Whether any API-key provider has a configured credential reference.
+    fn provider_api_key_configured(&self) -> Result<bool, RpcFailure> {
+        if !self.settings.mounted() || !self.credentials.mounted() {
+            return Err(RpcFailure::new(
+                "models/provider-credentials-unavailable",
+                "provider credentials are unavailable",
+                json!({}),
+            ));
+        }
+        let described = self.settings.describe();
+        let mut references = Vec::new();
+        if let Some(namespaces) = described.get("namespaces").and_then(Value::as_array) {
+            for namespace in namespaces {
+                let Some(ns) = namespace.get("ns").and_then(Value::as_str) else {
+                    continue;
+                };
+                if !ns.starts_with("llm-") || ns == "llm-deepseek-account" {
+                    continue;
+                }
+                if let Some(reference) = namespace
+                    .get("value")
+                    .and_then(|value| value.get("apiKeyEnv"))
+                    .and_then(Value::as_str)
+                    .filter(|reference| !reference.is_empty())
+                {
+                    references.push(reference.to_owned());
+                }
+            }
+        }
+        if references.is_empty() {
+            references.push("DEEPSEEK_API_KEY".to_owned());
+        }
+        Ok(references
+            .iter()
+            .any(|reference| self.credentials.configured(reference)))
+    }
+
+    /// Make the account provider's first model the default when no API key is
+    /// configured, preserving an already saved account selection.
+    fn initialize_default_model(&self) -> Result<(), RpcFailure> {
+        if self.provider_api_key_configured()? {
+            return Ok(());
+        }
+        let view = self.model_catalog_view()?;
+        let models = view
+            .groups
+            .iter()
+            .find(|group| group.id == dsh_model_catalog::DEEPSEEK_ACCOUNT_PROVIDER)
+            .map(|group| group.models.as_slice())
+            .unwrap_or(&[]);
+        let Some(model) = models.first() else {
+            return Err(RpcFailure::new(
+                "models/provider-models-unavailable",
+                format!(
+                    "provider \"{}\" has no available models",
+                    dsh_model_catalog::DEEPSEEK_ACCOUNT_PROVIDER
+                ),
+                json!({ "provider": dsh_model_catalog::DEEPSEEK_ACCOUNT_PROVIDER }),
+            ));
+        };
+        if let Some(saved) = self.stored_default_model()
+            && saved.provider == dsh_model_catalog::DEEPSEEK_ACCOUNT_PROVIDER
+            && models.iter().any(|listed| listed.id == saved.model)
+        {
+            return Ok(());
+        }
+        let mut selection = json!({
+            "provider": dsh_model_catalog::DEEPSEEK_ACCOUNT_PROVIDER,
+            "model": model.id,
+        });
+        if let Some(effort) = model
+            .reasoning
+            .as_ref()
+            .and_then(|reasoning| reasoning.default_effort.as_deref())
+        {
+            selection["reasoningEffort"] = json!(effort);
+        }
+        self.save_default_model(&selection);
+        Ok(())
+    }
+
     /// Build the browser catalog over the routes this deployment can mount.
     fn model_catalog_view(&self) -> Result<dsh_model_catalog::ModelCatalogView, RpcFailure> {
         let catalog = dsh_model_catalog::ModelCatalog::from_env().map_err(|error| {
@@ -3661,6 +3723,21 @@ mod tests {
         );
         assert_eq!(catalog["default"]["provider"], "deepseek-account");
         assert_eq!(catalog["default"]["model"], "deepseek-flash");
+        assert_eq!(
+            catalog["groups"][0]["models"][0]["reasoning"]["defaultEffort"],
+            "high"
+        );
+
+        let initialized = dispatcher
+            .call(
+                "models/initializeDefaultModel",
+                Some(&json!({ "args": {} })),
+            )
+            .await;
+        let CallOutcome::Failure(failure) = initialized else {
+            panic!("expected missing credential services to refuse");
+        };
+        assert_eq!(failure.code, "models/provider-credentials-unavailable");
 
         let created = dispatcher
             .call(

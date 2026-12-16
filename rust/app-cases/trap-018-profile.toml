@@ -1,5 +1,4 @@
 bin.name = "dsh"
-args = ["--profile", "ılık ırmak", ""]
-env.add.DSH_HOME = "/tmp/dsh-oracle-home/blank-task"
+args = ["--profile", "headless", "héllo wörld"]
 status.code = 1
 fs.sandbox = true

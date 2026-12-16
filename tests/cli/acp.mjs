@@ -38,16 +38,22 @@ const child = spawn(CLI, ['acp'], {
   stdio: ['pipe', 'pipe', 'pipe'],
 })
 let stderr = ''
+let stdoutBuffer = ''
 child.stderr.on('data', (chunk) => { stderr += chunk.toString() })
 child.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: 1, clientCapabilities: {} } })}\n`)
 const response = await new Promise((resolvePromise, reject) => {
   const timer = setTimeout(() => reject(new Error(`ACP initialize timed out: ${stderr}`)), 30_000)
   child.stdout.on('data', (chunk) => {
-    const text = chunk.toString()
-    const line = text.split('\n').find((value) => value.includes('"id":1'))
-    if (line !== undefined) {
+    stdoutBuffer += chunk.toString()
+    for (;;) {
+      const newline = stdoutBuffer.indexOf('\n')
+      if (newline < 0) break
+      const line = stdoutBuffer.slice(0, newline).trim()
+      stdoutBuffer = stdoutBuffer.slice(newline + 1)
+      if (line === '' || !line.includes('"id":1')) continue
       clearTimeout(timer)
       resolvePromise(JSON.parse(line))
+      return
     }
   })
 }).catch((error) => {

@@ -1,0 +1,4 @@
+bin.name = "dsh"
+args = ["found", "on", "İstanbul"]
+status.code = 1
+fs.sandbox = true

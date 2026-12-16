@@ -1,1 +1,1 @@
-Error: dsh: profile "a b" does not exist; create it with 'dsh plugin --profile a b add <package>'
+Error: dsh: profile "日本語" does not exist; create it with 'dsh plugin --profile 日本語 add <package>'

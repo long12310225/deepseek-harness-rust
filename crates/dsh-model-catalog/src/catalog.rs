@@ -359,6 +359,12 @@ impl ModelCatalog {
                 description: model.description.clone(),
                 input_modalities: Some(model.input_modalities.clone()),
                 badge: model.badge.clone(),
+                reasoning: Some(
+                    model
+                        .reasoning
+                        .clone()
+                        .unwrap_or_else(|| route_reasoning(route)),
+                ),
             })
             .collect())
     }

@@ -1,2 +1,2 @@
-日本語 テキスト
-line two
+not json
+{"jsonrpc":"2.0","id":2,"method":"shutdown"}

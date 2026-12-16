@@ -985,6 +985,7 @@ test.describe('workspace and session creation', () => {
       }
       expect(list.presets.map((preset) => preset.id)).toEqual([
         'standard',
+        'chat',
         'ptc',
         'minimal',
         'cordis',

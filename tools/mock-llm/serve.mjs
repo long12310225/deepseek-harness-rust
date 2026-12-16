@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Serves the pinned oracle mock LLM on the port the recorded app cases use.
-// The recordings were made against `@deepseek-ai/dsh-llm-mock-server`
-// 0.2.3-alpha.3 with `--success-text "Hello from mock."`; this runner starts
+// The recordings are made against `@deepseek-ai/dsh-llm-mock-server`
+// 0.3.0-rc.2 with `--success-text "Hello from mock."`; this runner starts
 // the same package with the same script so `rust-anything app replay` sees the
 // wire behavior the cases recorded.
 import { startMockLlmServer } from "@deepseek-ai/dsh-llm-mock-server";

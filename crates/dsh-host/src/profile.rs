@@ -354,14 +354,13 @@ fn migrate_profile(dir: &Path, name: &str, bundles: &[&str]) -> Result<(), Strin
         }
     }
 
-    if has_cua_dependency {
-        if let Some(dependencies) = manifest
+    if has_cua_dependency
+        && let Some(dependencies) = manifest
             .get_mut("dependencies")
             .and_then(Value::as_object_mut)
-        {
-            dependencies.remove(CUA_BUNDLE);
-            changed = true;
-        }
+    {
+        dependencies.remove(CUA_BUNDLE);
+        changed = true;
     }
 
     if changed {

@@ -1,0 +1,4 @@
+bin.name = "dsh"
+args = ["found", "on", "👍🏽 thumbs"]
+status.code = 1
+fs.sandbox = true
