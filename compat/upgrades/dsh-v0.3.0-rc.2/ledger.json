@@ -5300,13 +5300,15 @@
       "id": "W12.4-release-1.0.3",
       "kind": "release",
       "title": "Package and publish v1.0.3 Linux release",
-      "status": "in-progress",
+      "status": "done",
       "evidence": [
-        "version 1.0.3 across Cargo workspace, package.json, sidecar and tauri.conf.json",
-        "scripts/package-linux.sh built dist/release/deepseek-harness_1.0.3_amd64.deb (15298994 bytes, sha256 bd86c21be432824a737a50c32d07298a1f57fec624f7b1f95dbf4e933ba59e43)",
-        "docs/releases/v1.0.3.md created; pnpm-lock refreshed for Cordis 4.2.0"
+        "full tests/run-all.mjs: 35 passed, 0 failed",
+        "release v1.0.3 published with deepseek-harness_1.0.3_amd64.deb + sha256",
+        "GHCR OCI artifact ghcr.io/long12310225/deepseek-harness-rust:v1.0.3 (digest sha256:26acb8134eea3ce89fa3dc77eea1ddb86738862b7fa0080314396cb757b86cda)",
+        "npm published dsh-cli-rust@1.0.3, dsh-cli-{linux-x64,linux-arm64,darwin-x64,darwin-arm64}@1.0.3, dsh-desktop-app-rust@1.0.3, dsh-desktop-app-rust-linux-x64@1.0.3",
+        "npm win32 platform packages are blocked by registry spam detection (also absent for 1.0.2); release workflow mac bundle fails missing icons/icon.icns (Linux/Windows builds succeeded)"
       ],
-      "next": "Commit and push main, publish GitHub release + GHCR OCI artifact, trigger release/npm workflows for cross-platform packages and publish npm"
+      "next": null
     }
   ]
 }

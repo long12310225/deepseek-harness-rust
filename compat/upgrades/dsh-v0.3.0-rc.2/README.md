@@ -54,8 +54,10 @@ changed upstream package is triaged from the generated delta inventory.
   history/files/upload/settings/updates/permission/plugins/terminal/persistence
   suites all pass against the rc.2 profile.
 - The next P0 work is the workspace archive active-session refusal, then the
-  remaining P1/P2 package deltas in `ledger.json`. The release for this wave is
-  `v1.0.3` (`docs/releases/v1.0.3.md`).
+  remaining P1/P2 package deltas in `ledger.json`.
+- Release `v1.0.3` is published: GitHub release deb + sha256, GHCR OCI artifact,
+  npm CLI/desktop 1.0.3 packages (win32 platform names remain blocked by npm
+  spam detection), and full gate 35/35. See `docs/releases/v1.0.3.md`.
 
 ## Validation commands
 
