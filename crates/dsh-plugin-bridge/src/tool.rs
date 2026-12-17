@@ -94,11 +94,27 @@ impl Tool for SidecarTool {
         arguments: &Value,
         context: &ToolContext,
     ) -> Result<ToolOutput, ToolError> {
-        let params = json!({
+        let session_id = context
+            .session_id
+            .clone()
+            .or_else(|| {
+                context
+                    .session
+                    .as_ref()
+                    .map(|session| session.header().id.as_str().to_owned())
+            })
+            .filter(|id| !id.is_empty());
+        let mut params = json!({
             "name": self.descriptor.name,
             "arguments": arguments,
             "callId": context.call_id,
         });
+        if let Some(session_id) = session_id {
+            params["sessionId"] = json!(session_id);
+        }
+        if let Some(agent_id) = context.agent_id.as_deref().filter(|id| !id.is_empty()) {
+            params["agentId"] = json!(agent_id);
+        }
         let outcome = tokio::select! {
             biased;
             () = context.signal.cancelled() => {

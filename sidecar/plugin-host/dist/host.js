@@ -869,6 +869,14 @@ export class PluginHost {
         const name = readString(params["name"], "tools/call name");
         const args = params["arguments"] ?? {};
         const callId = params["callId"] === undefined ? undefined : readString(params["callId"], "tools/call callId");
+        const sessionId = params["sessionId"] === undefined ? undefined : readString(params["sessionId"], "tools/call sessionId");
+        const agentId = params["agentId"] === undefined ? undefined : readString(params["agentId"], "tools/call agentId");
+        const agent = sessionId === undefined || sessionId.length === 0
+            ? undefined
+            : {
+                ...(agentId === undefined || agentId.length === 0 ? {} : { id: agentId }),
+                session: { id: sessionId },
+            };
         const timeoutMs = params["timeoutMs"] === undefined ? undefined : Number(params["timeoutMs"]);
         const controller = new AbortController();
         let timer;
@@ -877,7 +885,12 @@ export class PluginHost {
             timer.unref();
         }
         try {
-            const outcome = await tools.call(name, args, { callId, signal: controller.signal });
+            const outcome = await tools.call(name, args, {
+                callId,
+                ...(sessionId === undefined ? {} : { sessionId }),
+                ...(agent === undefined ? {} : { agent }),
+                signal: controller.signal,
+            });
             return {
                 value: outcome.value,
                 ...(outcome.content === undefined ? {} : { content: outcome.content }),
