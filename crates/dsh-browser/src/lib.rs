@@ -66,6 +66,7 @@ pub mod computer;
 pub mod config;
 pub mod error;
 pub mod host;
+pub mod linux_cua;
 pub mod registry;
 pub mod render;
 pub mod snapshot;
