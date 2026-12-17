@@ -22,12 +22,22 @@ declare module "@deepseek-ai/cordis" {
   }
 }
 
+/** Owning agent identity a plugin tool body reads from `exec.agent`. */
+export interface ToolAgentContext {
+  /** Agent id when the host named one. */
+  readonly id?: string | undefined;
+  /** Session the agent drives; exposes the host session id. */
+  readonly session: { readonly id: string };
+}
+
 /** Per-call identity and cancellation handed to a tool body. */
 export interface ToolRunContext {
   /** Provider-issued call id when the host had one. */
   readonly callId?: string | undefined;
   /** Session the call belongs to, when the host named one. */
   readonly sessionId?: string | undefined;
+  /** Owning agent when the call belongs to a session. */
+  readonly agent?: ToolAgentContext | undefined;
   /** Cancellation signal owned by the host. */
   readonly signal: AbortSignal;
 }

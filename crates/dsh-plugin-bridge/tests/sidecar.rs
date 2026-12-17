@@ -62,11 +62,12 @@ async fn start() -> PluginBridge {
         .expect("the fixture profile boots")
 }
 
-const TOOL_NAMES: [&str; 7] = [
+const TOOL_NAMES: [&str; 8] = [
     "fixture_after_dispose",
     "fixture_bundle",
     "fixture_crash",
     "fixture_echo",
+    "fixture_exec",
     "fixture_fail",
     "fixture_home",
     "fixture_host",
@@ -212,6 +213,51 @@ async fn registers_sidecar_tools_and_round_trips_calls() {
     };
     assert_eq!(output.value, json!({"text": "hi", "greeting": "hello"}));
     assert_eq!(output.content[0]["text"], output.value.to_string());
+
+    // The owning session and agent reach the plugin's tool body.
+    let mut owned = ToolContext::new("call-exec", ".");
+    owned.session_id = Some("session-1".to_owned());
+    owned.agent_id = Some("agent-1".to_owned());
+    let info = registry
+        .execute(
+            ToolCall::new("call-exec", "fixture_exec", json!({})),
+            &owned,
+            &pipeline,
+        )
+        .await;
+    let dsh_tools::ToolExecutionResult::Success(output) = info else {
+        panic!("expected success, got failure");
+    };
+    assert_eq!(
+        output.value,
+        json!({
+            "callId": "call-exec",
+            "sessionId": "session-1",
+            "agentSessionId": "session-1",
+            "agentId": "agent-1",
+        })
+    );
+
+    // A tool called without an owning session sees no agent context.
+    let bare = registry
+        .execute(
+            ToolCall::new("call-bare", "fixture_exec", json!({})),
+            &context,
+            &pipeline,
+        )
+        .await;
+    let dsh_tools::ToolExecutionResult::Success(output) = bare else {
+        panic!("expected success, got failure");
+    };
+    assert_eq!(
+        output.value,
+        json!({
+            "callId": "call-1",
+            "sessionId": null,
+            "agentSessionId": null,
+            "agentId": null,
+        })
+    );
 
     // A plugin failure keeps its code and reason.
     let failure = registry

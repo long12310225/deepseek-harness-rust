@@ -191,7 +191,7 @@ test("boots a profile tree and speaks the host protocol", async () => {
         // Bundle layer, then the profile's own layer, then the home-level layer.
         assert.deepEqual(result.profile.layers.map(layer => layer.label), ["fixture-bundle", "profile", "home"]);
         assert.equal(result.capabilities["tools"], true);
-        assert.deepEqual(result.tools.map(tool => tool.name).sort(), ["fixture_after_dispose", "fixture_bundle", "fixture_crash", "fixture_echo", "fixture_fail", "fixture_home", "fixture_host"]);
+        assert.deepEqual(result.tools.map(tool => tool.name).sort(), ["fixture_after_dispose", "fixture_bundle", "fixture_crash", "fixture_echo", "fixture_exec", "fixture_fail", "fixture_home", "fixture_host"]);
         assert.equal(result.tools.find(tool => tool.name === "fixture_bundle")?.plugin, "include:fixture-bundle-marker");
         assert.deepEqual(result.commands.map(command => command.name), ["fixture-cmd"]);
         // The failing fixture entry stays in the tree and does not stop the host.
@@ -220,6 +220,21 @@ test("boots a profile tree and speaks the host protocol", async () => {
         // A tool call round-trips the plugin's value, including its resolved config.
         const echo = await sidecar.call("tools/call", { name: "fixture_echo", arguments: { text: "hi" }, callId: "c1" });
         assert.deepEqual(echo.result, { value: { text: "hi", greeting: "hello" } });
+        // The host's owning session and agent reach the plugin's tool body.
+        const owned = await sidecar.call("tools/call", {
+            name: "fixture_exec",
+            arguments: {},
+            callId: "c-exec",
+            sessionId: "session-1",
+            agentId: "agent-1",
+        });
+        assert.deepEqual(owned.result, {
+            value: { callId: "c-exec", sessionId: "session-1", agentSessionId: "session-1", agentId: "agent-1" },
+        });
+        const bare = await sidecar.call("tools/call", { name: "fixture_exec", arguments: {}, callId: "c-bare" });
+        assert.deepEqual(bare.result, {
+            value: { callId: "c-bare", sessionId: null, agentSessionId: null, agentId: null },
+        });
         // A structured plugin failure maps onto the bridge's error taxonomy.
         const failed = await sidecar.call("tools/call", { name: "fixture_fail", arguments: {} });
         assert.equal(failed.error?.code, -32011);
@@ -264,6 +279,7 @@ test("boots a profile tree and speaks the host protocol", async () => {
             "fixture_bundle",
             "fixture_crash",
             "fixture_echo",
+            "fixture_exec",
             "fixture_fail",
             "fixture_home",
             "fixture_host",

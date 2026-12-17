@@ -51,6 +51,22 @@ export function apply(ctx) {
   })
 
   ctx.tools.register({
+    name: 'fixture_exec',
+    description: 'Report the call identity and owning agent session the host passed.',
+    parameters: { type: 'object', properties: {}, additionalProperties: false },
+    execute(_args, exec) {
+      return {
+        value: {
+          callId: exec.callId ?? null,
+          sessionId: exec.sessionId ?? null,
+          agentSessionId: exec.agent?.session?.id ?? null,
+          agentId: exec.agent?.id ?? null,
+        },
+      }
+    },
+  })
+
+  ctx.tools.register({
     name: 'fixture_fail',
     description: 'Fail with a structured plugin error.',
     parameters: { type: 'object', properties: {}, additionalProperties: false },
