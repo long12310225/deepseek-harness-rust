@@ -16,14 +16,6 @@ jobs:
       - run: cargo clippy --workspace --all-targets --all-features -- -D warnings
       - run: cargo check --workspace
 
-  macos:
-    runs-on: macos-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - run: cargo fmt --all -- --check
-      - run: cargo check --workspace
-
   packaging:
     runs-on: ubuntu-latest
     steps:
@@ -35,14 +27,10 @@ jobs:
         run: |
           node -e 'for (const file of process.argv.slice(1)) JSON.parse(require("node:fs").readFileSync(file, "utf8"))' \
             desktop/src-tauri/tauri.conf.json \
-            desktop/src-tauri/tauri.macos.conf.json \
             desktop/src-tauri/tauri.linux.conf.json \
-            desktop/src-tauri/tauri.windows.conf.json \
             desktop/src-tauri/tauri.updater.conf.json
       - name: Check the update feed script
         run: node --check scripts/make-update-feed.mjs
-      - name: Validate the macOS Info.plist
-        run: python3 -c 'import plistlib; plistlib.load(open("desktop/src-tauri/Info.plist", "rb"))'
       - name: Validate the Linux desktop entry
         run: |
           python3 - <<'PY'
@@ -51,19 +39,6 @@ jobs:
           text = Path('desktop/src-tauri/linux/deepseek-harness.desktop.hbs').read_text(encoding='utf-8')
           for token in ('{{categories}}', '{{exec}}', '{{icon}}', '{{name}}',
                         'MimeType=x-scheme-handler/dsh;', 'Exec={{exec}} %U'):
-              assert token in text, token
-          PY
-      - name: Validate the Windows installer hook
-        run: |
-          python3 - <<'PY'
-          from pathlib import Path
-
-          text = Path('desktop/src-tauri/windows/installer-hooks.nsh').read_text(encoding='utf-8')
-          # The per-user registration and its owned-only uninstall deletion.
-          for token in ('Software\\Classes\\dsh', 'URL Protocol',
-                        '"$INSTDIR\\${DSH_BINARY_NAME}" "%1"',
-                        '!macro NSIS_HOOK_POSTINSTALL', '!macro NSIS_HOOK_PREUNINSTALL',
-                        'StrCmp $0 $1', 'DeleteRegKey'):
               assert token in text, token
           PY
       - name: Verify the release configuration
@@ -106,26 +81,3 @@ jobs:
       - run: cargo deny check
       - run: cargo audit
 
-  windows:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: actions/setup-node@v4
-        with:
-          node-version: "24"
-      - run: npm install --global pnpm@11
-      - run: pnpm -C sidecar/plugin-host install
-      - run: pnpm -C sidecar/plugin-host build
-      - run: cargo build -p dsh-sandbox --bin windows-acl-run
-      - name: Stage the Windows ACL runner for Tauri
-        run: |
-          New-Item -ItemType Directory -Force desktop/src-tauri/binaries | Out-Null
-          Copy-Item target/debug/windows-acl-run.exe desktop/src-tauri/binaries/windows-acl-run-x86_64-pc-windows-msvc.exe
-      - run: cargo fmt --all -- --check
-      - run: cargo clippy --workspace --all-targets --all-features -- -D warnings
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: nextest
-      - run: cargo nextest run --workspace --no-fail-fast
-      - run: pnpm -C sidecar/plugin-host test

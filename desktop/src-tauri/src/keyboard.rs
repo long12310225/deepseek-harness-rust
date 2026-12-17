@@ -1,8 +1,7 @@
-//! The process-wide shortcut router shared by the Tauri commands and the
-//! Windows native collector.
+//! The process-wide shortcut router shared by the Tauri commands.
 //!
 //! The decision logic lives in `dsh_desktop::native::keyboard`; this module owns
-//! the single router instance and installs the WebView2 accelerator handler.
+//! the single router instance for the Linux webview.
 
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
@@ -54,23 +53,4 @@ pub fn dispatch(event: KeyEvent) -> KeyOutcome {
 #[must_use]
 pub fn allows_close(revision: &str) -> bool {
     router().accepts_close(revision)
-}
-
-#[cfg_attr(windows, allow(unsafe_code))]
-#[cfg(windows)]
-mod com;
-
-/// Install the WebView2 accelerator handler for one window.
-///
-/// Failure only logs: the window still mounts and the renderer fallback keeps
-/// working, but Ctrl/Alt chords would no longer be intercepted.
-#[cfg(windows)]
-pub fn install(window: &tauri::WebviewWindow, app: tauri::AppHandle) {
-    reset_all();
-    let result = window.with_webview(move |platform| {
-        com::install(platform.controller(), app);
-    });
-    if let Err(error) = result {
-        eprintln!("dsh desktop: keyboard collector unavailable: {error}");
-    }
 }

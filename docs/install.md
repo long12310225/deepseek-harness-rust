@@ -1,3 +1,7 @@
+# Linux-only port note
+
+This repository now targets Linux desktop and CLI. Windows/macOS desktop packaging, npm platform packages, and release workflows were removed; use the official upstream desktop applications on those platforms.
+
 # Install
 
 Three artifacts can be installed: the `dsh` command-line tool, the desktop

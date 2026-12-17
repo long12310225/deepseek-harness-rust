@@ -99,7 +99,7 @@ Options:
     : group === 'cli'
       ? [...Object.keys(CLI_PLATFORMS).map((platform) => `dsh-cli-${platform}`), 'dsh-cli-rust']
       : group === 'desktop'
-        ? ['dsh-desktop-app-rust-linux-x64', 'dsh-desktop-app-rust-darwin-x64', 'dsh-desktop-app-rust-darwin-arm64', 'dsh-desktop-app-rust-win32-x64', 'dsh-desktop-app-rust']
+        ? [...Object.keys(DESKTOP_PLATFORMS).map((platform) => `dsh-desktop-app-rust-${platform}`), 'dsh-desktop-app-rust']
         : null
   if (groupAllowed === null) fail(`unknown group ${JSON.stringify(group)}`)
 

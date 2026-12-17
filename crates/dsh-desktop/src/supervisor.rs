@@ -122,7 +122,25 @@ impl DesktopSidecar {
         {
             return;
         }
-        let Some(runtime) = harness_runtime(&self.home) else {
+        let runtime = harness_runtime(&self.home).or_else(|| {
+            if std::env::var("DSH_BOOTSTRAP_INSTALL").is_ok_and(|value| value == "0") {
+                return None;
+            }
+            let node = self.node.clone().or_else(|| find_path_executable("node"))?;
+            let pnpm = self.pnpm.clone().or_else(|| find_path_executable("pnpm"))?;
+            let node_bin = self
+                .node
+                .as_deref()
+                .and_then(Path::parent)
+                .or_else(|| node.parent())
+                .map(Path::to_path_buf)?;
+            Some(HarnessRuntime {
+                node,
+                node_bin,
+                pnpm,
+            })
+        });
+        let Some(runtime) = runtime else {
             return;
         };
         let profile = match dsh_host::profile::ensure_profile(
@@ -141,7 +159,11 @@ impl DesktopSidecar {
             &dsh_host::profile::web_profile_prerequisites(),
         );
         let peers = dsh_host::profile::missing_peers(&profile);
-        if missing.is_empty() && peers.is_empty() {
+        let outdated = dsh_host::profile::installed_package_version(&profile, "@deepseek-ai/dsh")
+            .as_deref()
+            != Some(self.version.as_str());
+        let needs_reconcile = outdated && missing.is_empty();
+        if missing.is_empty() && peers.is_empty() && !needs_reconcile {
             return;
         }
         let pnpm = self.pnpm.as_deref().unwrap_or(&runtime.pnpm);
@@ -153,14 +175,19 @@ impl DesktopSidecar {
         if !peers.is_empty() {
             // A lock written with `autoInstallPeers: false` keeps the peer
             // closure out; drop it so the install re-resolves against the
-            // upgraded workspace.
+            // upgraded workspace. A normal lock is kept for version migrations
+            // so existing third-party resolutions remain stable.
             let _ = std::fs::remove_file(profile.join("pnpm-lock.yaml"));
         }
         let result = if missing.is_empty() {
-            eprintln!(
-                "dsh desktop: reconciling web profile peers {}",
-                peers.join(", ")
-            );
+            if needs_reconcile {
+                eprintln!("dsh desktop: upgrading web profile to {}", self.version);
+            } else {
+                eprintln!(
+                    "dsh desktop: reconciling web profile peers {}",
+                    peers.join(", ")
+                );
+            }
             dsh_host::profile::install_profile(&profile, pnpm, Some(&node_bin))
         } else {
             eprintln!(
@@ -258,6 +285,27 @@ pub fn harness_runtime(home: &Path) -> Option<HarnessRuntime> {
             node,
             node_bin,
             pnpm,
+        })
+    })
+}
+
+fn find_path_executable(name: &str) -> Option<PathBuf> {
+    let names: Vec<String> = if cfg!(windows) {
+        vec![
+            format!("{name}.exe"),
+            format!("{name}.cmd"),
+            format!("{name}.bat"),
+            name.to_owned(),
+        ]
+    } else {
+        vec![name.to_owned()]
+    };
+    std::env::var_os("PATH").and_then(|paths| {
+        std::env::split_paths(&paths).find_map(|directory| {
+            names
+                .iter()
+                .map(|candidate| directory.join(candidate))
+                .find(|candidate| candidate.is_file())
         })
     })
 }

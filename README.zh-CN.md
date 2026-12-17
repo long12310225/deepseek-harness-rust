@@ -35,7 +35,7 @@
 | **一个二进制，多种配置** | `dsh` 可以以 `headless`、`sdk`、`web` 或插件配置运行 —— 无需额外分发运行时。 |
 | **真正的并发** | 基于 Tokio 的会话、工具、任务和子进程调度可充分利用所有核心。 |
 | **边界处的内存安全** | 插件 sidecar、浏览器桥接和 IPC 协议都处于强类型边界之内。 |
-| **可移植桌面应用** | 一套代码为 macOS、Linux（AppImage/deb）和 Windows（NSIS/MSI）构建 Tauri 2 安装包。 |
+| **Linux 桌面应用** | 使用 Rust Harness Host 与 Web 客户端构建 Tauri 2 Linux 安装包（AppImage/deb）。Windows/macOS 使用官方上游桌面版，本项目不再维护其打包代码。 |
 | **可验证的一致性** | 211 个录制应用用例、497 个会话 fixture、51 个浏览器 spec 以及桌面端到端门禁。 |
 
 ## 架构

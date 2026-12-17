@@ -501,12 +501,31 @@ impl BundleSource for BridgeBundleSource {
     }
 
     async fn set_enabled(&self, name: &str, enabled: bool) -> Result<Value, String> {
-        let change = self
-            .bridge
-            .set_bundle_enabled(name, enabled)
-            .await
-            .map_err(|error| error.to_string())?
-            .report;
+        let change = match self.bridge.set_bundle_enabled(name, enabled).await {
+            Ok(outcome) => outcome.report,
+            Err(error) if enabled && error.to_string().contains("is not installed") => {
+                // Optional bundles shipped by the current installation may be
+                // absent from a profile created by an older installation. Add
+                // that exact bundle on demand, then select it.
+                let spec = format!("{name}@{}", crate::profile::PRODUCT_VERSION);
+                let request = dsh_web::InstallRequest {
+                    enabled: true,
+                    save_exact: true,
+                    registry: None,
+                    approved_builds: Vec::new(),
+                };
+                self.install(&spec, &request).await?;
+                let mut report = self
+                    .bridge
+                    .set_bundle_enabled(name, true)
+                    .await
+                    .map_err(|error| error.to_string())?
+                    .report;
+                report.changed = true;
+                report
+            }
+            Err(error) => return Err(error.to_string()),
+        };
         let mut result = json!({
             "changed": change.changed,
             "application": "applied",
@@ -516,6 +535,7 @@ impl BundleSource for BridgeBundleSource {
         });
         if enabled {
             result["bundle"] = json!(name);
+            result["version"] = json!(crate::profile::PRODUCT_VERSION);
         }
         Ok(result)
     }

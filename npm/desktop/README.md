@@ -29,18 +29,9 @@ The package installs one platform payload through npm optional dependencies:
 | Platform | Package |
 | --- | --- |
 | Linux x64 | `dsh-desktop-app-rust-linux-x64` |
-| macOS x64 | `dsh-desktop-app-rust-darwin-x64` |
-| macOS arm64 | `dsh-desktop-app-rust-darwin-arm64` |
-| Windows x64 | `dsh-desktop-app-rust-win32-x64` |
-
 Linux payloads are `.deb` packages extracted under
 `~/.local/opt/deepseek-harness` with a desktop entry under
-`~/.local/share/applications`. macOS installs `DeepSeek Harness.app` under
-`~/Applications`; Windows uses the per-user NSIS installer.
-
-The macOS and Windows release artifacts are signed and notarized where the
-release workflow has credentials. Pass `--require-signature` to make an invalid
-signature fatal.
+`~/.local/share/applications`.
 
 The desktop app uses Node 24 for the Cordis sidecar. The launcher passes the
 current Node executable through `DSH_SIDECAR_NODE`.

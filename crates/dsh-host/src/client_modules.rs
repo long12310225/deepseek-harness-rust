@@ -76,7 +76,8 @@ pub fn client_modules(bridge: Option<&Arc<PluginBridge>>) -> Option<Arc<dyn Clie
 /// (`client-connection`, `client-modules`, `typert-registry`, the renderer, …);
 /// the sidecar only reports plugin-provided modules, and a product that serves
 /// the sidecar rows alone loses the core providers and the shell cannot mount
-/// (D-108). Rows are de-duplicated by id with the sidecar row winning.
+/// (D-108). Rows are de-duplicated by id with the vendored core row winning so
+/// a stale profile's older core modules cannot replace the shipped roster.
 pub struct MergedClientModules {
     base: Arc<dyn ClientModuleSource>,
     extra: Arc<dyn ClientModuleSource>,

@@ -18,7 +18,7 @@ use crate::rpc::{MethodSpec, RpcFailure};
 pub const PLUGIN_MANAGER_METHODS: &[MethodSpec] = &[
     MethodSpec {
         endpoint: "pluginManager/listBundles",
-        parameters: &[],
+        parameters: &["options"],
         required: &[],
         stream: false,
     },
@@ -397,10 +397,34 @@ impl PluginManagerApi {
             ));
         };
         match endpoint {
-            "pluginManager/listBundles" => source
-                .list()
-                .await
-                .map_err(|error| RpcFailure::new("gateway/internal", error, json!({}))),
+            "pluginManager/listBundles" => {
+                let value = source
+                    .list()
+                    .await
+                    .map_err(|error| RpcFailure::new("gateway/internal", error, json!({})))?;
+                let names = args
+                    .get("options")
+                    .and_then(|options| options.get("names"))
+                    .and_then(Value::as_array);
+                if let Some(names) = names {
+                    let wanted: Vec<&str> = names.iter().filter_map(Value::as_str).collect();
+                    if let Some(bundles) = value.as_array() {
+                        return Ok(Value::Array(
+                            bundles
+                                .iter()
+                                .filter(|bundle| {
+                                    bundle
+                                        .get("name")
+                                        .and_then(Value::as_str)
+                                        .is_some_and(|name| wanted.contains(&name))
+                                })
+                                .cloned()
+                                .collect(),
+                        ));
+                    }
+                }
+                Ok(value)
+            }
             "pluginManager/listVersions" => {
                 let name = args
                     .get("name")
@@ -1106,6 +1130,22 @@ mod tests {
             .await
             .expect("list");
         assert_eq!(value[0]["name"], "extra");
+        let mut filtered = Map::new();
+        filtered.insert("options".to_owned(), json!({"names": ["extra"]}));
+        let selected = api()
+            .call("pluginManager/listBundles", &filtered)
+            .await
+            .expect("filtered list");
+        assert_eq!(selected.as_array().map(Vec::len), Some(1));
+        let mut empty = Map::new();
+        empty.insert("options".to_owned(), json!({"names": []}));
+        assert_eq!(
+            api()
+                .call("pluginManager/listBundles", &empty)
+                .await
+                .expect("empty list"),
+            json!([])
+        );
         let error = PluginManagerApi::unavailable()
             .call("pluginManager/listBundles", &Map::new())
             .await

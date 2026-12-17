@@ -35,7 +35,7 @@
 | **One binary, many profiles** | `dsh` runs as `headless`, `sdk`, `web`, or a plugin profile — no runtime to ship. |
 | **Real concurrency** | Tokio-based session, tool, job, and subprocess scheduling across all cores. |
 | **Memory safety at the seams** | The plugin sidecar, browser bridge, and IPC protocols stay behind typed boundaries. |
-| **Portable desktop** | Tauri 2 bundles for macOS, Linux (AppImage/deb), and Windows (NSIS/MSI) from one codebase. |
+| **Linux desktop** | Tauri 2 Linux bundles (AppImage/deb) with a Rust harness host and web client. Windows/macOS packaging is intentionally not maintained; use the official upstream desktop apps there. |
 | **Verified parity** | 211 recorded app cases, 497 session fixtures, 52 browser specs, and 15 desktop e2e suites. |
 
 ## Architecture

@@ -14,12 +14,12 @@ try {
   process.exit(1)
 }
 
-const executable = path.join(packageRoot, 'bin', process.platform === 'win32' ? 'dsh.exe' : 'dsh')
+const executable = path.join(packageRoot, 'bin', 'dsh')
 const mainRoot = path.resolve(__dirname, '..')
 const env = { ...process.env }
 const staticDir = path.join(mainRoot, 'web')
 const sidecarDir = path.join(mainRoot, 'sidecar')
-const webHost = path.join(packageRoot, 'bin', process.platform === 'win32' ? 'dsh-web-host.exe' : 'dsh-web-host')
+const webHost = path.join(packageRoot, 'bin', 'dsh-web-host')
 if (!env.DSH_STATIC_DIR && require('node:fs').existsSync(path.join(staticDir, 'index.html'))) {
   env.DSH_STATIC_DIR = staticDir
 }
@@ -32,7 +32,6 @@ if (!env.DSH_WEB_HOST_BIN && require('node:fs').existsSync(webHost)) {
 const child = spawn(executable, process.argv.slice(2), {
   stdio: 'inherit',
   env,
-  windowsHide: false,
 })
 
 for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) {

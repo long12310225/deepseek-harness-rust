@@ -37,16 +37,12 @@ try {
   const fakeBinary = join(ROOT, 'fake-dsh')
   writeFileSync(fakeBinary, '#!/bin/sh\nprintf "dsh %s\\n" "$DSH_FAKE_VERSION"\n')
   chmodSync(fakeBinary, 0o755)
-  const fakeRunner = join(ROOT, 'windows-acl-run.exe')
-  writeFileSync(fakeRunner, 'fake runner')
-
   const dist = join(ROOT, 'dist')
-  for (const platform of ['linux-x64', 'linux-arm64', 'darwin-x64', 'darwin-arm64', 'win32-x64']) {
+  for (const platform of ['linux-x64', 'linux-arm64']) {
     const args = [
       'scripts/stage-npm.mjs', 'cli-platform',
       '--platform', platform,
       '--binary', fakeBinary,
-      '--acl-run', fakeRunner,
       '--dest', dist,
     ]
     const result = run(process.execPath, args)
@@ -60,7 +56,7 @@ try {
   check('cli version', cliPackage.version === version)
   check('cli source template is private', readJson(join(REPO_ROOT, 'npm/cli/package.json')).private === true)
   check('cli staged is public', cliPackage.private === undefined)
-  check('cli optional dependencies', Object.keys(cliPackage.optionalDependencies ?? {}).length === 5)
+  check('cli optional dependencies', Object.keys(cliPackage.optionalDependencies ?? {}).length === 2)
   check('cli package includes the web client', existsSync(join(dist, 'dsh-cli-rust/web/index.html')))
   check('cli package includes the plugin host', existsSync(join(dist, 'dsh-cli-rust/sidecar/index.js')))
   check('cli repository link', cliPackage.repository?.url === 'git+https://github.com/long12310225/deepseek-harness-rust.git')
@@ -70,7 +66,7 @@ try {
   check('cli platform readme links the main package', readFileSync(join(dist, 'dsh-cli-linux-x64/README.md'), 'utf8').includes('dsh-cli-rust'))
   check('cli platform repository link', cliPlatform.repository?.directory === 'npm/cli')
 
-  if (process.platform !== 'win32') {
+  if (process.platform === 'linux') {
     const project = join(ROOT, 'project')
     mkdirSync(join(project, 'node_modules'), { recursive: true })
     cpSync(join(dist, 'dsh-cli-rust'), join(project, 'node_modules/dsh-cli-rust'), { recursive: true })
@@ -83,9 +79,6 @@ try {
 
   const artifacts = join(ROOT, 'artifacts')
   const artifactNames = {
-    'mac-arm64': 'DeepSeek Harness.app.tar.gz',
-    'mac-x64': 'DeepSeek Harness.app.tar.gz',
-    'win-x64': 'DeepSeek Harness-setup.exe',
     'linux-x64': 'DeepSeek Harness.AppImage',
   }
   for (const [target, name] of Object.entries(artifactNames)) {
@@ -93,9 +86,6 @@ try {
     writeFileSync(join(artifacts, target, name), `payload for ${target}`)
   }
   for (const [platform, target] of Object.entries({
-    'darwin-arm64': 'mac-arm64',
-    'darwin-x64': 'mac-x64',
-    'win32-x64': 'win-x64',
     'linux-x64': 'linux-x64',
   })) {
     const result = run(process.execPath, [
@@ -113,7 +103,7 @@ try {
   check('desktop name', desktopPackage.name === 'dsh-desktop-app-rust')
   check('desktop version', desktopPackage.version === version)
   check('desktop staged is public', desktopPackage.private === undefined)
-  check('desktop optional dependencies', Object.keys(desktopPackage.optionalDependencies ?? {}).length === 4)
+  check('desktop optional dependencies', Object.keys(desktopPackage.optionalDependencies ?? {}).length === 1)
   check('desktop repository link', desktopPackage.repository?.url === 'git+https://github.com/long12310225/deepseek-harness-rust.git')
   check('desktop homepage link', typeof desktopPackage.homepage === 'string' && desktopPackage.homepage.includes('github.com'))
   check('desktop readme link', readFileSync(join(dist, 'dsh-desktop-app-rust/README.md'), 'utf8').includes('github.com/long12310225/deepseek-harness-rust'))

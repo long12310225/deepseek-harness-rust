@@ -940,6 +940,10 @@ async fn health() -> axum::Json<Value> {
 /// The current client-module boot revision, for a page that wants to notice a
 /// plugin install without a host restart.
 async fn boot_revision(AxumState(state): AxumState<Arc<ServerState>>) -> axum::Json<Value> {
+    let modules = state.client_modules.current();
+    if !modules.graph().entries.is_empty() {
+        return axum::Json(json!({ "rev": modules.graph().rev }));
+    }
     if let Some(source) = &state.boot_revision_source
         && let Ok(rev) = source.rev().await
     {
@@ -953,7 +957,6 @@ async fn boot_revision(AxumState(state): AxumState<Arc<ServerState>>) -> axum::J
     }) {
         return axum::Json(json!({ "rev": rev }));
     }
-    let modules = state.client_modules.current();
     axum::Json(json!({ "rev": modules.graph().rev }))
 }
 
@@ -1665,28 +1668,29 @@ async fn client_asset(
     }
     // The plugin route is unauthenticated and never falls back to the document.
     if path == PLUGIN_ROUTE || path.starts_with("/plugins/") {
-        if let Some(source) = &state.client_assets {
-            let url = uri
-                .path_and_query()
-                .map_or_else(|| path.to_owned(), |query| query.as_str().to_owned());
-            let if_none_match = headers
-                .get(header::IF_NONE_MATCH)
-                .and_then(|value| value.to_str().ok());
-            if let Ok(Some(asset)) = source.asset(method.as_str(), &url, if_none_match).await {
-                return write_client_asset(asset);
-            }
-        }
+        let if_none_match = headers
+            .get(header::IF_NONE_MATCH)
+            .and_then(|value| value.to_str().ok());
         let modules = state.client_modules.current();
         let answer = modules.respond_with_stale_bootstrap(
             method.as_str(),
             path,
             uri.query(),
-            headers
-                .get(header::IF_NONE_MATCH)
-                .and_then(|value| value.to_str().ok()),
+            if_none_match,
             state.client_assets.is_some(),
         );
-        return write_plugin_response(answer);
+        if answer.status != 404 {
+            return write_plugin_response(answer);
+        }
+        if let Some(source) = &state.client_assets {
+            let url = uri
+                .path_and_query()
+                .map_or_else(|| path.to_owned(), |query| query.as_str().to_owned());
+            if let Ok(Some(asset)) = source.asset(method.as_str(), &url, if_none_match).await {
+                return write_client_asset(asset);
+            }
+        }
+        return NOT_FOUND.into_response();
     }
     let Some(target) = resolve_under(&state.static_dir, path) else {
         return StatusCode::FORBIDDEN.into_response();
@@ -1715,19 +1719,23 @@ async fn client_asset(
             Ok(html) => {
                 let modules = state.client_modules.current();
                 let mut rows = match &state.index_injection_source {
-                    Some(source) => source
-                        .rows()
-                        .await
-                        .unwrap_or_else(|_| state.index_injections.clone()),
+                    Some(source) => {
+                        let rows = source
+                            .rows()
+                            .await
+                            .unwrap_or_else(|_| state.index_injections.clone());
+                        merge_bridge_index_rows(
+                            rows,
+                            owner_injections(modules.graph()),
+                            !modules.graph().entries.is_empty(),
+                        )
+                    }
                     None => state.index_injections.clone(),
                 };
                 if let Some(session_id) = &state.resume_session_id {
                     rows.insert(0, resume_session_script(session_id));
                 }
-                let has_boot = rows.iter().any(|row| {
-                    matches!(row, IndexInjection::Global { name, .. } if name == crate::BOOT_GLOBAL)
-                });
-                if !has_boot {
+                if state.index_injection_source.is_none() && !rows.iter().any(is_boot_global) {
                     rows.extend(owner_injections(modules.graph()));
                 }
                 let body = render_index(&html, &rows);
@@ -2189,6 +2197,24 @@ fn apply_frame(
         } => {
             if streams.contains_key(&stream_id) {
                 return Err(());
+            }
+            if endpoint == "pluginEvents/follow" && state.remote_streams.is_some() {
+                let value = json!({
+                    "type": "baseline",
+                    "graph": state.client_modules.current().graph().to_wire(),
+                });
+                let _ = frame_sender.send(json!({
+                    "type": "item",
+                    "streamId": stream_id,
+                    "value": value,
+                }));
+                streams.insert(
+                    stream_id,
+                    StreamState::Plugin {
+                        cancellation: tokio_util::sync::CancellationToken::new(),
+                    },
+                );
+                return Ok(true);
             }
             let plugin_stream =
                 crate::rpc::find_method(&endpoint).is_none() && state.remote_streams.is_some();
@@ -2778,6 +2804,48 @@ fn recent_content_session(sessions: &dyn SessionSource) -> Option<String> {
     None
 }
 
+fn is_boot_global(row: &IndexInjection) -> bool {
+    matches!(row, IndexInjection::Global { name, .. } if name == crate::BOOT_GLOBAL)
+}
+
+fn is_bridge_combo_url(src: &str) -> bool {
+    src.contains("plugins/??")
+}
+
+/// A legacy sidecar's boot injections are ignored when the Rust host owns a
+/// non-empty merged client roster; non-boot plugin globals, styles and scripts
+/// still pass through, followed by the host's own boot injection rows.
+fn merge_bridge_index_rows(
+    rows: Vec<IndexInjection>,
+    owner: Vec<IndexInjection>,
+    host_owns_boot: bool,
+) -> Vec<IndexInjection> {
+    if !host_owns_boot {
+        let mut rows = rows;
+        if !rows.iter().any(is_boot_global) {
+            rows.extend(owner);
+        }
+        return rows;
+    }
+    let mut merged = rows
+        .into_iter()
+        .filter(|row| match row {
+            IndexInjection::Global { name, .. } => name != crate::BOOT_GLOBAL,
+            IndexInjection::Script { text, .. } => {
+                !(text.contains("window.__ModuleLoader__=") && text.contains("pendingQueue"))
+            }
+            IndexInjection::ScriptPreload { src } => !is_bridge_combo_url(src),
+            IndexInjection::ScriptSrc { src, .. } => {
+                !(is_bridge_combo_url(src)
+                    && src.contains("@deepseek-ai/dsh-client-modules/client.js"))
+            }
+            IndexInjection::Style { .. } | IndexInjection::Html { .. } => true,
+        })
+        .collect::<Vec<_>>();
+    merged.extend(owner);
+    merged
+}
+
 /// Head script that points the client's current-session key at `session_id`.
 ///
 /// It runs before the client bundle and is deliberately unconditional: after a
@@ -3038,6 +3106,61 @@ mod tests {
         assert!(revision(&first).is_some());
         assert!(revision(&second).is_some());
         assert_ne!(revision(&first), revision(&second));
+        server.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn boot_revision_prefers_host_graph_over_sidecar_source() {
+        use async_trait::async_trait;
+        use std::sync::Arc;
+
+        struct Source(PathBuf);
+
+        impl ClientModuleSource for Source {
+            fn rows(&self) -> Result<Vec<ClientModuleRow>, String> {
+                Ok(vec![ClientModuleRow {
+                    id: "host-row".to_owned(),
+                    bundle: self.0.clone(),
+                    rev: "host-row-rev".to_owned(),
+                    inject: Vec::new(),
+                    external: Vec::new(),
+                    immediately: true,
+                    isolation: None,
+                    assets: None,
+                }])
+            }
+        }
+
+        #[derive(Debug)]
+        struct SidecarRevision;
+
+        #[async_trait]
+        impl crate::BootRevisionSource for SidecarRevision {
+            async fn rev(&self) -> Result<String, String> {
+                Ok("sidecar-rev".to_owned())
+            }
+        }
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::write(dir.path().join("index.html"), "<html></html>").expect("index");
+        let bundle = dir.path().join("client.js");
+        std::fs::write(&bundle, "window.HOST_GRAPH = true").expect("bundle");
+        let config = WebServerConfig::loopback(dir.path(), WebAuth::Anonymous)
+            .with_client_modules(Arc::new(Source(bundle)))
+            .with_boot_revision_source(Arc::new(SidecarRevision));
+        let server = start_server(config).await.expect("server");
+        let revision = reqwest::Client::new()
+            .get(format!("{}/api/boot-revision", server.url()))
+            .send()
+            .await
+            .expect("revision")
+            .json::<Value>()
+            .await
+            .expect("revision json");
+        let rev = revision["rev"].as_str().expect("rev");
+        assert_ne!(rev, "sidecar-rev");
+        assert_eq!(rev.len(), 12);
+        assert!(rev.chars().all(|character| character.is_ascii_hexdigit()));
         server.shutdown().await;
     }
 
@@ -3366,5 +3489,227 @@ mod tests {
         assert_eq!(unknown.status(), StatusCode::NOT_FOUND);
         assert!(!unknown.text().await.expect("body").contains("shell"));
         plugin.abort();
+    }
+
+    #[test]
+    fn legacy_bridge_boot_rows_are_replaced_but_plugin_globals_survive() {
+        let rows = vec![
+            IndexInjection::Global {
+                name: "__DSH_CONTACT_CONFIG__".to_owned(),
+                value: json!({"contactFormUrl": "https://example.invalid"}),
+            },
+            IndexInjection::Script {
+                placement: crate::boot::IndexInjectionPlacement::Head,
+                text: "(()=>{const pendingQueue=[];window.__ModuleLoader__={mode:\"queue\",pendingQueue}})()".to_owned(),
+            },
+            IndexInjection::ScriptPreload {
+                src: "http://127.0.0.1:9/plugins/??@deepseek-ai/dsh-client-ui-file-actions/client.js&rev=old"
+                    .to_owned(),
+            },
+            IndexInjection::ScriptSrc {
+                placement: crate::boot::IndexInjectionPlacement::Head,
+                src: "/plugins/??@deepseek-ai/dsh-client-modules/client.js&rev=old".to_owned(),
+            },
+            IndexInjection::Global {
+                name: crate::BOOT_GLOBAL.to_owned(),
+                value: json!({"rev": "old", "release": {"version": "0.2.3-alpha.3"}}),
+            },
+            IndexInjection::ScriptPreload {
+                src: "/assets/plugin-preload.js".to_owned(),
+            },
+        ];
+        let owner = vec![IndexInjection::Global {
+            name: crate::BOOT_GLOBAL.to_owned(),
+            value: json!({"rev": "host", "release": {"version": "0.3.0-rc.2"}}),
+        }];
+        let merged = merge_bridge_index_rows(rows, owner, true);
+        assert!(matches!(
+            &merged[0],
+            IndexInjection::Global { name, .. } if name == "__DSH_CONTACT_CONFIG__"
+        ));
+        assert!(matches!(
+            &merged[1],
+            IndexInjection::ScriptPreload { src } if src == "/assets/plugin-preload.js"
+        ));
+        assert_eq!(merged.len(), 3);
+        assert!(matches!(
+            &merged[2],
+            IndexInjection::Global { name, value }
+                if name == crate::BOOT_GLOBAL && value["rev"] == "host"
+        ));
+    }
+
+    #[tokio::test]
+    async fn host_client_modules_win_over_stale_sidecar_bootstrap_asset() {
+        use async_trait::async_trait;
+        use std::sync::Arc;
+
+        struct Source(ClientModuleRow);
+
+        impl ClientModuleSource for Source {
+            fn rows(&self) -> Result<Vec<ClientModuleRow>, String> {
+                Ok(vec![self.0.clone()])
+            }
+        }
+
+        #[derive(Debug)]
+        struct StaleAssets;
+
+        #[async_trait]
+        impl crate::ClientAssetSource for StaleAssets {
+            async fn asset(
+                &self,
+                _method: &str,
+                _url: &str,
+                _if_none_match: Option<&str>,
+            ) -> Result<Option<crate::ClientAsset>, String> {
+                Ok(Some(crate::ClientAsset {
+                    status: 200,
+                    headers: Vec::new(),
+                    body: b"STALE_BOOTSTRAP".to_vec(),
+                }))
+            }
+        }
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::write(dir.path().join("index.html"), "<html></html>").expect("index");
+        let bundle = dir.path().join("client.js");
+        std::fs::write(&bundle, "window.CURRENT_BOOTSTRAP = true").expect("bundle");
+        let source = Arc::new(Source(ClientModuleRow {
+            id: "@deepseek-ai/dsh-client-modules".to_owned(),
+            bundle,
+            rev: "host-rev".to_owned(),
+            inject: Vec::new(),
+            external: Vec::new(),
+            immediately: true,
+            isolation: None,
+            assets: None,
+        }));
+        let config = WebServerConfig::loopback(dir.path(), WebAuth::Anonymous)
+            .with_client_modules(source)
+            .with_client_assets(Arc::new(StaleAssets));
+        let server = start_server(config).await.expect("server");
+        let client = reqwest::Client::new();
+        let bootstrap = client
+            .get(format!(
+                "{}/plugins/??@deepseek-ai/dsh-client-modules/client.js&rev=host-rev",
+                server.url()
+            ))
+            .send()
+            .await
+            .expect("bootstrap");
+        assert_eq!(bootstrap.status(), StatusCode::OK);
+        let body = bootstrap.text().await.expect("body");
+        assert!(body.contains("CURRENT_BOOTSTRAP"), "{body}");
+        assert!(!body.contains("STALE_BOOTSTRAP"), "{body}");
+        let fallback = client
+            .get(format!("{}/plugins/unknown/client.js", server.url()))
+            .send()
+            .await
+            .expect("fallback");
+        assert_eq!(fallback.status(), StatusCode::OK);
+        assert_eq!(fallback.text().await.expect("body"), "STALE_BOOTSTRAP");
+        server.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn plugin_events_follow_serves_the_host_owned_graph() {
+        use async_trait::async_trait;
+        use futures::{SinkExt, StreamExt};
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        struct Source(ClientModuleRow);
+
+        impl ClientModuleSource for Source {
+            fn rows(&self) -> Result<Vec<ClientModuleRow>, String> {
+                Ok(vec![self.0.clone()])
+            }
+        }
+
+        #[derive(Debug)]
+        struct NoSidecarStreams(Arc<AtomicBool>);
+
+        #[async_trait]
+        impl crate::RemoteStreams for NoSidecarStreams {
+            fn open(
+                &self,
+                _stream_id: &str,
+                _namespace: &str,
+                _method: &str,
+                _args: &Value,
+                _sender: tokio::sync::mpsc::UnboundedSender<Value>,
+            ) -> Result<tokio_util::sync::CancellationToken, RpcFailure> {
+                self.0.store(true, Ordering::SeqCst);
+                Ok(tokio_util::sync::CancellationToken::new())
+            }
+
+            fn cancel(&self, _stream_id: &str) {}
+        }
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::write(dir.path().join("index.html"), "<html></html>").expect("index");
+        let bundle = dir.path().join("client.js");
+        std::fs::write(&bundle, "window.HOST_GRAPH = true").expect("bundle");
+        let source = Arc::new(Source(ClientModuleRow {
+            id: "host-row".to_owned(),
+            bundle,
+            rev: "host-rev".to_owned(),
+            inject: Vec::new(),
+            external: Vec::new(),
+            immediately: true,
+            isolation: None,
+            assets: None,
+        }));
+        let forwarded = Arc::new(AtomicBool::new(false));
+        let config = WebServerConfig::loopback(dir.path(), WebAuth::Anonymous)
+            .with_client_modules(source)
+            .with_release("0.3.0-rc.2")
+            .with_remote_streams(Arc::new(NoSidecarStreams(Arc::clone(&forwarded))));
+        let server = start_server(config).await.expect("server");
+        let url = format!("ws://{}/api/remote.mux", server.addr());
+        let (mut socket, _) = tokio_tungstenite::connect_async(url)
+            .await
+            .expect("ws connect");
+        socket
+            .send(tokio_tungstenite::tungstenite::Message::Text(
+                json!({
+                    "type": "open",
+                    "streamId": "hmr",
+                    "endpoint": "pluginEvents/follow",
+                    "payload": { "args": {} },
+                })
+                .to_string()
+                .into(),
+            ))
+            .await
+            .expect("send open");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let frame = loop {
+            let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+            let message = tokio::time::timeout(remaining, socket.next())
+                .await
+                .expect("frame timeout")
+                .expect("frame")
+                .expect("ok frame");
+            match message {
+                tokio_tungstenite::tungstenite::Message::Ping(_)
+                | tokio_tungstenite::tungstenite::Message::Pong(_) => continue,
+                tokio_tungstenite::tungstenite::Message::Text(text) => {
+                    break serde_json::from_str::<Value>(&text).expect("json");
+                }
+                other => panic!("unexpected frame: {other:?}"),
+            }
+        };
+        assert_eq!(frame["type"], "item");
+        assert_eq!(frame["streamId"], "hmr");
+        assert_eq!(frame["value"]["type"], "baseline");
+        assert_eq!(frame["value"]["graph"]["entries"][0]["id"], "host-row");
+        assert_eq!(frame["value"]["graph"]["release"]["version"], "0.3.0-rc.2");
+        assert!(
+            !forwarded.load(Ordering::SeqCst),
+            "pluginEvents/follow must not be forwarded to the sidecar"
+        );
+        server.shutdown().await;
     }
 }

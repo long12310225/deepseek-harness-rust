@@ -21,15 +21,9 @@ const VERSION_PATTERN = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/
 const CLI_PLATFORMS = {
   'linux-x64': { os: 'linux', cpu: 'x64', target: 'x86_64-unknown-linux-musl', binary: 'dsh' },
   'linux-arm64': { os: 'linux', cpu: 'arm64', target: 'aarch64-unknown-linux-musl', binary: 'dsh' },
-  'darwin-x64': { os: 'darwin', cpu: 'x64', target: 'x86_64-apple-darwin', binary: 'dsh' },
-  'darwin-arm64': { os: 'darwin', cpu: 'arm64', target: 'aarch64-apple-darwin', binary: 'dsh' },
-  'win32-x64': { os: 'win32', cpu: 'x64', target: 'x86_64-pc-windows-msvc', binary: 'dsh.exe' },
 }
 
 const DESKTOP_PLATFORMS = {
-  'darwin-arm64': { os: 'darwin', cpu: 'arm64', target: 'mac-arm64' },
-  'darwin-x64': { os: 'darwin', cpu: 'x64', target: 'mac-x64' },
-  'win32-x64': { os: 'win32', cpu: 'x64', target: 'win-x64' },
   'linux-x64': { os: 'linux', cpu: 'x64', target: 'linux-x64' },
 }
 
@@ -156,16 +150,7 @@ function stageCliPlatform(options) {
   if (options['web-host'] !== undefined) {
     const webHost = resolve(process.cwd(), options['web-host']);
     if (!existsSync(webHost)) fail(`web host not found: ${webHost}`);
-    copy(webHost, join(destination, 'bin', options.platform === 'win32-x64' ? 'dsh-web-host.exe' : 'dsh-web-host'), 0o755);
-  }
-
-  if (options.platform === 'win32-x64') {
-    const runner = resolve(
-      process.cwd(),
-      options['acl-run'] ?? join('target', target, 'release', 'windows-acl-run.exe'),
-    )
-    if (!existsSync(runner)) fail(`windows-acl-run.exe not found: ${runner}`)
-    copy(runner, join(destination, 'bin', 'windows-acl-run.exe'), 0o755)
+    copy(webHost, join(destination, 'bin', 'dsh-web-host'), 0o755);
   }
 
   writeCliPlatformReadme(destination, options.platform)
@@ -222,17 +207,6 @@ function desktopArtifact(directory, platform) {
     return undefined
   }
   switch (platform.split('-')[0]) {
-    case 'darwin': {
-      const archive = choose([/\.app\.tar\.gz$/u])
-      if (archive !== undefined) return { file: archive, kind: 'app-tar-gz' }
-      const dmg = choose([/\.dmg$/u])
-      if (dmg !== undefined) return { file: dmg, kind: 'dmg' }
-      return undefined
-    }
-    case 'win32': {
-      const setup = choose([/-setup\.exe$/u])
-      return setup === undefined ? undefined : { file: setup, kind: 'nsis' }
-    }
     case 'linux': {
       const deb = choose([/\.deb$/u])
       if (deb !== undefined) return { file: deb, kind: 'deb' }
@@ -328,7 +302,6 @@ function main() {
         platform: { type: 'string' },
         binary: { type: 'string' },
         artifacts: { type: 'string' },
-        'acl-run': { type: 'string' },
         'web-host': { type: 'string' },
         dest: { type: 'string' },
         version: { type: 'string' },
@@ -351,7 +324,6 @@ Options:
   --platform <slug>  Platform package suffix.
   --target <target>  Cargo target triple (cli-platform).
   --binary <path>    Binary to stage (cli-platform).
-  --acl-run <path>   windows-acl-run.exe (cli-platform, win32-x64).
   --web-host <path>  dsh-web-host binary (cli-platform).
   --artifacts <dir>  Built desktop installers (desktop-platform).
   --dest <dir>       Output directory. Default: dist/npm.

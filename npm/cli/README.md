@@ -35,12 +35,7 @@ The package installs one native binary through npm optional dependencies:
 | --- | --- |
 | Linux x64 | `dsh-cli-linux-x64` |
 | Linux arm64 | `dsh-cli-linux-arm64` |
-| macOS x64 | `dsh-cli-darwin-x64` |
-| macOS arm64 | `dsh-cli-darwin-arm64` |
-| Windows x64 | `dsh-cli-win32-x64` |
-
-Windows also ships `windows-acl-run.exe` beside `dsh.exe` for the sandbox
-runner. Node 24.22.3 or newer is required for the optional Cordis plugin
+Node 24.22.3 or newer is required for the optional Cordis plugin
 sidecar.
 
 ## Project
