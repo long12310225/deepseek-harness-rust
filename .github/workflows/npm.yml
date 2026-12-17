@@ -94,31 +94,17 @@ jobs:
 
   cli:
     needs: plan
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-24.04
-            target: x86_64-unknown-linux-musl
+          - target: x86_64-unknown-linux-musl
             platform: linux-x64
             builder: cross
-          - os: ubuntu-24.04
-            target: aarch64-unknown-linux-musl
+          - target: aarch64-unknown-linux-musl
             platform: linux-arm64
             builder: cross
-          - os: macos-latest
-            target: x86_64-apple-darwin
-            platform: darwin-x64
-            builder: cargo
-          - os: macos-latest
-            target: aarch64-apple-darwin
-            platform: darwin-arm64
-            builder: cargo
-          - os: windows-latest
-            target: x86_64-pc-windows-msvc
-            platform: win32-x64
-            builder: cargo
     steps:
       - uses: actions/checkout@v4
         with:
@@ -136,30 +122,16 @@ jobs:
           builder="${{ matrix.builder }}"
           "$builder" build -p dsh-cli --release --target "${{ matrix.target }}"
           "$builder" build -p dsh-web-host --release --target "${{ matrix.target }}"
-      - name: Build the Windows sandbox runner
-        if: matrix.platform == 'win32-x64'
-        shell: bash
-        run: |
-          set -eu
-          cargo build -p dsh-sandbox --bin windows-acl-run --release \
-            --target "${{ matrix.target }}"
       - name: Stage the platform package
         shell: bash
         run: |
           set -eu
-          args=(cli-platform
-            --platform "${{ matrix.platform }}"
-            --target "${{ matrix.target }}"
-            --version "${{ needs.plan.outputs.version }}"
-            --dest dist/npm)
-          if [ "${{ matrix.platform }}" = "win32-x64" ]; then
-            args+=(--binary "target/${{ matrix.target }}/release/dsh.exe")
-            args+=(--acl-run "target/${{ matrix.target }}/release/windows-acl-run.exe")
-            args+=(--web-host "target/${{ matrix.target }}/release/dsh-web-host.exe")
-          else
-            args+=(--web-host "target/${{ matrix.target }}/release/dsh-web-host")
-          fi
-          node scripts/stage-npm.mjs "${args[@]}"
+          node scripts/stage-npm.mjs cli-platform \
+            --platform "${{ matrix.platform }}" \
+            --target "${{ matrix.target }}" \
+            --version "${{ needs.plan.outputs.version }}" \
+            --web-host "target/${{ matrix.target }}/release/dsh-web-host" \
+            --dest dist/npm
       - uses: actions/upload-artifact@v4
         with:
           name: dsh-cli-${{ matrix.platform }}
@@ -171,18 +143,6 @@ jobs:
     needs: plan
     if: needs.plan.outputs.components == 'all'
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - target: mac-arm64
-            platform: darwin-arm64
-          - target: mac-x64
-            platform: darwin-x64
-          - target: win-x64
-            platform: win32-x64
-          - target: linux-x64
-            platform: linux-x64
     steps:
       - uses: actions/checkout@v4
         with:
@@ -190,34 +150,29 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
-      - name: Download the signed desktop installers
+      - name: Download the Linux desktop installers
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -eu
           tag="${{ needs.plan.outputs.tag }}"
-          out="artifacts/${{ matrix.target }}"
+          out="artifacts/linux-x64"
           mkdir -p "$out"
-          case "${{ matrix.target }}" in
-            mac-*) patterns=(--pattern '*.app.tar.gz' --pattern '*.dmg') ;;
-            win-*) patterns=(--pattern '*-setup.exe') ;;
-            linux-*) patterns=(--pattern '*.deb' --pattern '*.AppImage') ;;
-          esac
-          gh release download "$tag" "${patterns[@]}" --dir "$out" --clobber
+          gh release download "$tag" --pattern '*.deb' --pattern '*.AppImage' --dir "$out" --clobber
           find "$out" -type f -printf '%P %s\n' | sort
-      - name: Stage the platform package
+      - name: Stage the Linux platform package
         shell: bash
         run: |
           set -eu
           node scripts/stage-npm.mjs desktop-platform \
-            --platform "${{ matrix.platform }}" \
+            --platform linux-x64 \
             --version "${{ needs.plan.outputs.version }}" \
-            --artifacts "artifacts/${{ matrix.target }}" \
+            --artifacts artifacts/linux-x64 \
             --dest dist/npm
       - uses: actions/upload-artifact@v4
         with:
-          name: npm-desktop-${{ matrix.platform }}
+          name: npm-desktop-linux-x64
           path: dist/npm
           if-no-files-found: error
           retention-days: 14

@@ -14,9 +14,7 @@ const check = (name, condition, detail) => {
 
 const jsonFiles = [
   'desktop/src-tauri/tauri.conf.json',
-  'desktop/src-tauri/tauri.macos.conf.json',
   'desktop/src-tauri/tauri.linux.conf.json',
-  'desktop/src-tauri/tauri.windows.conf.json',
   'desktop/src-tauri/tauri.updater.conf.json',
   'desktop/src-tauri/tauri.sidecar.conf.json',
   'npm/cli/package.json',
@@ -36,15 +34,9 @@ const nodeCheck = spawnSync(process.execPath, ['--check', join(REPO_ROOT, 'scrip
 })
 check('update feed script parses', nodeCheck.status === 0, nodeCheck.stderr)
 
-const plist = readFileSync(join(REPO_ROOT, 'desktop/src-tauri/Info.plist'), 'utf8')
-check('Info.plist declares CFBundleURLTypes', plist.includes('CFBundleURLTypes') && plist.includes('dsh'))
 const desktopFile = readFileSync(join(REPO_ROOT, 'desktop/src-tauri/linux/deepseek-harness.desktop.hbs'), 'utf8')
 for (const token of ['{{categories}}', '{{exec}}', '{{icon}}', '{{name}}', 'Icon={{icon}}', 'StartupWMClass=dsh-desktop-app', 'MimeType=x-scheme-handler/dsh;', 'Exec={{exec}} %U']) {
   check(`linux desktop entry ${token}`, desktopFile.includes(token))
-}
-const hooks = readFileSync(join(REPO_ROOT, 'desktop/src-tauri/windows/installer-hooks.nsh'), 'utf8')
-for (const token of ['Software\\Classes\\dsh', 'URL Protocol', '!macro NSIS_HOOK_POSTINSTALL', '!macro NSIS_HOOK_PREUNINSTALL', 'DeleteRegKey']) {
-  check(`windows installer hook ${token}`, hooks.includes(token))
 }
 for (const script of ['verify-release.sh', 'package-linux.sh', 'publish-release.sh']) {
   const shellLint = spawnSync('bash', ['-n', join(REPO_ROOT, 'scripts', script)], { encoding: 'utf8' })
@@ -116,6 +108,33 @@ for (const chunk of [
   )
   check(`vendored React module has ${chunk}`, existsSync(file), file)
 }
+const apiGatewayBundle = readFileSync(
+  join(REPO_ROOT, 'vendor/dsh-frontend/dist/client-modules/deepseek-ai+dsh-api-gateway/client.js'),
+  'utf8',
+)
+check(
+  'vendored api gateway accepts omitted optional trailing arguments',
+  apiGatewayBundle.includes('p.acceptsUndefined===true?count:index+1'),
+)
+const apiRemotesBundle = readFileSync(
+  join(REPO_ROOT, 'vendor/dsh-frontend/dist/client-modules/deepseek-ai+dsh-api-remotes/client.js'),
+  'utf8',
+)
+check(
+  'vendored api remotes keeps the legacy session/modelCatalog alias',
+  apiRemotesBundle.includes('__legacyContributions') &&
+    apiRemotesBundle.includes('session/modelCatalog'),
+)
+check(
+  'Linux CUA provider package is shipped with the workspace',
+  existsSync(join(REPO_ROOT, 'sidecar/cua-linux/package.json')) &&
+    existsSync(join(REPO_ROOT, 'sidecar/cua-linux/lib/index.js')) &&
+    existsSync(join(REPO_ROOT, 'sidecar/cua-linux/native/bin/linux-x64/dsh-cua-linux')),
+)
+check(
+  'sidecar depends on the Linux CUA provider',
+  String(sidecarPackage.dependencies?.['@deepseek-ai/dsh-cua-linux'] ?? '').startsWith('file:'),
+)
 
 if (failures.length > 0) {
   for (const failure of failures) process.stderr.write(`packaging FAIL ${failure.name}: ${failure.detail ?? ''}\n`)

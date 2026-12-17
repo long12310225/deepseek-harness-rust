@@ -36,11 +36,16 @@ pub const RETIRED_BUNDLES: &[&str] = &[
 /// The retired Computer Use bundle migrated to the built-in `ui-cua` setting.
 pub const CUA_BUNDLE: &str = "@deepseek-ai/dsh-cua-bundle";
 
-/// The Web composition's Computer Use patch rows, matching `dsh-web-app/cua.patch.yml`.
+/// The Linux port's Computer Use patch rows. The upstream web bundle disables
+/// `ui-cua` on Linux and only mounts macOS/Windows native providers; this port
+/// enables the shared UI and mounts the local Linux provider instead.
 pub const CUA_PATCH_ROWS: &str = "- insert:
     - id: ui-cua
       name: '@deepseek-ai/dsh-cua'
-      disabled: !!js \"process.platform !== 'darwin' && process.platform !== 'win32'\"
+      disabled: false
+      config:
+        enabled: true
+        blockSystemInput: false
     - id: cua-runtime
       name: '@deepseek-ai/dsh-cua/runtime-group'
       group: true
@@ -48,16 +53,9 @@ pub const CUA_PATCH_ROWS: &str = "- insert:
         - id: cua-provider-registry
           name: '@deepseek-ai/dsh-computer-use'
           inject: [cuaEnabled]
-        - id: cua-macos
-          name: '@deepseek-ai/dsh-cua-macos'
+        - id: cua-linux
+          name: '@deepseek-ai/dsh-cua-linux'
           inject: [cuaEnabled]
-          disabled: !!js process.platform !== 'darwin'
-          config:
-            agentPreset: ptc
-        - id: cua-windows
-          name: '@deepseek-ai/dsh-cua-windows'
-          inject: [cuaEnabled]
-          disabled: !!js process.platform !== 'win32'
           config:
             agentPreset: ptc
         - id: frame-forwarding
@@ -224,7 +222,7 @@ fn append_cua_override(patch: &mut String) {
     if !patch.is_empty() && !patch.ends_with('\n') {
         patch.push('\n');
     }
-    patch.push_str("- id: ui-cua\n  name: '@deepseek-ai/dsh-cua'\n  config:\n    enabled: true\n");
+    patch.push_str("- id: ui-cua\n  name: '@deepseek-ai/dsh-cua'\n  config:\n    enabled: true\n    blockSystemInput: false\n");
 }
 
 fn ensure_cua_enabled(mut patch: String) -> String {
@@ -256,6 +254,7 @@ fn ensure_cua_enabled(mut patch: String) -> String {
                 let mut updated = Vec::with_capacity(lines.len() + 1);
                 updated.extend(lines[..=config_index].iter().cloned());
                 updated.push(format!("{indent}enabled: true"));
+                updated.push(format!("{indent}blockSystemInput: false"));
                 updated.extend(lines[config_index + 1..].iter().cloned());
                 patch = updated.join("\n");
                 patch.push('\n');
@@ -423,6 +422,15 @@ fn upgrade_workspace_config(path: &Path) -> Result<(), String> {
             "allowBuilds:\n  '@deepseek-ai/dsh-subprocess-local': true\n  koffi: true\n  node-pty: true\n  protobufjs: true",
         );
     }
+    for (old, new) in [
+        ("'@larksuite/cli@1.0.97': true", "'@larksuite/cli': true"),
+        (
+            "'@tencentcloud/tmeet@1.0.18': true",
+            "'@tencentcloud/tmeet': true",
+        ),
+    ] {
+        next = next.replace(old, new);
+    }
     next = next.replace(
         "'@deepseek-ai/cordis': 4.2.0-alpha.3",
         "'@deepseek-ai/cordis': 4.2.0",
@@ -458,6 +466,48 @@ fn append_workspace_block(text: &mut String, block: &str) {
     text.push('\n');
 }
 
+fn is_pinned_semver(value: &str) -> bool {
+    value
+        .chars()
+        .next()
+        .is_some_and(|character| character.is_ascii_digit())
+        && value.chars().all(|character| {
+            character.is_ascii_alphanumeric() || matches!(character, '.' | '-' | '+')
+        })
+}
+
+fn migrate_official_dependencies(manifest: &mut Value) -> bool {
+    let Some(dependencies) = manifest
+        .get_mut("dependencies")
+        .and_then(Value::as_object_mut)
+    else {
+        return false;
+    };
+    let mut changed = false;
+    for (name, value) in dependencies.iter_mut() {
+        if !name.starts_with("@deepseek-ai/") || name == CUA_BUNDLE {
+            continue;
+        }
+        let Some(version) = value.as_str() else {
+            continue;
+        };
+        if is_pinned_semver(version) && version != PRODUCT_VERSION {
+            *value = json!(PRODUCT_VERSION);
+            changed = true;
+        }
+    }
+    changed
+}
+
+/// Version of an installed package under a profile's hoisted `node_modules`.
+#[must_use]
+pub fn installed_package_version(dir: &Path, package: &str) -> Option<String> {
+    let manifest = dir.join("node_modules").join(package).join("package.json");
+    let text = std::fs::read_to_string(manifest).ok()?;
+    let value: Value = serde_json::from_str(&text).ok()?;
+    value.get("version")?.as_str().map(str::to_owned)
+}
+
 fn upgrade_manifest(manifest_path: &Path, bundles: &[&str]) -> Result<(), String> {
     let text = std::fs::read_to_string(manifest_path)
         .map_err(|error| format!("cannot read {}: {error}", manifest_path.display()))?;
@@ -466,39 +516,43 @@ fn upgrade_manifest(manifest_path: &Path, bundles: &[&str]) -> Result<(), String
     let object = manifest
         .as_object_mut()
         .ok_or_else(|| format!("{} must hold a JSON object", manifest_path.display()))?;
-    let dsh = object
-        .entry("dsh")
-        .or_insert_with(|| json!({}))
-        .as_object_mut()
-        .ok_or_else(|| format!("{}: dsh must be a JSON object", manifest_path.display()))?;
-    let profile = dsh
-        .entry("profile")
-        .or_insert_with(|| json!({}))
-        .as_object_mut()
-        .ok_or_else(|| {
-            format!(
-                "{}: dsh.profile must be a JSON object",
-                manifest_path.display()
-            )
-        })?;
-    let selected = profile
-        .entry("bundles")
-        .or_insert_with(|| json!([]))
-        .as_array_mut()
-        .ok_or_else(|| {
-            format!(
-                "{}: dsh.profile.bundles must be a list of package names",
-                manifest_path.display()
-            )
-        })?;
-    let mut changed = false;
-    for bundle in bundles {
-        if !selected.iter().any(|value| value.as_str() == Some(*bundle)) {
-            selected.push(json!(bundle));
-            changed = true;
+    let bundles_changed = {
+        let dsh = object
+            .entry("dsh")
+            .or_insert_with(|| json!({}))
+            .as_object_mut()
+            .ok_or_else(|| format!("{}: dsh must be a JSON object", manifest_path.display()))?;
+        let profile = dsh
+            .entry("profile")
+            .or_insert_with(|| json!({}))
+            .as_object_mut()
+            .ok_or_else(|| {
+                format!(
+                    "{}: dsh.profile must be a JSON object",
+                    manifest_path.display()
+                )
+            })?;
+        let selected = profile
+            .entry("bundles")
+            .or_insert_with(|| json!([]))
+            .as_array_mut()
+            .ok_or_else(|| {
+                format!(
+                    "{}: dsh.profile.bundles must be a list of package names",
+                    manifest_path.display()
+                )
+            })?;
+        let mut changed = false;
+        for bundle in bundles {
+            if !selected.iter().any(|value| value.as_str() == Some(*bundle)) {
+                selected.push(json!(bundle));
+                changed = true;
+            }
         }
-    }
-    if changed {
+        changed
+    };
+    let dependencies_changed = migrate_official_dependencies(&mut manifest);
+    if bundles_changed || dependencies_changed {
         let text = serde_json::to_string_pretty(&manifest)
             .map_err(|error| format!("cannot encode profile manifest: {error}"))?;
         std::fs::write(manifest_path, format!("{text}\n"))
@@ -593,7 +647,13 @@ pub fn install_bundles(
 ///
 /// A spawn failure or a non-zero pnpm exit, carrying the tail of its output.
 pub fn install_profile(dir: &Path, pnpm: &Path, node_bin: Option<&Path>) -> Result<(), String> {
-    run_pnpm(dir, pnpm, node_bin, &["install".to_owned()], "pnpm install")
+    run_pnpm(
+        dir,
+        pnpm,
+        node_bin,
+        &["install".to_owned(), "--no-frozen-lockfile".to_owned()],
+        "pnpm install",
+    )
 }
 
 fn pnpm_command(pnpm: &Path, node_bin: Option<&Path>) -> Result<Command, String> {
@@ -617,6 +677,9 @@ fn pnpm_command(pnpm: &Path, node_bin: Option<&Path>) -> Result<Command, String>
     } else {
         Command::new(pnpm)
     };
+    // The desktop sidecar has no attached terminal; let pnpm reconcile a
+    // changed profile instead of aborting at its interactive prompt.
+    command.env("CI", "true");
     if let Some(node_bin) = node_bin {
         let path = match std::env::var_os("PATH") {
             Some(existing) => {
@@ -807,6 +870,55 @@ mod tests {
             manifest["dsh"]["profile"]["bundles"],
             json!(["@deepseek-ai/dsh-base", "@deepseek-ai/dsh-web-app"])
         );
+    }
+
+    #[test]
+    fn migrates_official_dependency_pins_and_detects_installed_version() {
+        let home = tempfile::tempdir().expect("home");
+        let profile = home.path().join("profiles/web");
+        std::fs::create_dir_all(profile.join("node_modules/@deepseek-ai/dsh")).expect("dir");
+        std::fs::write(
+            profile.join("package.json"),
+            r#"{"name":"custom","dependencies":{"@deepseek-ai/dsh":"0.2.3-alpha.3","@deepseek-ai/dsh-shell-env":"0.2.3-alpha.3","@furongjun1999/dsh-memory":"0.11.4","dsh-skill-center":"github:mwk719/dsh-skill-center#abc","local":"link:../local"},"dsh":{"profile":{"bundles":["@deepseek-ai/dsh-base"]}}}"#,
+        )
+        .expect("manifest");
+        std::fs::write(
+            profile.join("node_modules/@deepseek-ai/dsh/package.json"),
+            r#"{"name":"@deepseek-ai/dsh","version":"0.2.3-alpha.3"}"#,
+        )
+        .expect("installed");
+        std::fs::write(
+            profile.join("pnpm-workspace.yaml"),
+            "packages:\n  - .\n\nautoInstallPeers: true\n\nallowBuilds:\n  '@deepseek-ai/dsh-subprocess-local': true\n  '@larksuite/cli@1.0.97': true\n  '@tencentcloud/tmeet@1.0.18': true\n",
+        )
+        .expect("workspace");
+        assert_eq!(
+            installed_package_version(&profile, "@deepseek-ai/dsh").as_deref(),
+            Some("0.2.3-alpha.3")
+        );
+        ensure_profile(home.path(), WEB_PROFILE_NAME, WEB_PROFILE_BUNDLES).expect("upgrade");
+        let manifest: Value =
+            serde_json::from_str(&read(&profile.join("package.json"))).expect("json");
+        assert_eq!(
+            manifest["dependencies"]["@deepseek-ai/dsh"],
+            PRODUCT_VERSION
+        );
+        assert_eq!(
+            manifest["dependencies"]["@deepseek-ai/dsh-shell-env"],
+            PRODUCT_VERSION
+        );
+        assert_eq!(
+            manifest["dependencies"]["@furongjun1999/dsh-memory"],
+            "0.11.4"
+        );
+        assert_eq!(
+            manifest["dependencies"]["dsh-skill-center"],
+            "github:mwk719/dsh-skill-center#abc"
+        );
+        assert_eq!(manifest["dependencies"]["local"], "link:../local");
+        let workspace = read(&profile.join("pnpm-workspace.yaml"));
+        assert!(workspace.contains("'@larksuite/cli': true"));
+        assert!(workspace.contains("'@tencentcloud/tmeet': true"));
     }
 
     #[test]

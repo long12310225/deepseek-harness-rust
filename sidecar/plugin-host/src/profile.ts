@@ -11,6 +11,7 @@
  */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { ensureLinuxCuaProfile } from "./linux-cua.js";
 import { assertBundlePlatform } from "./platform.js";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -285,6 +286,7 @@ export function composeProfile(request: ProfileRequest): ComposedProfile {
   if (!existsSync(dir)) {
     throw new ProfileError(`profile ${JSON.stringify(request.name)} not found at ${dir}`);
   }
+  ensureLinuxCuaProfile(dir);
   const bundles = readProfileBundles(dir);
   const layers: PatchLayer[] = [];
   const patches: PatchOptions[] = [];

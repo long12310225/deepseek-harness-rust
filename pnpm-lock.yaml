@@ -8,6 +8,8 @@ importers:
 
   .: {}
 
+  sidecar/cua-linux: {}
+
   sidecar/plugin-host:
     dependencies:
       '@deepseek-ai/cordis':
@@ -19,6 +21,9 @@ importers:
       '@deepseek-ai/cordis-plugin-loader':
         specifier: 1.2.0
         version: 1.2.0(@deepseek-ai/cordis@4.2.0)
+      '@deepseek-ai/dsh-cua-linux':
+        specifier: file:../cua-linux
+        version: link:../cua-linux
       yaml:
         specifier: ^2.9.1
         version: 2.9.1

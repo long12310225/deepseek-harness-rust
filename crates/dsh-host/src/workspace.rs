@@ -591,7 +591,9 @@ impl WorkspaceSource for WorkspaceStore {
             return Err(Self::not_found(workspace_id));
         };
         let record = &mut state.items[index];
-        if canonical != record.path {
+        let record_canonical =
+            canonical_directory(&record.path).unwrap_or_else(|_| record.path.clone());
+        if canonical != record_canonical {
             return Err(WorkspaceFailure::new(
                 "workspace/invalid-path",
                 format!(
@@ -918,6 +920,41 @@ mod tests {
             )
             .expect("attach");
         assert_eq!(store.baseline().items[0].session_ids, vec!["s-1"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn attaches_sessions_when_the_registered_path_is_a_symlink() {
+        use std::os::unix::fs::symlink;
+
+        let directory = tempfile::tempdir().expect("dir");
+        let target = directory.path().join("project");
+        std::fs::create_dir(&target).expect("project");
+        let link = directory.path().join("project-link");
+        symlink(&target, &link).expect("symlink");
+        let home = tempfile::tempdir().expect("home");
+        let registry = json!({
+            "items": [{
+                "workspaceId": "ws-link",
+                "path": link.to_string_lossy(),
+                "title": "project",
+                "sessionIds": [],
+                "createdAt": "2026-01-01T00:00:00.000Z",
+                "updatedAt": "2026-01-01T00:00:00.000Z"
+            }],
+            "archivedSessionIds": [],
+            "pinnedSessionIds": []
+        });
+        std::fs::write(
+            home.path().join("workspaces.json"),
+            serde_json::to_string(&registry).expect("json"),
+        )
+        .expect("write");
+        let store = WorkspaceStore::at_home(home.path()).expect("store");
+        store
+            .attach_session("ws-link", "s-link", &target.to_string_lossy())
+            .expect("attach through symlinked workspace path");
+        assert_eq!(store.baseline().items[0].session_ids, vec!["s-link"]);
     }
 
     #[test]

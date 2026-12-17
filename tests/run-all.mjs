@@ -97,6 +97,7 @@ const phases = [
   { group: 'cli', name: 'cli-web', command: process.execPath, args: ['tests/cli/web.mjs'], requires: [['node', 'node']] },
   { group: 'cli', name: 'cli-acp', command: process.execPath, args: ['tests/cli/acp.mjs'], requires: [['node', 'node']] },
   { group: 'cli', name: 'cli-dsh-web-ui', command: process.execPath, args: ['tests/cli/dsh-web-ui.mjs'], requires: [['node', 'node']] },
+  { group: 'cli', name: 'cli-cua-helper', command: 'xvfb-run', args: ['-a', 'node', 'tests/cua-linux.mjs'], requires: [['xvfb', 'xvfb-run'], ['node', 'node']] },
 
   { group: 'web', name: 'web-build-host', command: 'cargo', args: ['build', '-p', 'dsh-e2e-host'], requires: [['cargo', 'cargo']] },
   ...(process.env.DSH_FULL_FRONTEND_BUILD === '1'
@@ -113,7 +114,7 @@ const phases = [
   { group: 'desktop', name: 'desktop-build', command: 'cargo', args: ['build', '-p', 'dsh-desktop-app'], requires: [['cargo', 'cargo']] },
   { group: 'desktop', name: 'desktop-smoke', command: 'xvfb-run', args: ['-a', 'node', 'tests/desktop/smoke.mjs'], requires: [['xvfb', 'xvfb-run'], ['driver', 'tauri-driver'], ['webkit', 'WebKitWebDriver']] },
   { group: 'desktop', name: 'desktop-recovery', command: 'xvfb-run', args: ['-a', 'node', 'tests/desktop/recovery.mjs'], requires: [['xvfb', 'xvfb-run'], ['driver', 'tauri-driver'], ['webkit', 'WebKitWebDriver']] },
-  ...['session', 'persistence', 'workspace', 'bridge', 'history', 'files', 'upload', 'settings', 'updates', 'permission', 'plugins', 'terminal', 'market'].map((name) => ({
+  ...['session', 'persistence', 'workspace', 'bridge', 'history', 'files', 'upload', 'settings', 'updates', 'permission', 'plugins', 'cua', 'terminal', 'market'].map((name) => ({
     group: 'desktop',
     name: `desktop-${name}`,
     command: 'xvfb-run',

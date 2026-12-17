@@ -10,10 +10,7 @@
         "https://download.deepseek.com/dsh-desk/feeds/{{target}}/{{arch}}/{{current_version}}",
         "https://download.deepseek.com/dsh-desk/latest.json"
       ],
-      "dangerousInsecureTransportProtocol": false,
-      "windows": {
-        "installMode": "passive"
-      }
+      "dangerousInsecureTransportProtocol": false
     }
   }
 }

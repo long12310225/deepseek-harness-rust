@@ -36,7 +36,6 @@ Options:
   --if-missing            Skip installation when the application is present.
   --dry-run               Print the selected artifact without installing.
   --no-verify             Skip the SHA-256 check of the packaged artifact.
-  --require-signature     Fail when the macOS or Windows signature is not valid.
   --install-root <dir>    Override the per-user installation directory.
   --platform <slug>       Override the platform package (for example linux-x64).
   --quiet                 Suppress progress messages.
@@ -61,8 +60,8 @@ function platformFamily(platform) {
   return platform.split('-')[0]
 }
 
-function executableName(platform) {
-  return platformFamily(platform) === 'win32' ? 'deepseek-harness.exe' : 'deepseek-harness'
+function executableName() {
+  return 'deepseek-harness'
 }
 
 function packageRootFor(platform, explicit) {
@@ -94,12 +93,8 @@ function readManifest(root) {
 }
 
 function artifactOrder(platform) {
-  switch (platformFamily(platform)) {
-    case 'darwin': return ['app-tar-gz', 'dmg']
-    case 'win32': return ['nsis']
-    case 'linux': return ['deb', 'appimage']
-    default: throw new Error(`unsupported platform ${platform}`)
-  }
+  if (platformFamily(platform) !== 'linux') throw new Error(`unsupported platform ${platform}; this build supports Linux only`)
+  return ['deb', 'appimage']
 }
 
 function selectArtifact(manifest, platform, root) {
@@ -146,123 +141,16 @@ function run(command, args, options = {}) {
   return result
 }
 
-function findApp(root) {
-  for (const entry of readdirSync(root, { withFileTypes: true })) {
-    const path = join(root, entry.name)
-    if (entry.isDirectory() && entry.name.endsWith('.app')) return path
-  }
-  for (const entry of readdirSync(root, { withFileTypes: true })) {
-    if (!entry.isDirectory()) continue
-    const found = findApp(join(root, entry.name))
-    if (found !== undefined) return found
-  }
-  return undefined
-}
-
-function verifyMacSignature(app, requireSignature) {
-  if (!requireSignature) return
-  run('codesign', ['--verify', '--deep', '--strict', '--verbose=2', app])
-  run('spctl', ['--assess', '--type', 'execute', '--verbose=2', app])
-}
-
-function verifyWindowsSignature(file, requireSignature) {
-  if (!requireSignature) return
-  const escaped = file.replaceAll("'", "''")
-  const result = run('powershell', [
-    '-NoProfile',
-    '-NonInteractive',
-    '-Command',
-    `(Get-AuthenticodeSignature -FilePath '${escaped}').Status`,
-  ])
-  const status = result.stdout.trim()
-  if (status !== 'Valid') throw new Error(`${file} is not validly signed: ${status}`)
-}
-
-function appPath(platform, home, installRoot) {
-  const root = installRoot ?? (platformFamily(platform) === 'darwin' ? join(home, 'Applications') : home)
-  return join(root, APP_BUNDLE)
-}
-
 function defaultLinuxRoot(home) {
   return join(home, '.local', 'opt', 'deepseek-harness')
 }
 
-function windowsCandidates(home, installRoot) {
-  if (installRoot !== undefined) return [join(installRoot, executableName('win32'))]
-  const local = process.env.LOCALAPPDATA ?? join(home, 'AppData', 'Local')
-  const programFiles = process.env.ProgramFiles ?? 'C:\\Program Files'
-  return [
-    join(local, 'Programs', APP_NAME, executableName('win32')),
-    join(local, APP_NAME, executableName('win32')),
-    join(programFiles, APP_NAME, executableName('win32')),
-  ]
-}
-
 export function installedExecutable(platform = platformSlug(), home = homedir(), installRoot) {
-  switch (platformFamily(platform)) {
-    case 'darwin':
-      return join(appPath(platform, home, installRoot), 'Contents', 'MacOS', executableName(platform))
-    case 'linux': {
-      const root = installRoot ?? defaultLinuxRoot(home)
-      const debExecutable = join(root, 'usr', 'bin', 'deepseek-harness')
-      if (existsSync(debExecutable)) return debExecutable
-      return join(root, 'deepseek-harness.AppImage')
-    }
-    case 'win32':
-      return windowsCandidates(home, installRoot).find((candidate) => existsSync(candidate))
-    default:
-      return undefined
-  }
-}
-
-function installMac(root, artifact, options) {
-  const installRoot = options.installRoot ?? join(options.home, 'Applications')
-  const target = join(installRoot, APP_BUNDLE)
-  mkdirSync(installRoot, { recursive: true })
-  rmSync(target, { recursive: true, force: true })
-
-  if (artifact.kind === 'app-tar-gz') {
-    const staging = mkdtempSync(join(tmpdir(), 'dsh-desktop-'))
-    try {
-      run('tar', ['-xzf', artifact.path, '-C', staging])
-      const source = findApp(staging)
-      if (source === undefined) throw new Error(`no .app bundle inside ${artifact.file}`)
-      verifyMacSignature(source, options.requireSignature)
-      run('ditto', [source, target])
-    } finally {
-      rmSync(staging, { recursive: true, force: true })
-    }
-    return target
-  }
-
-  if (artifact.kind === 'dmg') {
-    const mount = mkdtempSync(join(tmpdir(), 'dsh-desktop-dmg-'))
-    let attached = false
-    try {
-      run('hdiutil', ['attach', '-nobrowse', '-readonly', '-mountpoint', mount, artifact.path])
-      attached = true
-      const source = findApp(mount)
-      if (source === undefined) throw new Error(`no .app bundle inside ${artifact.file}`)
-      verifyMacSignature(source, options.requireSignature)
-      run('ditto', [source, target])
-    } finally {
-      if (attached) run('hdiutil', ['detach', mount])
-      rmSync(mount, { recursive: true, force: true })
-    }
-    return target
-  }
-
-  throw new Error(`unsupported macOS artifact ${artifact.kind}`)
-}
-
-function installWindows(root, artifact, options) {
-  verifyWindowsSignature(artifact.path, options.requireSignature)
-  run(artifact.path, ['/S'], { inherit: true })
-  const executable = windowsCandidates(options.home, options.installRoot).find((candidate) => existsSync(candidate))
-  if (executable === undefined) {
-    throw new Error('the installer completed but deepseek-harness.exe was not found; run the installer manually')
-  }
-  return executable
+  if (platformFamily(platform) !== 'linux') return undefined
+  const root = installRoot ?? defaultLinuxRoot(home)
+  const debExecutable = join(root, 'usr', 'bin', 'deepseek-harness')
+  if (existsSync(debExecutable)) return debExecutable
+  return join(root, 'deepseek-harness.AppImage')
 }
 
 function quoteDesktopExec(path) {
@@ -361,13 +249,8 @@ export function install(options = {}) {
     return { artifact: artifact.path, platform, dryRun: true }
   }
 
-  let installed
-  switch (platformFamily(platform)) {
-    case 'darwin': installed = installMac(root, artifact, { ...options, home }); break
-    case 'win32': installed = installWindows(root, artifact, { ...options, home }); break
-    case 'linux': installed = installLinux(root, artifact, { ...options, home }); break
-    default: throw new Error(`unsupported platform ${platform}`)
-  }
+  if (platformFamily(platform) !== 'linux') throw new Error(`unsupported platform ${platform}; this build supports Linux only`)
+  const installed = installLinux(root, artifact, { ...options, home })
   note(`installed ${installed}`, options.quiet)
   return { installed, platform, artifact: artifact.path }
 }
@@ -398,29 +281,7 @@ export function uninstall(options = {}) {
   const family = platformFamily(platform)
   const installRoot = options.installRoot
 
-  if (family === 'win32') {
-    const executable = windowsCandidates(home, installRoot).find((candidate) => existsSync(candidate))
-    if (executable === undefined) {
-      note('the desktop application is not installed', options.quiet)
-      return { removed: [] }
-    }
-    const uninstaller = join(dirname(executable), 'uninstall.exe')
-    if (!existsSync(uninstaller)) {
-      throw new Error(`no uninstaller beside ${executable}; remove it from Settings > Apps`)
-    }
-    run(uninstaller, ['/S'], { inherit: true })
-    note(`removed ${dirname(executable)}`, options.quiet)
-    return { removed: [dirname(executable)] }
-  }
-
   const removed = []
-  if (family === 'darwin') {
-    const app = appPath(platform, home, installRoot)
-    if (existsSync(app)) {
-      rmSync(app, { recursive: true, force: true })
-      removed.push(app)
-    }
-  }
   if (family === 'linux') {
     const root = installRoot ?? defaultLinuxRoot(home)
     if (existsSync(root)) {
@@ -452,7 +313,6 @@ export function main(argv = process.argv.slice(2)) {
         'if-missing': { type: 'boolean', default: false },
         'dry-run': { type: 'boolean', default: false },
         'no-verify': { type: 'boolean', default: false },
-        'require-signature': { type: 'boolean', default: false },
         'install-root': { type: 'string' },
         platform: { type: 'string' },
         quiet: { type: 'boolean', default: false },

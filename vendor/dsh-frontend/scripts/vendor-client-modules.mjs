@@ -99,6 +99,41 @@ if (reactIndex > 0) {
   order.splice(modulesIndex + 1, 0, reactModule)
 }
 
+function patchClientBundle(id, destination) {
+  const file = join(destination, 'client.js')
+  let text = readFileSync(file, 'utf8')
+  if (id === '@deepseek-ai/dsh-api-gateway') {
+    // Honor trailing optional parameters omitted by older plugin clients.
+    const needle =
+      'const expected=descriptor.parameters.length-(projection?.parameterIndex===void 0?0:1);const hasCallerSignal=descriptor.cancellation!==void 0&&values.length===expected+1;if(values.length!==expected&&!hasCallerSignal){'
+    const replacement =
+      'const business=descriptor.parameters.filter((p,i)=>i!==projection?.parameterIndex);const expected=business.length;const required=business.reduce((count,p,index)=>p.acceptsUndefined===true?count:index+1,0);const hasCallerSignal=descriptor.cancellation!==void 0&&values.length===expected+1;if((values.length<required||(values.length>expected&&!hasCallerSignal))){'
+    if (!text.includes(needle)) {
+      throw new Error('client-modules patch: api-gateway optional-argument target missing')
+    }
+    writeFileSync(file, text.replace(needle, replacement))
+    return
+  }
+  if (id === '@deepseek-ai/dsh-api-remotes') {
+    // Keep the pre-0.3 session/modelCatalog remote method available to legacy
+    // plugin clients; the Rust host still serves the endpoint.
+    const startMarker = 'try{for(const contribution of['
+    const endMarker = '])disposers.push(await ctx.remote.$mount(contribution))'
+    const start = text.indexOf(startMarker)
+    const listStart = start + startMarker.length
+    const end = text.indexOf(endMarker, listStart)
+    if (start < 0 || end < 0) {
+      throw new Error('client-modules patch: api-remotes contribution loop target missing')
+    }
+    const list = text.slice(listStart, end)
+    const replacement =
+      'try{const __legacyContributions=[' +
+      list +
+      '];const __sessionInfo=__legacyContributions.find((c)=>c.package===`@deepseek-ai/dsh-api-session-controller`);const __catalogInfo=__legacyContributions.find((c)=>c.package===`@deepseek-ai/dsh-api-settings-controller`);const __catalog=__catalogInfo?.spec?.methods?.[`models/catalog`];if(__sessionInfo?.spec?.methods&&__catalog&&!__sessionInfo.spec.methods[`session/modelCatalog`])__sessionInfo.spec.methods[`session/modelCatalog`]={...__catalog,service:`sessionController`};for(const contribution of __legacyContributions)disposers.push(await ctx.remote.$mount(contribution))'
+    writeFileSync(file, text.slice(0, start) + replacement + text.slice(end + endMarker.length))
+  }
+}
+
 rmSync(output, { recursive: true, force: true })
 mkdirSync(output, { recursive: true })
 const manifestRows = []
@@ -117,6 +152,7 @@ for (const id of order) {
   for (const file of readdirSync(bundleDir)) {
     if (/^client\..+\.js$/.test(file)) cpSync(join(bundleDir, file), join(destination, file))
   }
+  patchClientBundle(id, destination)
   let assets
   if (typeof row.client.assets === 'string') {
     const source = join(row.dir, row.client.assets)

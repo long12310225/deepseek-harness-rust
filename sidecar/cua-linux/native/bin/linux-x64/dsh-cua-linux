@@ -1,0 +1,1695 @@
+#!/usr/bin/env python3
+"""Linux native helper for DeepSeek Harness Computer Use.
+
+Speaks the CUA JSONL native protocol over stdin/stdout. The X11 backend uses
+libX11/libXtst directly through ctypes and uses AT-SPI2 through PyGObject when
+available. Ordinary Linux desktops with X11 or XWayland are supported; pure
+Wayland compositors keep their portal consent restrictions.
+"""
+import base64
+import ctypes
+import ctypes.util
+import hashlib
+import io
+import json
+import os
+import shlex
+import shutil
+import subprocess
+import sys
+import time
+import uuid
+from urllib.parse import unquote
+
+try:
+    import gi
+    gi.require_version("Atspi", "2.0")
+    from gi.repository import Atspi
+    HAVE_ATSPI = True
+except Exception:
+    HAVE_ATSPI = False
+
+try:
+    from PIL import Image
+    HAVE_PIL = True
+except Exception:
+    HAVE_PIL = False
+
+
+def load_library(*names):
+    for name in names:
+        path = ctypes.util.find_library(name)
+        if path:
+            try:
+                return ctypes.CDLL(path)
+            except Exception:
+                pass
+    raise RuntimeError(f"missing native library: {'/'.join(names)}")
+
+
+X11 = load_library("X11", "libX11.so.6")
+XTST = load_library("Xtst", "libXtst.so.6")
+
+Display = ctypes.c_void_p
+Window = ctypes.c_ulong
+Atom = ctypes.c_ulong
+Pixmap = ctypes.c_ulong
+
+X11.XOpenDisplay.argtypes = [ctypes.c_char_p]
+X11.XOpenDisplay.restype = Display
+X11.XCloseDisplay.argtypes = [Display]
+X11.XCloseDisplay.restype = ctypes.c_int
+X11.XDefaultRootWindow.argtypes = [Display]
+X11.XDefaultRootWindow.restype = Window
+X11.XInternAtom.argtypes = [Display, ctypes.c_char_p, ctypes.c_int]
+X11.XInternAtom.restype = Atom
+X11.XFree.argtypes = [ctypes.c_void_p]
+X11.XFlush.argtypes = [Display]
+X11.XSync.argtypes = [Display, ctypes.c_int]
+X11.XQueryTree.argtypes = [
+    Display,
+    Window,
+    ctypes.POINTER(Window),
+    ctypes.POINTER(Window),
+    ctypes.POINTER(ctypes.POINTER(Window)),
+    ctypes.POINTER(ctypes.c_uint),
+]
+X11.XQueryTree.restype = ctypes.c_int
+X11.XGetWindowProperty.argtypes = [
+    Display,
+    Window,
+    Atom,
+    ctypes.c_long,
+    ctypes.c_long,
+    ctypes.c_int,
+    Atom,
+    ctypes.POINTER(Atom),
+    ctypes.POINTER(ctypes.c_int),
+    ctypes.POINTER(ctypes.c_ulong),
+    ctypes.POINTER(ctypes.c_ulong),
+    ctypes.POINTER(ctypes.c_void_p),
+]
+X11.XGetWindowProperty.restype = ctypes.c_int
+X11.XGetGeometry.argtypes = [
+    Display,
+    Window,
+    ctypes.POINTER(Window),
+    ctypes.POINTER(ctypes.c_int),
+    ctypes.POINTER(ctypes.c_int),
+    ctypes.POINTER(ctypes.c_uint),
+    ctypes.POINTER(ctypes.c_uint),
+    ctypes.POINTER(ctypes.c_uint),
+    ctypes.POINTER(ctypes.c_uint),
+]
+X11.XGetGeometry.restype = ctypes.c_int
+X11.XTranslateCoordinates.argtypes = [
+    Display,
+    Window,
+    Window,
+    ctypes.c_int,
+    ctypes.c_int,
+    ctypes.POINTER(ctypes.c_int),
+    ctypes.POINTER(ctypes.c_int),
+    ctypes.POINTER(Window),
+]
+X11.XTranslateCoordinates.restype = ctypes.c_int
+X11.XMapWindow.argtypes = [Display, Window]
+X11.XMapRaised.argtypes = [Display, Window]
+X11.XRaiseWindow.argtypes = [Display, Window]
+X11.XSetInputFocus.argtypes = [Display, Window, ctypes.c_int, ctypes.c_ulong]
+X11.XFetchName.argtypes = [Display, Window, ctypes.POINTER(ctypes.c_char_p)]
+X11.XFetchName.restype = ctypes.c_int
+X11.XKeysymToKeycode.argtypes = [Display, ctypes.c_ulong]
+X11.XKeysymToKeycode.restype = ctypes.c_ubyte
+X11.XStringToKeysym.argtypes = [ctypes.c_char_p]
+X11.XStringToKeysym.restype = ctypes.c_ulong
+X11.XkbKeycodeToKeysym.argtypes = [Display, ctypes.c_ubyte, ctypes.c_int, ctypes.c_int]
+X11.XkbKeycodeToKeysym.restype = ctypes.c_ulong
+X11.XGetImage.argtypes = [
+    Display,
+    Window,
+    ctypes.c_int,
+    ctypes.c_int,
+    ctypes.c_uint,
+    ctypes.c_uint,
+    ctypes.c_ulong,
+    ctypes.c_int,
+]
+X11.XGetImage.restype = ctypes.c_void_p
+X11.XDestroyImage.argtypes = [ctypes.c_void_p]
+X11.XDestroyImage.restype = ctypes.c_int
+
+XTST.XTestFakeMotionEvent.argtypes = [Display, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_ulong]
+XTST.XTestFakeMotionEvent.restype = ctypes.c_int
+XTST.XTestFakeButtonEvent.argtypes = [Display, ctypes.c_uint, ctypes.c_int, ctypes.c_ulong]
+XTST.XTestFakeButtonEvent.restype = ctypes.c_int
+XTST.XTestFakeKeyEvent.argtypes = [Display, ctypes.c_uint, ctypes.c_int, ctypes.c_ulong]
+XTST.XTestFakeKeyEvent.restype = ctypes.c_int
+
+ANY_PROPERTY = 0
+Z_PIXMAP = 2
+ALL_PLANES = ctypes.c_ulong(-1).value
+
+
+class XWindowAttributes(ctypes.Structure):
+    _fields_ = [
+        ("x", ctypes.c_int),
+        ("y", ctypes.c_int),
+        ("width", ctypes.c_int),
+        ("height", ctypes.c_int),
+        ("border_width", ctypes.c_int),
+        ("depth", ctypes.c_int),
+        ("visual", ctypes.c_void_p),
+        ("root", Window),
+        ("class_", ctypes.c_int),
+        ("bit_gravity", ctypes.c_int),
+        ("win_gravity", ctypes.c_int),
+        ("backing_store", ctypes.c_int),
+        ("backing_planes", ctypes.c_ulong),
+        ("backing_pixel", ctypes.c_ulong),
+        ("save_under", ctypes.c_int),
+        ("colormap", ctypes.c_ulong),
+        ("map_installed", ctypes.c_int),
+        ("map_state", ctypes.c_int),
+        ("all_event_masks", ctypes.c_long),
+        ("your_event_mask", ctypes.c_long),
+        ("do_not_propagate_mask", ctypes.c_long),
+        ("override_redirect", ctypes.c_int),
+        ("screen", ctypes.c_void_p),
+    ]
+
+
+X11.XGetWindowAttributes.argtypes = [Display, Window, ctypes.POINTER(XWindowAttributes)]
+X11.XGetWindowAttributes.restype = ctypes.c_int
+
+
+class XImage(ctypes.Structure):
+    _fields_ = [
+        ("width", ctypes.c_int),
+        ("height", ctypes.c_int),
+        ("xoffset", ctypes.c_int),
+        ("format", ctypes.c_int),
+        ("data", ctypes.c_void_p),
+        ("byte_order", ctypes.c_int),
+        ("bitmap_unit", ctypes.c_int),
+        ("bitmap_bit_order", ctypes.c_int),
+        ("bitmap_pad", ctypes.c_int),
+        ("depth", ctypes.c_int),
+        ("bytes_per_line", ctypes.c_int),
+        ("bits_per_pixel", ctypes.c_int),
+        ("red_mask", ctypes.c_ulong),
+        ("green_mask", ctypes.c_ulong),
+        ("blue_mask", ctypes.c_ulong),
+        ("obdata", ctypes.c_void_p),
+    ]
+
+
+class NativeFault(Exception):
+    def __init__(self, code, message):
+        super().__init__(message)
+        self.code = code
+        self.message = message
+
+
+def _decode_handle(handle):
+    if not isinstance(handle, str) or not handle.startswith("linux:"):
+        raise NativeFault("APP_NOT_FOUND", f"unknown application handle: {handle!r}")
+    raw = handle[len("linux:"):]
+    raw += "=" * (-len(raw) % 4)
+    try:
+        data = json.loads(base64.urlsafe_b64decode(raw.encode("ascii")).decode("utf-8"))
+    except Exception as exc:
+        raise NativeFault("APP_NOT_FOUND", f"invalid application handle: {exc}") from exc
+    if not isinstance(data, dict) or not data.get("id") or not data.get("name"):
+        raise NativeFault("APP_NOT_FOUND", "application handle is incomplete")
+    return data
+
+
+def _app_id(key):
+    return hashlib.sha256(str(key).encode("utf-8")).hexdigest()
+
+
+def _encode_handle(app):
+    payload = {
+        "id": app["id"],
+        "name": app["name"],
+        "executable": app.get("executable"),
+        "desktopId": app.get("desktopId"),
+        "startupClass": app.get("startupClass"),
+    }
+    raw = base64.urlsafe_b64encode(json.dumps(payload, separators=(",", ":")).encode("utf-8")).decode("ascii")
+    return "linux:" + raw.rstrip("=")
+
+
+def _window_list(root):
+    result = []
+
+    def visit(window, depth):
+        if depth > 4:
+            return
+        root_return = Window()
+        parent = Window()
+        children = ctypes.POINTER(Window)()
+        count = ctypes.c_uint()
+        if not X11.XQueryTree(DISPLAY, window, ctypes.byref(root_return), ctypes.byref(parent), ctypes.byref(children), ctypes.byref(count)):
+            return
+        try:
+            values = [children[i] for i in range(count.value)] if count.value else []
+        finally:
+            if children:
+                X11.XFree(children)
+        for child in values:
+            result.append(child)
+            visit(child, depth + 1)
+
+    visit(root, 0)
+    return result
+
+
+def _get_property(window, name):
+    atom = X11.XInternAtom(DISPLAY, name.encode("ascii"), 1)
+    if not atom:
+        return None
+    actual_type = Atom()
+    actual_format = ctypes.c_int()
+    nitems = ctypes.c_ulong()
+    bytes_after = ctypes.c_ulong()
+    prop = ctypes.c_void_p()
+    status = X11.XGetWindowProperty(
+        DISPLAY,
+        window,
+        atom,
+        0,
+        65536,
+        0,
+        ANY_PROPERTY,
+        ctypes.byref(actual_type),
+        ctypes.byref(actual_format),
+        ctypes.byref(nitems),
+        ctypes.byref(bytes_after),
+        ctypes.byref(prop),
+    )
+    if status != 0 or not prop.value:
+        return None
+    try:
+        count = nitems.value
+        fmt = actual_format.value
+        if fmt == 8:
+            return ctypes.string_at(prop.value, count)
+        if fmt == 32:
+            values = (ctypes.c_ulong * count).from_address(prop.value)
+            return [int(values[index]) & 0xFFFFFFFF for index in range(count)]
+        if fmt == 16:
+            values = (ctypes.c_ushort * count).from_address(prop.value)
+            return [int(values[index]) for index in range(count)]
+        return None
+    finally:
+        X11.XFree(prop)
+
+
+def _prop_text(window, *names):
+    for name in names:
+        value = _get_property(window, name)
+        if isinstance(value, bytes):
+            text = value.decode("utf-8", errors="replace").strip("\x00")
+            if text:
+                return text
+        elif isinstance(value, str) and value.strip("\x00"):
+            return value.strip("\x00")
+    name = ctypes.c_char_p()
+    if X11.XFetchName(DISPLAY, window, ctypes.byref(name)) and name.value:
+        try:
+            return name.value.decode("utf-8", errors="replace")
+        finally:
+            if name.value:
+                X11.XFree(ctypes.cast(name, ctypes.c_void_p))
+    return ""
+
+
+def _window_attributes(window):
+    attrs = XWindowAttributes()
+    if not X11.XGetWindowAttributes(DISPLAY, window, ctypes.byref(attrs)):
+        return None
+    return attrs
+
+
+def _window_geometry(window):
+    root = Window()
+    x = ctypes.c_int()
+    y = ctypes.c_int()
+    width = ctypes.c_uint()
+    height = ctypes.c_uint()
+    border = ctypes.c_uint()
+    depth = ctypes.c_uint()
+    if not X11.XGetGeometry(
+        DISPLAY,
+        window,
+        ctypes.byref(root),
+        ctypes.byref(x),
+        ctypes.byref(y),
+        ctypes.byref(width),
+        ctypes.byref(height),
+        ctypes.byref(border),
+        ctypes.byref(depth),
+    ):
+        return None
+    dest_x = ctypes.c_int()
+    dest_y = ctypes.c_int()
+    child = Window()
+    X11.XTranslateCoordinates(
+        DISPLAY,
+        window,
+        ROOT,
+        0,
+        0,
+        ctypes.byref(dest_x),
+        ctypes.byref(dest_y),
+        ctypes.byref(child),
+    )
+    return {
+        "x": int(dest_x.value),
+        "y": int(dest_y.value),
+        "width": int(width.value),
+        "height": int(height.value),
+        "border": int(border.value),
+    }
+
+
+def _window_pid(window, depth=0):
+    pid = _get_property(window, "_NET_WM_PID")
+    if isinstance(pid, list) and pid:
+        return int(pid[0])
+    if depth >= 2:
+        return None
+    parent = Window()
+    root_return = Window()
+    children = ctypes.POINTER(Window)()
+    count = ctypes.c_uint()
+    if X11.XQueryTree(DISPLAY, window, ctypes.byref(root_return), ctypes.byref(parent), ctypes.byref(children), ctypes.byref(count)):
+        try:
+            values = [children[i] for i in range(count.value)] if count.value else []
+        finally:
+            if children:
+                X11.XFree(children)
+        for child in values:
+            found = _window_pid(child, depth + 1)
+            if found:
+                return found
+    return None
+
+
+def _process_info(pid):
+    info = {"pid": pid, "executable": None, "name": None, "argv": []}
+    if not pid:
+        return info
+    try:
+        info["executable"] = os.path.realpath(f"/proc/{pid}/exe")
+    except Exception:
+        pass
+    try:
+        with open(f"/proc/{pid}/comm", "r", encoding="utf-8") as stream:
+            info["name"] = stream.read().strip()
+    except Exception:
+        pass
+    try:
+        with open(f"/proc/{pid}/cmdline", "rb") as stream:
+            raw = stream.read().split(b"\x00")
+        info["argv"] = [part.decode("utf-8", errors="replace") for part in raw if part]
+    except Exception:
+        pass
+    return info
+
+
+def _window_info(window):
+    attrs = _window_attributes(window)
+    if attrs is None:
+        return None
+    wm_class = _get_property(window, "WM_CLASS") or b""
+    classes = [part.decode("utf-8", errors="replace") for part in wm_class.split(b"\x00") if part]
+    title = _prop_text(window, "_NET_WM_NAME", "WM_NAME")
+    pid = _window_pid(window)
+    geometry = _window_geometry(window)
+    if geometry is None:
+        return None
+    state = _get_property(window, "_NET_WM_STATE") or []
+    state_atoms = []
+    if isinstance(state, list):
+        for atom in state:
+            try:
+                name_atom = X11.XFetchName
+            except Exception:
+                pass
+            state_atoms.append(int(atom))
+    hidden = False
+    if isinstance(state, list):
+        hidden_atom = X11.XInternAtom(DISPLAY, b"_NET_WM_STATE_HIDDEN", 1)
+        hidden = int(hidden_atom) in state
+    if int(attrs.override_redirect):
+        return None
+    map_state = int(attrs.map_state)
+    is_viewable = map_state == 2
+    if not is_viewable and not hidden:
+        # Keep withdrawn helper/leader windows out of discovery; a minimized
+        # window (IsUnmapped with _NET_WM_STATE_HIDDEN) is still a real window.
+        return None
+    if not title and not classes:
+        return None
+    proc = _process_info(pid) if pid else {"pid": None, "executable": None, "name": None, "argv": []}
+    name = classes[1] if len(classes) > 1 else (classes[0] if classes else proc.get("name") or title or "Application")
+    return {
+        "window": window,
+        "windowId": str(int(window)),
+        "title": title or name,
+        "className": classes[0] if classes else "",
+        "appName": name,
+        "pid": pid,
+        "executable": proc.get("executable"),
+        "argv": proc.get("argv") or [],
+        "bounds": {
+            "x": geometry["x"],
+            "y": geometry["y"],
+            "width": max(1, geometry["width"]),
+            "height": max(1, geometry["height"]),
+        },
+        "viewable": is_viewable,
+        "hidden": hidden,
+    }
+
+
+def all_window_infos():
+    windows = []
+    seen = set()
+    for window in _window_list(ROOT):
+        if window in seen:
+            continue
+        seen.add(window)
+        info = _window_info(window)
+        if info is not None:
+            windows.append(info)
+    return windows
+
+
+def _desktop_entries():
+    dirs = []
+    home = os.path.expanduser("~")
+    data_home = os.environ.get("XDG_DATA_HOME") or os.path.join(home, ".local", "share")
+    data_dirs = os.environ.get("XDG_DATA_DIRS") or "/usr/local/share:/usr/share"
+    for base in [data_home, *data_dirs.split(":")]:
+        if not base:
+            continue
+        path = os.path.join(base, "applications")
+        if os.path.isdir(path) and path not in dirs:
+            dirs.append(path)
+    entries = []
+    for directory in dirs:
+        for root_dir, _subdirs, files in os.walk(directory):
+            for file_name in files:
+                if not file_name.endswith(".desktop"):
+                    continue
+                path = os.path.join(root_dir, file_name)
+                try:
+                    with open(path, "r", encoding="utf-8", errors="replace") as stream:
+                        lines = stream.readlines()
+                except Exception:
+                    continue
+                in_entry = False
+                fields = {}
+                for line in lines:
+                    trimmed = line.strip()
+                    if trimmed.startswith("["):
+                        in_entry = trimmed == "[Desktop Entry]"
+                        continue
+                    if not in_entry or not trimmed or trimmed.startswith("#") or "=" not in trimmed:
+                        continue
+                    key, value = trimmed.split("=", 1)
+                    fields[key.strip()] = value.strip()
+                if fields.get("Type", "Application") != "Application" or fields.get("Hidden") == "true":
+                    continue
+                exec_line = fields.get("Exec")
+                if not exec_line:
+                    continue
+                try:
+                    tokens = shlex.split(exec_line)
+                except Exception:
+                    tokens = exec_line.split()
+                command = [token for token in tokens if not token.startswith("%")]
+                if not command:
+                    continue
+                executable = command[0]
+                if not os.path.isabs(executable):
+                    resolved = shutil.which(executable)
+                    if resolved:
+                        executable = resolved
+                rel = os.path.relpath(path, directory)
+                desktop_id = rel[:-len(".desktop")].replace(os.sep, "-")
+                name = fields.get("Name") or desktop_id
+                entries.append(
+                    {
+                        "id": desktop_id,
+                        "desktopId": desktop_id,
+                        "name": name,
+                        "executable": executable if os.path.isabs(executable) else command[0],
+                        "argv": command,
+                        "desktopFile": path,
+                        "startupClass": fields.get("StartupWMClass"),
+                        "icon": fields.get("Icon"),
+                    }
+                )
+    # User data dir wins when the same desktop id appears twice.
+    deduped = {}
+    for entry in entries:
+        deduped.setdefault(entry["id"], entry)
+    return list(deduped.values())
+
+
+def _running_apps():
+    entries = _desktop_entries()
+    by_class = {}
+    by_exec = {}
+    for entry in entries:
+        if entry.get("startupClass"):
+            by_class[entry["startupClass"].lower()] = entry
+        if entry.get("executable"):
+            by_exec[os.path.realpath(entry["executable"])] = entry
+    apps = {}
+    for info in all_window_infos():
+        if not info.get("executable") and not info.get("className"):
+            continue
+        executable = info.get("executable")
+        class_key = (info.get("className") or "").lower()
+        entry = by_class.get(class_key) or (by_exec.get(executable) if executable else None)
+        if entry is not None:
+            name = entry["name"]
+            startup_class = entry.get("startupClass")
+            desktop_id = entry["id"]
+            key = _app_id(f"desktop:{desktop_id}")
+        else:
+            key = _app_id(f"exe:{executable or info.get('className') or info.get('appName')}")
+            name = info.get("appName") or (os.path.basename(executable) if executable else "Application")
+            startup_class = info.get("className")
+            desktop_id = None
+        app_id = key
+        if key not in apps:
+            apps[key] = {
+                "id": app_id,
+                "identity": executable,
+                "name": name,
+                "executable": executable,
+                "desktopId": desktop_id,
+                "startupClass": startup_class,
+                "pid": info.get("pid"),
+                "isRunning": True,
+                "running": True,
+            }
+        elif not apps[key].get("pid") and info.get("pid"):
+            apps[key]["pid"] = info.get("pid")
+    return list(apps.values())
+
+
+def _all_apps():
+    apps = {}
+    for app in _running_apps():
+        apps[app["id"]] = app
+    for entry in _desktop_entries():
+        key = _app_id(f"desktop:{entry['id']}")
+        if key in apps:
+            continue
+        apps[key] = {
+            "id": key,
+            "identity": entry.get("executable"),
+            "name": entry["name"],
+            "executable": entry.get("executable"),
+            "desktopId": entry["id"],
+            "startupClass": entry.get("startupClass"),
+            "argv": entry.get("argv") or [],
+            "pid": None,
+            "isRunning": False,
+            "running": False,
+        }
+    return list(apps.values())
+
+
+def _app_from_handle(text):
+    return _decode_handle(text)
+
+
+def _app_matches(app, window):
+    if app.get("pid") and window.get("pid") == app.get("pid"):
+        return True
+    if app.get("executable") and window.get("executable"):
+        if os.path.realpath(app["executable"]) == os.path.realpath(window["executable"]):
+            return True
+    if app.get("startupClass") and window.get("className"):
+        if app["startupClass"].lower() == window["className"].lower():
+            return True
+    if app.get("desktopId") and window.get("appName"):
+        base = app["desktopId"].split(".")[-1].lower()
+        if base == window["appName"].lower():
+            return True
+    return False
+
+
+def _app_windows(app):
+    windows = [window for window in all_window_infos() if _app_matches(app, window)]
+    if not windows and app.get("running"):
+        # A helper process may transiently report no windows while starting.
+        windows = []
+    return windows
+
+
+def _window_by_id(window_id):
+    if window_id is None:
+        return None
+    for info in all_window_infos():
+        if info["windowId"] == str(window_id):
+            return info
+    return None
+
+
+def _find_app(selector):
+    selector = str(selector)
+    candidates = _running_apps() + _all_apps()
+    for app in candidates:
+        if selector in {
+            app.get("id"),
+            app.get("identity"),
+            app.get("executable"),
+            app.get("desktopId"),
+            app.get("name"),
+            app.get("startupClass"),
+        }:
+            return app
+    lowered = selector.lower()
+    for app in candidates:
+        values = [app.get("id"), app.get("name"), app.get("executable"), app.get("desktopId")]
+        if any(isinstance(value, str) and value.lower() == lowered for value in values):
+            return app
+    if os.path.exists(selector):
+        executable = os.path.realpath(selector)
+        return {
+            "id": _app_id(f"exe:{executable}"),
+            "name": os.path.basename(executable),
+            "executable": executable,
+            "desktopId": None,
+            "startupClass": None,
+            "running": False,
+            "isRunning": False,
+        }
+    raise NativeFault("APP_NOT_FOUND", f"no application matches: {selector}")
+
+
+def _app_handle_for(app):
+    return _encode_handle(app)
+
+
+def _held_inputs():
+    return list(HELD_INPUTS.values())
+
+
+MIME_TO_EXT = {"image/png": ".png"}
+
+
+def _capture_png(bounds):
+    if not HAVE_PIL:
+        raise NativeFault("NATIVE_UNAVAILABLE", "Pillow is required for screenshots")
+    root_attrs = _window_attributes(ROOT)
+    screen_width = root_attrs.width if root_attrs else bounds["x"] + bounds["width"]
+    screen_height = root_attrs.height if root_attrs else bounds["y"] + bounds["height"]
+    x = max(0, int(bounds["x"]))
+    y = max(0, int(bounds["y"]))
+    width = max(1, min(int(bounds["width"]), screen_width - x))
+    height = max(1, min(int(bounds["height"]), screen_height - y))
+    image_ptr = X11.XGetImage(DISPLAY, ROOT, x, y, width, height, ALL_PLANES, Z_PIXMAP)
+    if not image_ptr:
+        raise NativeFault("SCREENSHOT_FAILED", "XGetImage returned no image")
+    try:
+        image = ctypes.cast(image_ptr, ctypes.POINTER(XImage)).contents
+        stride = int(image.bytes_per_line)
+        raw = ctypes.string_at(image.data, stride * height)
+        bpp = int(image.bits_per_pixel)
+        width = int(image.width)
+        height = int(image.height)
+        if bpp == 32:
+            mode = "BGRA" if int(image.byte_order) == 0 else "ARGB"
+            picture = Image.frombuffer("RGBA", (width, height), raw, "raw", mode, stride, 1)
+            picture = picture.convert("RGB")
+        else:
+            buffer = bytearray(width * height * 3)
+            offset = 0
+            for py in range(height):
+                row = raw[py * stride:(py + 1) * stride]
+                for px in range(width):
+                    pixel = int.from_bytes(row[px * (bpp // 8):(px + 1) * (bpp // 8)], "little" if int(image.byte_order) == 0 else "big")
+                    r = (pixel & int(image.red_mask)) >> max(0, (int(image.red_mask) & -int(image.red_mask)).bit_length() - 1)
+                    g = (pixel & int(image.green_mask)) >> max(0, (int(image.green_mask) & -int(image.green_mask)).bit_length() - 1)
+                    b = (pixel & int(image.blue_mask)) >> max(0, (int(image.blue_mask) & -int(image.blue_mask)).bit_length() - 1)
+                    # Normalize masks of differing widths.
+                    buffer[offset] = (r * 255) // max(1, int(image.red_mask) >> max(0, (int(image.red_mask) & -int(image.red_mask)).bit_length() - 1))
+                    buffer[offset + 1] = (g * 255) // max(1, int(image.green_mask) >> max(0, (int(image.green_mask) & -int(image.green_mask)).bit_length() - 1))
+                    buffer[offset + 2] = (b * 255) // max(1, int(image.blue_mask) >> max(0, (int(image.blue_mask) & -int(image.blue_mask)).bit_length() - 1))
+                    offset += 3
+            picture = Image.frombytes("RGB", (width, height), bytes(buffer))
+        stream = io.BytesIO()
+        picture.save(stream, format="PNG")
+        return width, height, stream.getvalue()
+    finally:
+        X11.XDestroyImage(image_ptr)
+
+
+def _capture_window_bounds(window_id):
+    info = _window_by_id(window_id)
+    if info is None:
+        raise NativeFault("WINDOW_NOT_FOUND", f"window {window_id!r} is no longer available")
+    return info
+
+
+def _window_point(info, x, y):
+    bounds = info["bounds"]
+    return int(bounds["x"] + x), int(bounds["y"] + y)
+
+
+def _window_origin(window_id):
+    info = _window_by_id(window_id)
+    if info is None:
+        raise NativeFault("WINDOW_NOT_FOUND", f"window {window_id!r} is no longer available")
+    return info["bounds"]["x"], info["bounds"]["y"]
+
+
+def _resolve_click_point(params):
+    if "elementId" in params and "snapshotId" in params:
+        element = _lookup_element(params["snapshotId"], params["elementId"])
+        bounds = element.get("bounds")
+        if bounds:
+            info = _window_by_id(element.get("windowId"))
+            if info is None:
+                raise NativeFault("WINDOW_NOT_FOUND", "element window is gone")
+            return _window_point(info, bounds["x"] + bounds["width"] / 2, bounds["y"] + bounds["height"] / 2)
+    if "x" in params and "y" in params:
+        window_id = params.get("windowId") or params.get("window")
+        if window_id is not None:
+            origin_x, origin_y = _window_origin(window_id)
+            return origin_x + float(params["x"]), origin_y + float(params["y"])
+        return float(params["x"]), float(params["y"])
+    raise NativeFault("INVALID_ARGUMENT", "point coordinates are missing")
+
+
+def _keyboard_helpers():
+    return {
+        "ctrl": ("Control_L", "Control_R"),
+        "control": ("Control_L", "Control_R"),
+        "command": ("Control_L", "Control_R"),
+        "cmd": ("Control_L", "Control_R"),
+        "win": ("Super_L", "Super_R"),
+        "super": ("Super_L", "Super_R"),
+        "meta": ("Super_L", "Super_R"),
+        "alt": ("Alt_L", "Alt_R"),
+        "option": ("Alt_L", "Alt_R"),
+        "shift": ("Shift_L", "Shift_R"),
+        "fn": (),
+    }
+
+
+SPECIAL_KEYS = {
+    "enter": "Return",
+    "return": "Return",
+    "tab": "Tab",
+    "escape": "Escape",
+    "esc": "Escape",
+    "backspace": "BackSpace",
+    "delete": "Delete",
+    "del": "Delete",
+    "space": "space",
+    "up": "Up",
+    "down": "Down",
+    "left": "Left",
+    "right": "Right",
+    "arrowup": "Up",
+    "arrowdown": "Down",
+    "arrowleft": "Left",
+    "arrowright": "Right",
+    "home": "Home",
+    "end": "End",
+    "pageup": "Page_Up",
+    "pagedown": "Page_Down",
+    "insert": "Insert",
+    "f1": "F1",
+    "f2": "F2",
+    "f3": "F3",
+    "f4": "F4",
+    "f5": "F5",
+    "f6": "F6",
+    "f7": "F7",
+    "f8": "F8",
+    "f9": "F9",
+    "f10": "F10",
+    "f11": "F11",
+    "f12": "F12",
+    "ctrl": "Control_L",
+    "control": "Control_L",
+    "alt": "Alt_L",
+    "option": "Alt_L",
+    "shift": "Shift_L",
+    "win": "Super_L",
+    "super": "Super_L",
+    "meta": "Super_L",
+    "command": "Control_L",
+    "cmd": "Control_L",
+}
+
+
+SHIFTED_CHARS = {
+    "!": "1",
+    "@": "2",
+    "#": "3",
+    "$": "4",
+    "%": "5",
+    "^": "6",
+    "&": "7",
+    "*": "8",
+    "(": "9",
+    ")": "0",
+    "_": "minus",
+    "+": "equal",
+    "{": "bracketleft",
+    "}": "bracketright",
+    "|": "backslash",
+    ":": "semicolon",
+    '"': "apostrophe",
+    "<": "comma",
+    ">": "period",
+    "?": "slash",
+    "~": "grave",
+}
+
+
+def _keysym(name):
+    if not name:
+        raise NativeFault("INVALID_ARGUMENT", "empty key name")
+    if len(name) == 1:
+        if name == " ":
+            name = "space"
+        elif name == "\n":
+            name = "Return"
+        elif name == "\t":
+            name = "Tab"
+    key = SPECIAL_KEYS.get(name.lower(), name)
+    keysym = X11.XStringToKeysym(key.encode("utf-8"))
+    if not keysym:
+        keysym = X11.XStringToKeysym(name.encode("utf-8"))
+    if not keysym:
+        # Allow X11 keysym names such as "U4F60".
+        keysym = X11.XStringToKeysym(name.encode("utf-8"))
+    if not keysym:
+        raise NativeFault("INVALID_ARGUMENT", f"unsupported key: {name!r}")
+    return keysym
+
+
+def _keycode(name):
+    keysym = _keysym(name)
+    code = int(X11.XKeysymToKeycode(DISPLAY, keysym))
+    if code == 0:
+        raise NativeFault("INVALID_ARGUMENT", f"key has no keycode: {name!r}")
+    return code
+
+
+def _modifier_codes(modifiers):
+    codes = []
+    table = _keyboard_helpers()
+    for modifier in modifiers or []:
+        names = table.get(str(modifier).lower())
+        if not names:
+            # Allow explicit X11 keysym names in the modifier list.
+            names = (str(modifier),)
+        if names:
+            try:
+                codes.append(_keycode(names[0]))
+            except NativeFault:
+                pass
+    return codes
+
+
+def _key_event(name, pressed, delay=0.0):
+    code = _keycode(name)
+    XTST.XTestFakeKeyEvent(DISPLAY, code, 1 if pressed else 0, int(delay * 1000))
+    X11.XFlush(DISPLAY)
+
+
+def _press_keys(modifier_codes, key_code):
+    for code in modifier_codes:
+        XTST.XTestFakeKeyEvent(DISPLAY, code, 1, 0)
+    XTST.XTestFakeKeyEvent(DISPLAY, key_code, 1, 0)
+    X11.XFlush(DISPLAY)
+    XTST.XTestFakeKeyEvent(DISPLAY, key_code, 0, 0)
+    for code in reversed(modifier_codes):
+        XTST.XTestFakeKeyEvent(DISPLAY, code, 0, 0)
+    X11.XFlush(DISPLAY)
+
+
+def _shift_for_keycode(code, keysym):
+    try:
+        base = int(X11.XkbKeycodeToKeysym(DISPLAY, code, 0, 0))
+        shifted = int(X11.XkbKeycodeToKeysym(DISPLAY, code, 0, 1))
+    except Exception:
+        return keysym in SHIFTED_CHARS or False
+    if shifted == keysym and base != keysym:
+        return True
+    return False
+
+
+def _type_char(char):
+    if char == "\n":
+        _press_keys([], _keycode("Return"))
+        return
+    if char == "\r":
+        _press_keys([], _keycode("Return"))
+        return
+    if char == "\t":
+        _press_keys([], _keycode("Tab"))
+        return
+    if char == " ":
+        _press_keys([], _keycode("space"))
+        return
+    if char in SHIFTED_CHARS:
+        _press_keys([_keycode("Shift_L")], _keycode(SHIFTED_CHARS[char]))
+        return
+    if char.isupper() and len(char) == 1:
+        keysym = X11.XStringToKeysym(char.encode("utf-8"))
+        if keysym:
+            code = int(X11.XKeysymToKeycode(DISPLAY, keysym))
+            if code:
+                _press_keys([_keycode("Shift_L")], code)
+                return
+    if ord(char) < 128:
+        keysym = X11.XStringToKeysym(char.encode("utf-8"))
+        if keysym:
+            code = int(X11.XKeysymToKeycode(DISPLAY, keysym))
+            if code:
+                _press_keys([], code)
+                return
+    # Try a Unicode keysym name; desktops may map it after xmodmap/keymap setup.
+    keysym = X11.XStringToKeysym(("U%04X" % ord(char)).encode("ascii"))
+    if keysym:
+        code = int(X11.XKeysymToKeycode(DISPLAY, keysym))
+        if code:
+            _press_keys([], code)
+            return
+    raise NativeFault("INVALID_ARGUMENT", f"cannot type character {char!r}")
+
+
+def _clipboard_set(text):
+    try:
+        import gi
+        gi.require_version("Gdk", "3.0")
+        gi.require_version("Gtk", "3.0")
+        from gi.repository import Gdk, Gtk
+        clipboard = Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD)
+        clipboard.set_text(text, -1)
+        clipboard.store()
+        while Gtk.events_pending():
+            Gtk.main_iteration_do(False)
+        time.sleep(0.05)
+        return True
+    except Exception:
+        return False
+
+
+def _snapshot_key(snapshot_id, element_id):
+    return f"{snapshot_id}:{element_id}"
+
+
+def _lookup_element(snapshot_id, element_id):
+    snapshot = SNAPSHOTS.get(snapshot_id)
+    if not snapshot:
+        raise NativeFault("STALE_SNAPSHOT", "snapshot is no longer valid")
+    element = snapshot["elements"].get(element_id)
+    if not element:
+        raise NativeFault("STALE_SNAPSHOT", "element is not present in the snapshot")
+    return element
+
+
+def _atspi_tree(window_info, max_elements, max_depth):
+    """Return (tree_lines, elements, unreadable) from AT-SPI when available."""
+    if not HAVE_ATSPI:
+        return [], {}, True
+    try:
+        desktop = Atspi.get_desktop(0)
+    except Exception:
+        return [], {}, True
+    if desktop is None:
+        return [], {}, True
+    target_pid = window_info.get("pid")
+    target_title = window_info.get("title") or ""
+    app_node = None
+    try:
+        for index in range(desktop.get_child_count()):
+            child = desktop.get_child_at_index(index)
+            if child is None:
+                continue
+            try:
+                pid = child.get_process_id()
+            except Exception:
+                pid = None
+            name = (child.get_name() or "").lower()
+            if (target_pid and pid == target_pid) or (target_title and name and (name in target_title.lower() or target_title.lower() in name)):
+                app_node = child
+                break
+    except Exception:
+        app_node = None
+    if app_node is None:
+        return [], {}, True
+    lines = []
+    elements = {}
+    origin_x = window_info["bounds"]["x"]
+    origin_y = window_info["bounds"]["y"]
+    count = [0]
+
+    def walk(node, depth):
+        if node is None or count[0] >= max_elements or depth > max_depth:
+            return
+        try:
+            role = node.get_role_name() or "unknown"
+            name = node.get_name() or ""
+        except Exception:
+            return
+        count[0] += 1
+        element_id = f"e{count[0]}"
+        try:
+            extents = node.get_extents(Atspi.CoordType.SCREEN)
+            bounds = {
+                "x": int(extents.x - origin_x),
+                "y": int(extents.y - origin_y),
+                "width": max(1, int(extents.width)),
+                "height": max(1, int(extents.height)),
+            }
+        except Exception:
+            bounds = None
+        actions = []
+        try:
+            action_iface = node.get_action_iface()
+            if action_iface:
+                for action_index in range(action_iface.get_n_actions()):
+                    action_name = action_iface.get_action_name(action_index)
+                    if action_name and action_name not in actions:
+                        actions.append(action_name)
+        except Exception:
+            pass
+        elements[element_id] = {
+            "node": node,
+            "windowId": window_info["windowId"],
+            "bounds": bounds,
+            "actions": actions,
+            "role": role,
+            "name": name,
+        }
+        encoded_name = json.dumps(name) if name else '""'
+        lines.append(f"{'  ' * depth}[{element_id}] {role} {encoded_name}" + (f" actions={','.join(actions)}" if actions else ""))
+        try:
+            child_count = node.get_child_count()
+        except Exception:
+            child_count = 0
+        for index in range(int(child_count or 0)):
+            if count[0] >= max_elements:
+                break
+            try:
+                child = node.get_child_at_index(index)
+            except Exception:
+                continue
+            walk(child, depth + 1)
+
+    walk(app_node, 0)
+    return lines, elements, False
+
+
+def _state(params):
+    app = _app_from_handle(params.get("appHandle"))
+    requested_window_id = params.get("windowId")
+    windows = _app_windows(app)
+    if requested_window_id is not None and not any(w["windowId"] == str(requested_window_id) for w in windows):
+        raise NativeFault("WINDOW_NOT_FOUND", f"window {requested_window_id!r} is not owned by the application")
+    window_list = [
+        {
+            "windowId": w["windowId"],
+            "appName": app.get("name") or w.get("appName"),
+            "title": w["title"],
+            "bounds": w["bounds"],
+            "isOnScreen": bool(w["viewable"] and not w["hidden"]),
+            "onCurrentSpace": None,
+        }
+        for w in windows
+    ]
+    snapshot_id = str(uuid.uuid4())
+    max_elements = int(params.get("maxElements") or 200)
+    max_depth = int(params.get("maxDepth") or 8)
+    lines = []
+    elements = {}
+    has_unreadable = False
+    if requested_window_id is not None:
+        info = next(w for w in windows if w["windowId"] == str(requested_window_id))
+        lines.append(f'window "{info["title"]}" app={json.dumps(app.get("name") or info.get("appName"))} bounds={info["bounds"]["width"]}x{info["bounds"]["height"]}')
+        elements["e0"] = {
+            "node": None,
+            "windowId": info["windowId"],
+            "bounds": {"x": 0, "y": 0, "width": info["bounds"]["width"], "height": info["bounds"]["height"]},
+            "actions": ["activate", "raise"],
+            "role": "window",
+            "name": info["title"],
+        }
+        lines.append(f'  [e0] window {json.dumps(info["title"])} actions=activate,raise')
+        atspi_lines, atspi_elements, unreadable = _atspi_tree(info, max_elements - 1, max_depth)
+        has_unreadable = unreadable
+        for line in atspi_lines:
+            lines.append("  " + line)
+        # AT-SPI ids are e1..; keep them separate from the synthetic e0 root.
+        elements.update(atspi_elements)
+    else:
+        for index, info in enumerate(windows, 1):
+            element_id = f"w{index}"
+            elements[element_id] = {
+                "node": None,
+                "windowId": info["windowId"],
+                "bounds": {"x": 0, "y": 0, "width": info["bounds"]["width"], "height": info["bounds"]["height"]},
+                "actions": ["activate", "raise"],
+                "role": "window",
+                "name": info["title"],
+            }
+            lines.append(f'[{element_id}] window {json.dumps(info["title"])} app={json.dumps(info.get("appName"))}')
+    snapshot = {
+        "appHandle": params.get("appHandle"),
+        "windowId": None if requested_window_id is None else str(requested_window_id),
+        "elements": elements,
+        "windows": windows,
+    }
+    SNAPSHOTS[snapshot_id] = snapshot
+    if len(SNAPSHOTS) > 32:
+        oldest = next(iter(SNAPSHOTS))
+        SNAPSHOTS.pop(oldest, None)
+    return {
+        "appHandle": params.get("appHandle"),
+        "windowId": None if requested_window_id is None else str(requested_window_id),
+        "focusedWindowId": windows[0]["windowId"] if windows else None,
+        "snapshotId": snapshot_id,
+        "tree": "\n".join(lines),
+        "windows": window_list,
+        "truncated": False,
+        "hasUnreadableElements": has_unreadable,
+    }
+
+
+def _window_for_element(snapshot_id, element_id):
+    element = _lookup_element(snapshot_id, element_id)
+    info = _window_by_id(element.get("windowId"))
+    if info is None:
+        raise NativeFault("WINDOW_NOT_FOUND", "element window is no longer available")
+    return element, info
+
+
+def _invoke_element(snapshot_id, element_id, action=None):
+    element, _info = _window_for_element(snapshot_id, element_id)
+    node = element.get("node")
+    actions = element.get("actions") or []
+    if node is not None:
+        try:
+            action_iface = node.get_action_iface()
+            if action_iface:
+                wanted = action
+                if wanted is None:
+                    wanted = actions[0] if actions else None
+                for index in range(action_iface.get_n_actions()):
+                    name = action_iface.get_action_name(index)
+                    if wanted is None or name == wanted or (actions and index == 0 and wanted is None):
+                        action_iface.do_action(index)
+                        return {"dispatched": True}
+        except Exception:
+            pass
+    if action in (None, "activate", "raise", "press", "invoke", "click"):
+        info = _window_by_id(element.get("windowId"))
+        if info:
+            _activate_window(info["window"])
+            return {"dispatched": True}
+    return {"dispatched": False}
+
+
+def _activate_window(window):
+    try:
+        X11.XMapWindow(DISPLAY, window)
+        X11.XRaiseWindow(DISPLAY, window)
+        X11.XSetInputFocus(DISPLAY, window, 2, 0)
+        X11.XFlush(DISPLAY)
+    except Exception:
+        pass
+
+
+def _action_result(dispatched=True, foreground_changed=None):
+    return {"dispatched": bool(dispatched), "foregroundChanged": foreground_changed}
+
+
+def _capabilities():
+    permissions = {"accessibility": bool(HAVE_ATSPI), "screenRecording": True}
+    return {
+        "platform": "linux",
+        "permissions": permissions,
+        "appLevelAccessibility": False,
+        "systemInput": True,
+        "keyboard": ["window"],
+        "sessionLocked": False,
+        "methods": [
+            "getCapabilities",
+            "listApps",
+            "findApps",
+            "getApp",
+            "launchApp",
+            "activate",
+            "show",
+            "listWindows",
+            "getState",
+            "listActions",
+            "getActionSchema",
+            "performAction",
+            "invoke",
+            "mouseMove",
+            "toggleMouse",
+            "click",
+            "setValue",
+            "selectText",
+            "typeText",
+            "paste",
+            "pressKey",
+            "sendKeyEvent",
+            "scroll",
+            "drag",
+            "screenshot",
+            "permissionStatus",
+            "applicationIcons",
+            "requestPermission",
+            "openPermissionSettings",
+            "getHeldInputs",
+            "releaseHeldInputs",
+        ],
+        "coordinateSpace": "screenshot-pixels",
+        "browser": False,
+    }
+
+
+def _permission_status():
+    return {
+        "platform": "windows",
+        "sessionLocked": False,
+        "captureAvailable": True,
+        "elevated": False,
+        "helper": {"path": os.path.abspath(__file__), "name": "dsh-cua-linux"},
+    }
+
+
+def _pointer_button(name):
+    mapping = {"left": 1, "middle": 2, "right": 3}
+    if name not in mapping:
+        raise NativeFault("INVALID_ARGUMENT", f"unknown mouse button: {name!r}")
+    return mapping[name]
+
+
+def _hold_key(params, key, direction):
+    app_handle = params.get("appHandle")
+    window_id = params.get("windowId")
+    key_id = f"key:{app_handle}:{window_id}:{key}"
+    if direction == "down":
+        HELD_INPUTS[key_id] = {
+            "appHandle": app_handle,
+            "mode": "window" if window_id else "system",
+            "kind": "key",
+            "key": key,
+            **({"windowId": str(window_id)} if window_id is not None else {}),
+        }
+    else:
+        HELD_INPUTS.pop(key_id, None)
+
+
+def _hold_mouse(params, button, direction):
+    app_handle = params.get("appHandle")
+    window_id = params.get("windowId")
+    key_id = f"mouse:{app_handle}:{window_id}:{button}"
+    if direction == "down":
+        HELD_INPUTS[key_id] = {
+            "appHandle": app_handle,
+            "mode": "window" if window_id else "system",
+            "kind": "mouse",
+            "button": button,
+            "windowId": str(window_id),
+        }
+    else:
+        HELD_INPUTS.pop(key_id, None)
+
+
+def dispatch(method, params):
+    if method == "getCapabilities":
+        return _capabilities()
+    if method == "listApps" or method == "findApps":
+        apps = _running_apps() if method == "listApps" else _all_apps()
+        query = params.get("query")
+        if method == "findApps" and isinstance(query, str) and query:
+            needle = query.lower()
+            apps = [a for a in apps if needle in (a.get("name") or "").lower() or needle in (a.get("id") or "").lower() or needle in (a.get("executable") or "").lower()]
+        limit = int(params.get("maxAppMatches") or 1000)
+        result = []
+        for app in apps[:limit]:
+            item = {
+                "id": app["id"],
+                "identity": app.get("executable") or app.get("identity"),
+                "name": app["name"],
+                "isRunning": bool(app.get("isRunning") or app.get("running")),
+            }
+            if app.get("pid"):
+                item["pid"] = app["pid"]
+            if app.get("desktopId"):
+                item["bundleId"] = app["desktopId"]
+            result.append(item)
+        return result
+    if method == "getApp":
+        app = _find_app(params["selector"])
+        running = bool(app.get("isRunning") or app.get("running"))
+        authorization = {
+            "id": app["id"],
+            "name": app["name"],
+            **({"executablePath": app.get("executable")} if app.get("executable") else {}),
+        }
+        return {
+            "appHandle": _app_handle_for(app),
+            "name": app["name"],
+            "running": running,
+            "authorization": authorization,
+            **({"bundleId": app.get("desktopId")} if app.get("desktopId") else {}),
+        }
+    if method == "launchApp":
+        app = _app_from_handle(params["appHandle"])
+        if not app.get("running"):
+            argv = app.get("argv") or ([app["executable"]] if app.get("executable") else [])
+            if not argv:
+                raise NativeFault("APP_NOT_FOUND", "application has no launch command")
+            try:
+                subprocess.Popen(argv, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+            except Exception as exc:
+                raise NativeFault("LAUNCH_FAILED", f"could not launch application: {exc}") from exc
+        return {
+            "appHandle": params["appHandle"],
+            "name": app["name"],
+            "running": True,
+            **({"bundleId": app.get("desktopId")} if app.get("desktopId") else {}),
+        }
+    if method == "listWindows":
+        app = _app_from_handle(params["appHandle"])
+        return [
+            {
+                "windowId": w["windowId"],
+                "appName": app.get("name") or w.get("appName"),
+                "title": w["title"],
+                "bounds": w["bounds"],
+                "isOnScreen": bool(w["viewable"] and not w["hidden"]),
+                "onCurrentSpace": None,
+            }
+            for w in _app_windows(app)
+        ]
+    if method == "getState":
+        return _state(params)
+    if method == "activate":
+        app = _app_from_handle(params["appHandle"])
+        windows = _app_windows(app)
+        if params.get("windowId") is not None:
+            windows = [w for w in windows if w["windowId"] == str(params["windowId"])]
+        if not windows:
+            raise NativeFault("WINDOW_NOT_FOUND", "application has no window to activate")
+        _activate_window(windows[0]["window"])
+        return {"dispatched": True, "foregroundChanged": None, "windowId": windows[0]["windowId"]}
+    if method == "show":
+        app = _app_from_handle(params["appHandle"])
+        windows = _app_windows(app)
+        if params.get("windowId") is not None:
+            windows = [w for w in windows if w["windowId"] == str(params["windowId"])]
+        if not windows:
+            raise NativeFault("WINDOW_NOT_FOUND", "application has no window to show")
+        _activate_window(windows[0]["window"])
+        return {"dispatched": True, "foregroundChanged": None, "windowId": windows[0]["windowId"]}
+    if method == "screenshot":
+        info = _capture_window_bounds(params.get("windowId"))
+        width, height, png = _capture_png(info["bounds"])
+        return {
+            "mimeType": "image/png",
+            "data": base64.b64encode(png).decode("ascii"),
+            "pixelWidth": width,
+            "pixelHeight": height,
+            "windowId": info["windowId"],
+            "bounds": {
+                "x": info["bounds"]["x"],
+                "y": info["bounds"]["y"],
+                "width": info["bounds"]["width"],
+                "height": info["bounds"]["height"],
+            },
+            "coordinateSpace": "window-pixels",
+        }
+    if method == "listActions":
+        element = _lookup_element(params.get("snapshotId"), params.get("elementId"))
+        return list(element.get("actions") or [])
+    if method == "getActionSchema":
+        return {
+            "type": "object",
+            "properties": {"argument": {"type": "object"}},
+            "required": [],
+            "additionalProperties": False,
+        }
+    if method == "performAction":
+        return _invoke_element(params["snapshotId"], params["elementId"], params.get("action"))
+    if method == "invoke":
+        return _invoke_element(params["snapshotId"], params["elementId"])
+    if method == "setValue":
+        element, info = _window_for_element(params["snapshotId"], params["elementId"])
+        node = element.get("node")
+        if node is not None:
+            try:
+                value_iface = node.get_value_iface()
+                if value_iface:
+                    value_iface.set_current_value(str(params.get("value", "")))
+                    return _action_result(True)
+            except Exception:
+                pass
+        return _action_result(False)
+    if method == "selectText":
+        return _action_result(False)
+    if method == "mouseMove":
+        x, y = _resolve_click_point(params)
+        XTST.XTestFakeMotionEvent(DISPLAY, -1, int(round(x)), int(round(y)), 0)
+        X11.XFlush(DISPLAY)
+        return {"dispatched": True, "foregroundChanged": None, "hoverRoute": "system-pointer", "systemPointerMoved": True}
+    if method == "click":
+        x, y = _resolve_click_point(params)
+        XTST.XTestFakeMotionEvent(DISPLAY, -1, int(round(x)), int(round(y)), 0)
+        modifiers = _modifier_codes(params.get("modifiers"))
+        for code in modifiers:
+            XTST.XTestFakeKeyEvent(DISPLAY, code, 1, 0)
+        count = int(params.get("clickCount") or 1)
+        button = _pointer_button(params.get("mouseButton") or params.get("button") or "left")
+        hold_ms = float(params.get("holdMs") or 0)
+        for _ in range(max(1, count)):
+            XTST.XTestFakeButtonEvent(DISPLAY, button, 1, 0)
+            X11.XFlush(DISPLAY)
+            if hold_ms > 0:
+                time.sleep(hold_ms / 1000.0)
+            XTST.XTestFakeButtonEvent(DISPLAY, button, 0, 0)
+            X11.XFlush(DISPLAY)
+            if count > 1:
+                time.sleep(0.05)
+        for code in reversed(modifiers):
+            XTST.XTestFakeKeyEvent(DISPLAY, code, 0, 0)
+        X11.XFlush(DISPLAY)
+        return _action_result(True)
+    if method == "toggleMouse":
+        direction = params.get("direction")
+        button_name = params.get("mouseButton") or params.get("button") or "left"
+        if "x" in params and "y" in params:
+            x, y = _resolve_click_point(params)
+            XTST.XTestFakeMotionEvent(DISPLAY, -1, int(round(x)), int(round(y)), 0)
+        button = _pointer_button(button_name)
+        XTST.XTestFakeButtonEvent(DISPLAY, button, 1 if direction == "down" else 0, 0)
+        X11.XFlush(DISPLAY)
+        _hold_mouse(params, button_name, direction)
+        return _action_result(True)
+    if method == "drag":
+        if "fromX" in params:
+            from_x, from_y = _resolve_click_point({**params, "x": params["fromX"], "y": params["fromY"]})
+            to_x, to_y = _resolve_click_point({**params, "x": params["toX"], "y": params["toY"]})
+        else:
+            raise NativeFault("INVALID_ARGUMENT", "drag coordinates are missing")
+        steps = max(1, int(params.get("steps") or 12))
+        duration_ms = float(params.get("durationMs") or 300)
+        button = _pointer_button(params.get("mouseButton") or "left")
+        XTST.XTestFakeMotionEvent(DISPLAY, -1, int(round(from_x)), int(round(from_y)), 0)
+        X11.XFlush(DISPLAY)
+        XTST.XTestFakeButtonEvent(DISPLAY, button, 1, 0)
+        X11.XFlush(DISPLAY)
+        for step in range(1, steps + 1):
+            fraction = step / steps
+            x = from_x + (to_x - from_x) * fraction
+            y = from_y + (to_y - from_y) * fraction
+            XTST.XTestFakeMotionEvent(DISPLAY, -1, int(round(x)), int(round(y)), 0)
+            X11.XFlush(DISPLAY)
+            time.sleep((duration_ms / 1000.0) / steps)
+        XTST.XTestFakeButtonEvent(DISPLAY, button, 0, 0)
+        X11.XFlush(DISPLAY)
+        return _action_result(True)
+    if method == "scroll":
+        x, y = _resolve_click_point(params)
+        XTST.XTestFakeMotionEvent(DISPLAY, -1, int(round(x)), int(round(y)), 0)
+        X11.XFlush(DISPLAY)
+        delta_y = int(params.get("deltaLinesY") or 0)
+        delta_x = int(params.get("deltaLinesX") or 0)
+        for _ in range(abs(delta_y)):
+            XTST.XTestFakeButtonEvent(DISPLAY, 4 if delta_y > 0 else 5, 1, 0)
+            XTST.XTestFakeButtonEvent(DISPLAY, 4 if delta_y > 0 else 5, 0, 0)
+        for _ in range(abs(delta_x)):
+            XTST.XTestFakeButtonEvent(DISPLAY, 6 if delta_x > 0 else 7, 1, 0)
+            XTST.XTestFakeButtonEvent(DISPLAY, 6 if delta_x > 0 else 7, 0, 0)
+        X11.XFlush(DISPLAY)
+        return _action_result(True)
+    if method == "typeText":
+        text = str(params.get("text") or "")
+        for char in text:
+            _type_char(char)
+            time.sleep(0.005)
+        X11.XFlush(DISPLAY)
+        return _action_result(True)
+    if method == "paste":
+        text = str(params.get("text") or "")
+        if _clipboard_set(text):
+            _press_keys(_modifier_codes(["ctrl"]), _keycode("v"))
+            return _action_result(True)
+        # Without clipboard access fall back to typing plain text.
+        for char in text:
+            _type_char(char)
+        X11.XFlush(DISPLAY)
+        return _action_result(True)
+    if method == "pressKey":
+        modifiers = _modifier_codes(params.get("modifiers"))
+        _press_keys(modifiers, _keycode(params["key"]))
+        return _action_result(True)
+    if method == "sendKeyEvent":
+        direction = params.get("direction")
+        key = params.get("key")
+        if direction == "down":
+            XTST.XTestFakeKeyEvent(DISPLAY, _keycode(key), 1, 0)
+        elif direction == "up":
+            XTST.XTestFakeKeyEvent(DISPLAY, _keycode(key), 0, 0)
+        else:
+            raise NativeFault("INVALID_ARGUMENT", "direction must be down or up")
+        X11.XFlush(DISPLAY)
+        _hold_key(params, key, direction)
+        return _action_result(True)
+    if method == "getHeldInputs":
+        return _held_inputs()
+    if method == "releaseHeldInputs":
+        released = []
+        for entry in list(HELD_INPUTS.values()):
+            try:
+                if entry["kind"] == "key":
+                    XTST.XTestFakeKeyEvent(DISPLAY, _keycode(entry["key"]), 0, 0)
+                else:
+                    XTST.XTestFakeButtonEvent(DISPLAY, _pointer_button(entry["button"]), 0, 0)
+            except Exception:
+                pass
+            released.append(entry)
+        HELD_INPUTS.clear()
+        X11.XFlush(DISPLAY)
+        return released
+    if method == "permissionStatus":
+        return _permission_status()
+    if method == "applicationIcons":
+        return {}
+    if method == "requestPermission":
+        return _permission_status()
+    if method == "openPermissionSettings":
+        return {"opened": True}
+    if method == "cleanup":
+        return {"dispatched": True}
+    raise NativeFault("UNKNOWN_METHOD", f"unknown helper method: {method}")
+
+
+def send(frame):
+    sys.stdout.write(json.dumps(frame, separators=(",", ":")) + "\n")
+    sys.stdout.flush()
+
+
+def prepare_pointer(method, params):
+    if method in {"click", "mouseMove", "scroll", "drag"}:
+        try:
+            if method == "drag":
+                x, y = _resolve_click_point({**params, "x": params.get("fromX", 0), "y": params.get("fromY", 0)})
+            else:
+                x, y = _resolve_click_point(params)
+            gesture = {"kind": "move"}
+            if method == "click":
+                gesture = {"kind": "click", "count": int(params.get("clickCount") or 1), "holdMs": float(params.get("holdMs") or 0)}
+            elif method == "drag":
+                gesture = {
+                    "kind": "drag",
+                    "toX": float(params.get("toX", x)),
+                    "toY": float(params.get("toY", y)),
+                    "durationMs": float(params.get("durationMs") or 300),
+                }
+            return {"x": float(x), "y": float(y), "gesture": gesture}
+        except Exception:
+            return None
+    return None
+
+
+DISPLAY = None
+ROOT = None
+SNAPSHOTS = {}
+HELD_INPUTS = {}
+
+
+def main():
+    global DISPLAY, ROOT
+    display_name = os.environ.get("DISPLAY")
+    if not display_name:
+        # XWayland still exposes DISPLAY in most desktop sessions; report a
+        # clear refusal rather than failing with a ctypes crash.
+        send({"id": "capabilities", "error": {"code": "NATIVE_UNAVAILABLE", "message": "Linux CUA requires DISPLAY (X11 or XWayland)"}})
+        return 1
+    DISPLAY = X11.XOpenDisplay(display_name.encode("utf-8"))
+    if not DISPLAY:
+        send({"id": "open", "error": {"code": "NATIVE_UNAVAILABLE", "message": f"cannot open X11 display {display_name!r}"}})
+        return 1
+    ROOT = X11.XDefaultRootWindow(DISPLAY)
+    try:
+        for line in sys.stdin:
+            line = line.strip()
+            if not line:
+                continue
+            try:
+                frame = json.loads(line)
+            except Exception:
+                continue
+            kind = frame.get("type")
+            if kind in {"cancel", "dispatch"}:
+                continue
+            if "method" not in frame:
+                continue
+            request_id = frame.get("id") or str(uuid.uuid4())
+            method = frame["method"]
+            params = frame.get("params") if isinstance(frame.get("params"), dict) else {}
+            try:
+                if frame.get("prepare"):
+                    pointer = prepare_pointer(method, params)
+                    send({"type": "prepare", "requestId": request_id, "wait": False, **({"pointer": pointer} if pointer else {})})
+                result = dispatch(method, params)
+                send({"id": request_id, "result": result})
+            except NativeFault as fault:
+                send({"id": request_id, "error": {"code": fault.code, "message": fault.message}})
+            except Exception as exc:
+                send({"id": request_id, "error": {"code": "NATIVE_ERROR", "message": str(exc)}})
+    finally:
+        try:
+            X11.XCloseDisplay(DISPLAY)
+        except Exception:
+            pass
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

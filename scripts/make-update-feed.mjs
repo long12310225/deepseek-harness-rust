@@ -32,9 +32,9 @@
  * a static release directory usable.
  *
  * Usage:
- *   node scripts/make-update-feed.mjs --target mac-arm64 --version 0.1.0 \
+ *   node scripts/make-update-feed.mjs --target linux-x64 --version 0.1.0 \
  *     --channel stable --artifacts target/release/bundle --out dist/feed \
- *     --base-url https://download.deepseek.com/dsh-desk/bin/mac-arm64/stable
+ *     --base-url https://download.deepseek.com/dsh-desk/bin/linux-x64/stable
  *
  * Exit status is 0 when every feed was written, 1 on any failed validation;
  * diagnostics start with `make-update-feed:`.
@@ -45,29 +45,6 @@ import { basename, join, resolve } from 'node:path'
 
 /** Supported targets. The first three are the oracle's target names; `linux-x64` is the port's own desktop target. */
 const TARGETS = {
-  'mac-arm64': {
-    platform: 'darwin',
-    feed: 'mac',
-    tauri: 'darwin-aarch64',
-    // The Tauri updater archive for a macOS bundle.
-    payload: [/\.app\.tar\.gz$/u],
-    installers: [/\.dmg$/u],
-  },
-  'mac-x64': {
-    platform: 'darwin',
-    feed: 'mac',
-    tauri: 'darwin-x86_64',
-    payload: [/\.app\.tar\.gz$/u],
-    installers: [/\.dmg$/u],
-  },
-  'win-x64': {
-    platform: 'win32',
-    feed: 'win',
-    tauri: 'windows-x86_64',
-    // The NSIS installer is the Windows updater artifact.
-    payload: [/-setup\.exe$/u],
-    installers: [/\.msi$/u],
-  },
   'linux-x64': {
     platform: 'linux',
     feed: 'linux',

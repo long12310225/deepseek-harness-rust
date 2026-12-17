@@ -517,10 +517,6 @@ fn create_window(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
         )
         .into());
     }
-    // The COM hook belongs to the controller, so a rebuilt window must install
-    // a new one; installing here covers the first window and every recreation.
-    #[cfg(windows)]
-    crate::keyboard::install(&window, app.clone());
     restore_position(app, &window, geometry);
     let handle = window.clone();
     let app_for_events = app.clone();

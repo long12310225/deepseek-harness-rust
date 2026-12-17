@@ -1,0 +1,20 @@
+{
+  "name": "@deepseek-ai/dsh-cua-linux",
+  "description": "Linux Computer Use provider for DeepSeek Harness (X11/XWayland + AT-SPI2)",
+  "version": "0.3.0-rc.2",
+  "private": true,
+  "type": "module",
+  "main": "lib/index.js",
+  "exports": {
+    ".": {
+      "default": "./lib/index.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "lib/index.js",
+    "native/bin/linux-x64/dsh-cua-linux",
+    "native/bin/linux-arm64/dsh-cua-linux"
+  ],
+  "license": "MIT"
+}

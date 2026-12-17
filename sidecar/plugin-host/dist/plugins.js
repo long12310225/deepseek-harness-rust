@@ -154,7 +154,7 @@ function runPackageManager(profileDir, manager, tail) {
     return new Promise((resolve, reject) => {
         const child = spawn(command, args, {
             cwd: profileDir,
-            env: { ...process.env, ...manager.env },
+            env: { ...process.env, ...manager.env, CI: manager.env?.["CI"] ?? process.env["CI"] ?? "true" },
             windowsHide: true,
             stdio: ["ignore", "pipe", "pipe"],
         });
@@ -714,7 +714,7 @@ async function runPackageManagerQuery(profileDir, manager, tail) {
     return new Promise((resolve, reject) => {
         const child = spawn(command, args, {
             cwd: profileDir,
-            env: { ...process.env, ...manager.env },
+            env: { ...process.env, ...manager.env, CI: manager.env?.["CI"] ?? process.env["CI"] ?? "true" },
             windowsHide: true,
             stdio: ["ignore", "pipe", "pipe"],
         });
