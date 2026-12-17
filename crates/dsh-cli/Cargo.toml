@@ -17,6 +17,7 @@ async-trait.workspace = true
 crossterm.workspace = true
 dsh-agent = { path = "../dsh-agent", version = "1.0.3" }
 dsh-agent-loop = { path = "../dsh-agent-loop", version = "1.0.3" }
+dsh-browser = { path = "../dsh-browser", version = "1.0.3" }
 dsh-compaction = { path = "../dsh-compaction", version = "1.0.3" }
 dsh-credentials = { path = "../dsh-credentials", version = "1.0.3" }
 dsh-fs = { path = "../dsh-fs", version = "1.0.3" }

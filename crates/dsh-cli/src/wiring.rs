@@ -55,7 +55,7 @@ use dsh_team::{DEFAULT_MAX_TASKS, TeamBoard, register_team_tools};
 use dsh_tool_document::{DocumentImageMode, DocumentToolConfig, DocumentTools};
 use dsh_tools::{ToolPipeline, ToolRegistry};
 use serde_json::Value;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// Environment variable naming the JSON MCP deployment document.
@@ -331,9 +331,16 @@ pub async fn compose_selected(
     } else {
         None
     };
+    let cua_helper = linux_cua_helper(request.bridge.as_ref());
     // Assembled before the request is consumed: the prompt must describe every
     // service the registry is about to mount.
-    let system = system_prompt(&request, team_enabled, mcp.as_deref(), lsp.is_some());
+    let system = system_prompt(
+        &request,
+        team_enabled,
+        mcp.as_deref(),
+        lsp.is_some(),
+        cua_helper.is_some(),
+    );
 
     let mut registry = ToolRegistry::new();
     register_base_tools(
@@ -354,6 +361,20 @@ pub async fn compose_selected(
     if let Some(office) = &office {
         for tool in &office.tools {
             registry.register(Arc::clone(tool))?;
+        }
+    }
+    if let Some(helper) = cua_helper {
+        let node =
+            std::env::var_os("DSH_NODE").map_or_else(|| PathBuf::from("node"), PathBuf::from);
+        let config = dsh_ptc::NodePtcConfig {
+            node_executable: node,
+            ..dsh_ptc::NodePtcConfig::default()
+        };
+        let cua = Arc::new(dsh_browser::linux_cua::LinuxCua::new(helper));
+        for tool in dsh_browser::linux_cua::linux_cua_tools(cua, config)? {
+            registry
+                .register(tool)
+                .map_err(|error| format!("cua-linux: {error}"))?;
         }
     }
 
@@ -519,12 +540,50 @@ pub fn register_base_tools(
     Ok(())
 }
 
+/// Resolve the Linux CUA helper when the active profile enables the provider.
+fn linux_cua_helper(bridge: Option<&Arc<PluginBridge>>) -> Option<PathBuf> {
+    if let Some(path) = std::env::var_os("DSH_CUA_LINUX_HELPER") {
+        let path = PathBuf::from(path);
+        return path.is_file().then_some(path);
+    }
+    if !cfg!(target_os = "linux") {
+        return None;
+    }
+    let bridge = bridge?;
+    let enabled = bridge
+        .plugins()
+        .iter()
+        .any(|plugin| plugin.name == "@deepseek-ai/dsh-cua-linux" && plugin.state == "active");
+    if !enabled {
+        return None;
+    }
+    let profile = bridge.profile();
+    if profile.dir.is_empty() {
+        return None;
+    }
+    let arch = if std::env::consts::ARCH == "aarch64" {
+        "linux-arm64"
+    } else {
+        "linux-x64"
+    };
+    let helper = Path::new(&profile.dir)
+        .join("node_modules")
+        .join("@deepseek-ai")
+        .join("dsh-cua-linux")
+        .join("native")
+        .join("bin")
+        .join(arch)
+        .join("dsh-cua-linux");
+    helper.is_file().then_some(helper)
+}
+
 /// The root agent's prompt with every mounted tool section appended.
 fn system_prompt(
     request: &SurfaceRequest<'_>,
     team_enabled: bool,
     mcp: Option<&dsh_mcp::McpRegistry>,
     lsp_enabled: bool,
+    cua_enabled: bool,
 ) -> String {
     let mut sections: Vec<String> = vec![request.system.clone()];
     sections.push(dsh_subagent::subagent_identity_text(
@@ -542,6 +601,16 @@ fn system_prompt(
     }
     if lsp_enabled {
         sections.push(dsh_tool_lsp::LSP_PROMPT_TEXT.to_owned());
+    }
+    if cua_enabled {
+        sections.push(
+            "DeepSeek Harness Computer Use: observe and operate desktop applications on this machine. \
+Start every conversation by calling cua_get_api_reference: it returns the complete cua API reference, \
+and programs written without it guess the API wrong. Then call cua_run_code with a TypeScript program \
+that uses the global cua object; use inspect(...values) to display selected text and screenshots. \
+Call cua_reset to discard program state."
+                .to_owned(),
+        );
     }
     if let Some(mcp) = mcp {
         for server in mcp.servers() {
@@ -1428,5 +1497,38 @@ mod tests {
             });
             source.is_some_and(dsh_compaction::is_compact_checkpoint_source)
         }));
+    }
+
+    #[tokio::test]
+    async fn composes_linux_cua_tools_when_the_helper_is_configured() {
+        let helper = match std::env::var_os("DSH_CUA_LINUX_HELPER") {
+            Some(path) if std::path::Path::new(&path).is_file() => PathBuf::from(path),
+            _ => return,
+        };
+        let agent = dsh_agent::Agent::new(
+            dsh_agent::AgentId::new("root"),
+            SessionStore::new(dsh_session::SessionHeader::new(
+                SessionId::new("root-session"),
+                1,
+            )),
+        );
+        let surface = compose_selected(
+            request(
+                &agent,
+                Arc::new(dsh_llm_replay::ReplayAdapter::new(
+                    "replay",
+                    text_script("ok"),
+                )),
+            ),
+            SurfaceSelection::default(),
+        )
+        .await
+        .expect("compose");
+        let names = surface.registry.names();
+        for expected in ["cua_run_code", "cua_get_api_reference", "cua_reset"] {
+            assert!(names.contains(&expected.to_owned()), "missing {expected}");
+        }
+        assert!(surface.system.contains("cua_get_api_reference"));
+        assert!(helper.is_file());
     }
 }

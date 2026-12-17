@@ -952,6 +952,8 @@ version = "1.0.3"
 dependencies = [
  "async-trait",
  "axum",
+ "base64 0.22.1",
+ "dsh-ptc",
  "dsh-tools",
  "regex",
  "serde",
@@ -961,6 +963,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "url",
+ "uuid",
 ]
 
 [[package]]
@@ -971,6 +974,7 @@ dependencies = [
  "crossterm 0.29.0",
  "dsh-agent",
  "dsh-agent-loop",
+ "dsh-browser",
  "dsh-compaction",
  "dsh-credentials",
  "dsh-fs",

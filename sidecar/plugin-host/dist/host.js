@@ -209,6 +209,27 @@ export class PluginHost {
             },
         });
         ctx.provide("connection.authentication", {});
+        // Launcher-owned profile locations. Official plugins such as
+        // `@deepseek-ai/dsh-settings` and the browser CDP provider only mount when
+        // `profileContext` is present, so the sidecar must publish the same facts
+        // the oracle launcher does.
+        const profileDir = composed.info.dir;
+        const installAnchor = [
+            join(profileDir, "node_modules", "@deepseek-ai", "dsh", "package.json"),
+            join(profileDir, "node_modules", "@deepseek-ai", "dsh-web-app", "package.json"),
+            join(profileDir, "package.json"),
+        ].find((candidate) => existsSync(candidate)) ?? join(profileDir, "package.json");
+        ctx.provide("profileContext", {
+            name: this.profileRequest.name,
+            dir: profileDir,
+            patchPath: join(profileDir, PROFILE_PATCH_FILENAME),
+            installAnchor,
+            cwd: process.cwd(),
+            home,
+            startedBundles: [...composed.info.bundles],
+            overlayPaths: (this.profileRequest.overlays ?? []).map((overlay) => resolve(overlay)),
+            telemetryDisabledEnv: process.env.DSH_TELEMETRY_DISABLED,
+        });
         await ctx.plugin(Loader);
         const loader = ctx.get("loader");
         if (loader === undefined)
